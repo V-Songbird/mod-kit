@@ -37,18 +37,21 @@ const SEEK = (ms) => `(() => {
   return out
 })()`
 const SETTLE = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))'
+const WAIT_DONE = 'window.__done ? (window.__report?.failed ?? "ok") : (window.__donePromise ?? new Promise(r => { const t = setInterval(() => { if (window.__done) { clearInterval(t); r(window.__report?.failed ?? "ok") } }, 25); setTimeout(() => { clearInterval(t); r("timeout") }, 30000) }))'
+const waitExit = (proc, ms = 500) => proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); proc.once('exit', () => { clearTimeout(t); ok() }) })
 
 /**
- * Saves one PNG per entry of `shots` ({ url, name, svgTime? }) into `outDir` at width × height CSS px, scale 1.
- * prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every animation of
- * the page and of each frame it holds paused at that time; the shot fails when a clock reads back another time.
+ * Saves one PNG per entry of `shots` ({ url, name, svgTime?, hover?, crop? }) into `outDir` at width × height CSS px,
+ * scale 1. prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
+ * animation of the page and of each frame it holds paused at that time; the shot fails when a clock reads back another
+ * time. Independent shots run up to `concurrency` pages in parallel unless `serial` is true (real-clock GPU `--measure`).
  */
-export async function capture(shots, outDir, width, height, { reducedMotion = false, browserArgs = [] } = {}) {
+export async function capture(shots, outDir, width, height, { reducedMotion = false, browserArgs = [], serial = false, concurrency = 4, hover = null, crop = null } = {}) {
   for (const { url } of shots) if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error(`loopback only: ${url}`)
   fs.mkdirSync(outDir, { recursive: true })
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-browser-'))
   const proc = spawn(findBrowser(), ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--force-device-scale-factor=1', `--window-size=${width},${height}`, '--hide-scrollbars', ...browserArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-  const results = []
+  const results = new Array(shots.length)
   let ws
   try {
     // A cold start on a CI runner takes close to 20 s, so the wait is 60 s.
@@ -78,23 +81,38 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
       if (r.exceptionDetails) throw new Error(`in frame: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`)
       return r.result.value
     }
-    try {
-      for (const { url, name, mode, t, svgTime } of shots) {
-        const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
-        const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-        children.set(sessionId, [])
+    const takeOne = async (shotSpec, idx) => {
+      const { url, name, mode, t, svgTime } = shotSpec
+      const hoverAsk = shotSpec.hover ?? hover
+      const cropAsk = shotSpec.crop ?? crop
+      const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+      children.set(sessionId, [])
+      try {
         await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId)
         await send('Emulation.setEmulatedMedia', motion, sessionId)
         await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)
         await send('Page.navigate', { url }, sessionId)
-        const done = await send('Runtime.evaluate', { expression: 'new Promise(r=>{const t=setInterval(()=>{if(window.__done){clearInterval(t);r(window.__report?.failed??"ok")}},200);setTimeout(()=>r("timeout"),30000)})', awaitPromise: true, returnByValue: true }, sessionId)
+        const done = await send('Runtime.evaluate', { expression: WAIT_DONE, awaitPromise: true, returnByValue: true }, sessionId)
         await send('Runtime.evaluate', { expression: 'document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))', awaitPromise: true }, sessionId)
         let status = done.result.value
+        let hovered
+        if (hoverAsk) {
+          await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId).catch(() => {})
+          const hit = (await send('Runtime.evaluate', { expression: `window.__hoverTarget?.(${JSON.stringify(hoverAsk)}) ?? null`, returnByValue: true }, sessionId)).result.value
+          if (!hit?.found) status = status === 'ok' ? `hover target "${hoverAsk}" not found` : status
+          else {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hit.x, y: hit.y, button: 'none' }, sessionId)
+            // --cds-dur-fast is 60 ms; 80 ms plus two frames settles button hover fills and lifted popovers.
+            await send('Runtime.evaluate', { expression: 'new Promise(r=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(r)),reducedMotion?10:80))'.replace('reducedMotion', String(reducedMotion)), awaitPromise: true }, sessionId)
+            hovered = (await send('Runtime.evaluate', { expression: 'window.__remeasure?.() ?? null', awaitPromise: true, returnByValue: true }, sessionId)).result.value ?? hit
+          }
+        }
         let seek
         if (svgTime !== undefined) {
           // Every iframe the page drew must be attached before its clock can be set.
           const frames = (await send('Runtime.evaluate', { expression: 'window.__report?.iframes ?? 0', returnByValue: true }, sessionId)).result.value
-          for (let i = 0; i < 50 && children.get(sessionId).length < frames; i++) await new Promise((ok) => setTimeout(ok, 100))
+          for (let i = 0; i < 50 && children.get(sessionId).length < frames; i++) await new Promise((ok) => setTimeout(ok, 25))
           const sessions = [sessionId, ...children.get(sessionId)]
           for (const s of sessions.slice(1)) await send('Emulation.setEmulatedMedia', motion, s)
           // Every document: each session's frames, in-process child frames included.
@@ -109,22 +127,36 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
           else if (off.length) status = `clock reads ${off.join(', ')} ms, not ${svgTime}`
           else if (seek.some((d) => d.reduced !== reducedMotion)) status = 'reduced motion did not reach every frame'
         }
-        const shot = await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 } }, sessionId)
+        let clip = { x: 0, y: 0, width, height, scale: 1 }
+        if (cropAsk !== null && cropAsk !== false) {
+          const pad = typeof cropAsk === 'number' ? cropAsk : 24
+          const box = (await send('Runtime.evaluate', { expression: `window.__cropClip?.(${pad}) ?? null`, returnByValue: true }, sessionId)).result.value
+          if (box && box.width > 0 && box.height > 0) clip = { ...box, scale: 1 }
+        }
+        const shot = await send('Page.captureScreenshot', { format: 'png', clip }, sessionId)
         const file = path.join(outDir, `${name}.png`)
         const png = Buffer.from(shot.data, 'base64')
         fs.writeFileSync(file, png)
-        results.push({ file, mode, t, svgTime, status, sha256: createHash('sha256').update(png).digest('hex'), ...(seek && { seek }) })
-        await send('Target.closeTarget', { targetId })
+        results[idx] = { file, mode, t, svgTime, status, sha256: createHash('sha256').update(png).digest('hex'), ...(seek && { seek }), ...(hovered && { hovered }), ...(cropAsk !== null && cropAsk !== false && { clip }) }
+      } finally {
+        await send('Target.closeTarget', { targetId }).catch(() => {})
         children.delete(sessionId)
       }
+    }
+    try {
+      const limit = serial ? 1 : Math.max(1, Math.min(shots.length, concurrency))
+      let cursor = 0
+      await Promise.all(Array.from({ length: limit }, async () => {
+        while (cursor < shots.length) { const i = cursor++; await takeOne(shots[i], i) }
+      }))
     } finally {
       try { await send('Browser.close') } catch {}
     }
   } finally {
     ws?.close()
     try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore' }) : proc.kill('SIGKILL') } catch {}
-    await new Promise((ok) => setTimeout(ok, 500))
-    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }) } catch {}
+    await waitExit(proc, 500)
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch {}
   }
   return results
 }

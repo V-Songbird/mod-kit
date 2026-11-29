@@ -1,18 +1,26 @@
 // Finds, by stable strings, the pieces of the installed Desktop renderer that the preview calls, and writes copies of
 // the two chunks that hold them with one export line appended. Every name is read from the user's own bundle at run
 // time, so a new build with new minified names still works while the strings hold.
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const ID = '[\\w$]+'
 const read = (f) => fs.readFileSync(f, 'utf8')
-const firstFile = (dir, ext, ...needles) => fs.readdirSync(dir).filter((f) => f.endsWith(ext) && !f.startsWith('__preview')).find((f) => { const s = read(path.join(dir, f)); return needles.every((n) => s.includes(n)) })
+export const LOCATOR_HASH = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 16)
 
 /** One anchor: a regex whose groups are the wanted names, and where it matched (chunk and offset, for a CODE label). */
 function find(file, src, key, re, groups) {
   const m = new RegExp(re, 's').exec(src)
   if (!m) throw new Error(`anchor "${key}" not found in ${file}; this Desktop build changed the code the preview reads`)
   return Object.fromEntries(groups.map((g, i) => [g, { value: m[i + 1], file, offset: m.index }]))
+}
+
+/** Optional anchor: present on verified Desktop builds, omitted on minimal synthetic test bundles. */
+function opt(file, src, re, groups) {
+  const m = new RegExp(re, 's').exec(src)
+  return m ? Object.fromEntries(groups.map((g, i) => [g, { value: m[i + 1], file, offset: m.index }])) : {}
 }
 
 /**
@@ -30,13 +38,43 @@ function playerCopy(bundle, worker) {
   return { metrics: file, player: p }
 }
 
+/** Optional ThemeStyle chunk: its validator and contrast/variable builder, so theme previews check 3:1 rules too. */
+function styleCopy(v1, firstJs) {
+  const styleFile = firstJs('ThemeStyle', 'style may hold at most')
+  if (!styleFile) return null
+  const src = read(path.join(v1, styleFile))
+  const found = {
+    ...opt(styleFile, src, `function (${ID})\\(e\\)\\{try\\{if\\(!${ID}\\(e\\)\\)throw new ${ID}\\(\`style may hold at most`, ['parseStyle']),
+    ...opt(styleFile, src, `function (${ID})\\(e,t\\)\\{let n=new Map,r=\\[\\],i=\\(e,t\\)=>\\{for\\(let\\[r,i\\]of Object\\.entries\\(t\\)\\)i!==void 0&&n\\.set\\(\`--engine-`, ['buildStyle']),
+  }
+  if (!found.parseStyle || !found.buildStyle) return null
+  fs.writeFileSync(path.join(v1, '__preview-theme-style.js'), `${src}\nexport{${found.parseStyle.value} as __parseStyle,${found.buildStyle.value} as __buildStyle};\n`)
+  return { styleFile, patched: '/assets/v1/__preview-theme-style.js', parseStyle: found.parseStyle.value, buildStyle: found.buildStyle.value }
+}
+
+/** Optional wire-tree validator chunk: Desktop's exact ui_render schema, bounds check and per-node degradation. */
+function wireCopy(v1, firstJs) {
+  const wireFile = firstJs('pressableLinks', 'client_modules', '262144')
+  if (!wireFile) return null
+  const src = read(path.join(v1, wireFile))
+  const found = opt(wireFile, src, `function (${ID})\\(e\\)\\{if\\(!${ID}\\(typeof e=="object"&&e&&"tree"in e\\?e\\.tree:void 0\\)\\)return null`, ['parseRender'])
+  if (!found.parseRender) return null
+  fs.writeFileSync(path.join(v1, '__preview-wire.js'), `${src}\nexport{${found.parseRender.value} as __parseRender};\n`)
+  return { wireFile, patched: '/assets/v1/__preview-wire.js', parseRender: found.parseRender.value }
+}
+
 export function locate(bundle) {
   const v1 = path.join(bundle, 'assets', 'v1')
-  const engineFile = firstFile(v1, '.js', 'data-engine-row', 'liftsHoverCards', 'surfaceCss')
-  const sitesFile = firstFile(v1, '.js', 'ENGINE_MOUNTS', 'data-engine-glass')
-  const themeFile = firstFile(v1, '.js', 'applyTheme needs a document')
+  const entries = fs.readdirSync(v1)
+  const jsFiles = entries.filter((f) => f.endsWith('.js') && !f.startsWith('__preview'))
+  const jsCache = new Map()
+  const readJs = (f) => { if (!jsCache.has(f)) jsCache.set(f, read(path.join(v1, f))); return jsCache.get(f) }
+  const firstJs = (...needles) => jsFiles.find((f) => { const s = readJs(f); return needles.every((n) => s.includes(n)) })
+  const engineFile = firstJs('data-engine-row', 'liftsHoverCards', 'surfaceCss')
+  const sitesFile = firstJs('ENGINE_MOUNTS', 'data-engine-glass')
+  const themeFile = firstJs('applyTheme needs a document')
   if (!engineFile || !sitesFile || !themeFile) throw new Error(`chunks not found: engine ${engineFile}, sites ${sitesFile}, theme ${themeFile}`)
-  const E = read(path.join(v1, engineFile)), S = read(path.join(v1, sitesFile)), T = read(path.join(v1, themeFile))
+  const E = readJs(engineFile), S = readJs(sitesFile), T = readJs(themeFile)
   const n = {
     ...find(engineFile, E, 'attach', `(${ID})\\(e\\.host,e\\.surfaceCss\\)`, ['attach']),
     ...find(engineFile, E, 'build', `(${ID})\\(e\\.host,${ID},\\{handlers:`, ['build']),
@@ -58,19 +96,31 @@ export function locate(bundle) {
   const alias = new RegExp(`export\\{[^}]*\\b${local} as (${ID})`).exec(T)
   if (!alias) throw new Error(`anchor "applyTheme export" not found in ${themeFile}; this Desktop build changed the code the preview reads`)
   n.applyTheme = { value: alias[1], file: themeFile, offset: alias.index }
+  const extraE = {
+    ...opt(engineFile, E, `,\\s*(${ID})=\\{surfaceCss:(${ID}),shapeTree:(${ID})\\};function ${ID}\\([^)]*\\)\\{let [^;]*scrollWidth>[^;]*clientWidth.{0,300}?component:"SessionMode"`, ['footerSite', 'footerCss', 'footerShaper']),
+  }
+  const bdEsc = n.backdropSite.value.replace(/\$/g, '\\$')
+  const extraS = {
+    ...opt(sitesFile, S, `var (${ID})=\\{surfaceCss:${ID},shapeTree:${ID}\\(${ID}\\)\\},${bdEsc}=\\{surfaceCss:`, ['backdropMovingSite']),
+    ...opt(sitesFile, S, `function (${ID})\\(e\\)\\{if\\(!${ID}\\(e\\)\\|\\|${ID}\\(e\\.scene\\)\\|\\|${ID}\\(e\\.glass\\)\\)return null;let\\{color:`, ['stillGround']),
+    ...opt(sitesFile, S, `function (${ID})\\(e\\)\\{if\\(e\\.length>131072\\)return null`, ['sanitizeScene']),
+  }
   // The engine and sites chunks get an appended export line; the class names stay as data.
   const patch = (src, names) => `${src}\nexport{${[...new Set(names)].map((x) => `${x} as __${x}`).join(',')}};\n`
-  fs.writeFileSync(path.join(v1, '__preview-engine.js'), patch(E, ['attach', 'build', 'siteClass', 'holderStyle', 'defaultShaper', 'bandShaper', 'bandClass', 'bandCss'].map((k) => n[k].value)))
-  fs.writeFileSync(path.join(v1, '__preview-sites.js'), patch(S, ['glass', 'backdropSite', 'backdropLayer', 'backdropMark', 'backdropOn'].map((k) => n[k].value)))
-  // Stylesheets: those index.html loads, then each other one that styles the engine or the glass.
+  fs.writeFileSync(path.join(v1, '__preview-engine.js'), patch(E, [...['attach', 'build', 'siteClass', 'holderStyle', 'defaultShaper', 'bandShaper', 'bandClass', 'bandCss'].map((k) => n[k].value), ...Object.values(extraE).map((x) => x.value)]))
+  fs.writeFileSync(path.join(v1, '__preview-sites.js'), patch(S, [...['glass', 'backdropSite', 'backdropLayer', 'backdropMark', 'backdropOn'].map((k) => n[k].value), ...Object.values(extraS).map((x) => x.value)]))
+  // Stylesheets: those index.html loads, then each other one that styles the engine, the glass or ThemeStyle.
   const index = read(path.join(bundle, 'index.html'))
   const linked = [...index.matchAll(/<link rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1])
-  const extra = fs.readdirSync(v1).filter((f) => f.endsWith('.css')).filter((f) => { const s = read(path.join(v1, f)); return s.includes('epitaxy-fence') || s.includes('engine-glass-opacity') }).map((f) => `/assets/v1/${f}`)
+  const extra = entries.filter((f) => f.endsWith('.css')).filter((f) => { const s = read(path.join(v1, f)); return s.includes('epitaxy-fence') || s.includes('engine-glass-opacity') || s.includes('data-engine-style') }).map((f) => `/assets/v1/${f}`)
   // The Shader player: the module worker the PointerBackdrop chunk starts. Optional, as only --shader needs it.
-  const backdropFile = firstFile(v1, '.js', '/assets/shader-worker-', 'PointerBackdrop')
-  const worker = backdropFile && /"(\/assets\/shader-worker-[\w-]+\.js)"/.exec(read(path.join(v1, backdropFile)))?.[1]
+  const backdropFile = firstJs('/assets/shader-worker-', 'PointerBackdrop')
+  const worker = backdropFile && /"(\/assets\/shader-worker-[\w-]+\.js)"/.exec(readJs(backdropFile))?.[1]
   const shader = worker && fs.existsSync(path.join(bundle, worker)) ? { backdropFile, worker, ...playerCopy(bundle, worker) } : null
-  const out = { engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, shader }
+  const themeStyle = styleCopy(v1, firstJs)
+  const wire = wireCopy(v1, firstJs)
+  const extraNames = Object.fromEntries(Object.entries({ ...extraE, ...extraS }).map(([k, v]) => [k, v.value]))
+  const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, shader, themeStyle, wire }
   fs.writeFileSync(path.join(bundle, '__preview-names.json'), JSON.stringify(out, null, 1))
   return out
 }

@@ -1,9 +1,14 @@
 // Draws the input tree in its site, and the input theme, with the installed Desktop's own functions:
-//   tree     -> the engine's DOM builder, in a Pane or the AbovePrompt band, with that site's CSS and shaper
-//   colors   -> applyTheme on <html>, as the app's theme component does
-//   glass    -> the sites chunk's glass setter on .dframe-root, as the Backdrop layer does
-//   backdrop -> the engine builder with the backdrop site's CSS and shaper, in the layer the app creates
-// Then it measures what was drawn and saves the report. Query: ?mode=light|dark&font=system|anthropic
+//   tree        -> the engine's DOM builder, in Pane, rail Pane, AbovePrompt band, SessionMode footer or transcript row
+//   colors      -> applyTheme on <html>, as the app's theme component does
+//   stillGround -> the sites chunk's ThemeGround parser and SVG/CSS ground layer
+//   glass       -> the sites chunk's glass setter on .dframe-root, as the Backdrop layer does
+//   backdrop    -> the engine builder with the backdrop site's CSS and shaper, in the layer the app creates
+//   style       -> the ThemeStyle chunk's validator and 3:1 contrast/variable builder on the transcript region
+// Then it measures what was drawn, runs layout/contrast/wire checks, and saves the report.
+let resolveDone
+window.__donePromise = new Promise((ok) => { resolveDone = ok })
+
 const q = new URLSearchParams(location.search)
 const frameNo = q.get('frame')
 const input = await (await fetch(frameNo === null ? '/__input.json' : `/__input.json?frame=${frameNo}`)).json()
@@ -21,7 +26,7 @@ if ((q.get('font') ?? (user && user.font !== 'system' ? 'anthropic' : 'system'))
 const B = (props, ...children) => ({ type: 'Box', props, children })
 const T = (props, ...children) => ({ type: 'Text', props, children })
 const press = { press: { plugin: 'preview', handle: 1 } }
-// Without a tree: a test mod with a heading, default, primary and plain Buttons, an Input, and a card with a meter.
+// Without a tree (except on --site theme): a test mod with a heading, Buttons, an Input, and a card with a meter.
 const sample = B({ flexDirection: 'column', gap: 'sm' },
   T({ size: 'heading', weight: 'semibold' }, 'Test mod'),
   T({ dimColor: true }, 'Default, primary and plain buttons, an input and a meter card.'),
@@ -29,17 +34,198 @@ const sample = B({ flexDirection: 'column', gap: 'sm' },
   { type: 'Input', props: { key: 'i', placeholder: 'Filter', value: '', submitLabel: 'Apply' }, ...press },
   B({ borderStyle: 'round', paddingX: 1, flexDirection: 'column', gap: 'xs' }, T({}, 'Usage'), B({ width: '100%', height: 0.3, borderStyle: 'round', borderColor: 'rate_limit_empty', padding: 0, overflow: 'hidden' }, B({ width: '60%', height: '100%', backgroundColor: 'rate_limit_fill' }))))
 
-const report = { mode, site: input.site, tree: input.tree ? 'input' : 'sample', theme: input.theme ? 'input' : user?.palette ? 'user palette' : 'none', steps: [] }
+const report = {
+  mode, site: input.site,
+  tree: input.site === 'theme' && !input.tree ? 'theme-specimen' : input.tree ? 'input' : 'sample',
+  theme: input.theme ? 'input' : user?.palette ? 'user palette' : 'none',
+  steps: [], diagnostics: [],
+  ...(input.live && { live: input.live }),
+}
 const cs = (el) => getComputedStyle(el)
 const box = (el) => { const b = el.getBoundingClientRect(); return { x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10 } }
-const measure = (sr) => ({
-  buttons: [...sr.querySelectorAll('button')].map((b) => ({ text: b.textContent.trim().slice(0, 40), ...box(b), bg: cs(b).backgroundColor, color: cs(b).color })),
-  inputs: [...sr.querySelectorAll('input')].map((i) => ({ ...box(i), bg: cs(i).backgroundColor, shadow: cs(i).boxShadow })),
-  font: cs(sr.host).fontFamily.slice(0, 80),
-})
-// --measure: the player's fields, sampled on the real clock, as the report's shader.runtime. ms per frame is the
-// player's own GPU timer reading, smoothed by the player; fps is frames over the player's own time; a rest is calm
-// passing 90, when the player naps; sharpness is the player's quality times the stage's pixel ratio.
+
+// Converts any computed CSS color (rgb, rgba, color(srgb ...), etc.) to [r, g, b, alpha 0..1] via a 1x1 canvas.
+const colorCanvas = new OffscreenCanvas(1, 1), colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true })
+function rgbaOf(cssColor) {
+  if (!cssColor || cssColor === 'transparent' || cssColor === 'rgba(0, 0, 0, 0)') return [0, 0, 0, 0]
+  colorCtx.clearRect(0, 0, 1, 1)
+  colorCtx.fillStyle = cssColor
+  colorCtx.fillRect(0, 0, 1, 1)
+  const d = colorCtx.getImageData(0, 0, 1, 1).data
+  return [d[0], d[1], d[2], Math.round((d[3] / 255) * 1000) / 1000]
+}
+const blendOver = (fg, bg) => {
+  const a = fg[3] + bg[3] * (1 - fg[3])
+  if (a <= 0) return [0, 0, 0, 0]
+  return [0, 1, 2].map((i) => Math.round((fg[i] * fg[3] + bg[i] * bg[3] * (1 - fg[3])) / a)).concat(a)
+}
+const lum = ([r, g, b]) => [r, g, b].map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 }).reduce((acc, c, i) => acc + c * [0.2126, 0.7152, 0.0722][i], 0)
+const contrastRatio = (c1, c2) => { const l1 = lum(c1), l2 = lum(c2); return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100 }
+
+function effectiveBgOf(el) {
+  const chain = []
+  let cur = el
+  while (cur) {
+    if (cur.nodeType === 1) {
+      const c = rgbaOf(cs(cur).backgroundColor)
+      if (c[3] > 0) chain.push(c)
+      if (c[3] >= 0.999) break
+    }
+    cur = cur.parentElement ?? cur.getRootNode?.()?.host ?? null
+  }
+  if (!chain.length || chain.at(-1)[3] < 0.999) chain.push(rgbaOf(cs(document.body).backgroundColor))
+  return chain.reduceRight((bg, fg) => blendOver(fg, bg), [0, 0, 0, 1])
+}
+
+/** Desktop's ui_render wire check (wire chunk `At` + `ft`): checks whole-tree bounds and per-node schema degradation. */
+function withWireHandles(node) {
+  if (!node || typeof node !== 'object') return node
+  const needsPress = ['Button', 'Input', 'Select'].includes(node.type) && !node.press
+  const needsClient = node.type === 'Client' && !node.client
+  const next = {
+    ...node,
+    ...(needsPress && { press: { plugin: 'preview', handle: 1 }, props: { key: 'preview-key', ...node.props } }),
+    ...(needsClient && { client: { plugin: 'preview' } }),
+    ...(Array.isArray(node.children) && { children: node.children.map(withWireHandles) }),
+  }
+  return next
+}
+
+function collectDegraded(orig, parsed, out = []) {
+  if (!orig || typeof orig !== 'object' || !parsed || typeof parsed !== 'object') return out
+  if (orig.type && orig.type !== 'fragment' && orig.type !== 'Shader' && parsed.type === 'fragment') {
+    out.push({ type: orig.type, key: orig.props?.key ?? null })
+    return out
+  }
+  const oc = Array.isArray(orig.children) ? orig.children : [], pc = Array.isArray(parsed.children) ? parsed.children : []
+  for (let i = 0; i < Math.min(oc.length, pc.length); i++) collectDegraded(oc[i], pc[i], out)
+  return out
+}
+
+function checkWireTree(tree, parseRender, fromCli) {
+  const raw = JSON.stringify(tree)
+  const stack = [{ value: tree, depth: 0, nesting: 0, isChild: true }]
+  let nodes = 0, maxDepth = 0, maxNesting = 0
+  for (let cur = stack.pop(); cur !== undefined; cur = stack.pop()) {
+    const r = cur.value, isObj = typeof r === 'object' && r !== null
+    const isElem = isObj && 'type' in r, isText = cur.isChild && typeof r === 'string'
+    const depth = isElem ? cur.depth + 1 : cur.depth, nesting = isObj ? cur.nesting + 1 : cur.nesting
+    if (isElem || isText) {
+      nodes += 1 + (r?.type === 'Select' ? (r.props?.options?.length ?? 0) : r?.type === 'Markdown' ? (r.props?.pressableLinks?.length ?? 0) : 0)
+    }
+    if (depth > maxDepth) maxDepth = depth
+    if (nesting > maxNesting) maxNesting = nesting
+    if (isObj) { const arr = Array.isArray(r); for (const v of Object.values(r)) stack.push({ value: v, depth, nesting, isChild: arr }) }
+  }
+  const limitsOk = raw.length < 262144 && nodes < 2000 && maxDepth < 32 && maxNesting <= 66
+  if (!parseRender) return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk }
+  const candidate = fromCli ? tree : withWireHandles(tree)
+  const checked = parseRender({ tree: candidate, props: {}, rewritten: false, hooked: true })
+  const degraded = checked ? collectDegraded(candidate, checked.tree) : []
+  return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk, accepted: checked !== null, degraded, parsedTree: checked?.tree ?? null }
+}
+
+const measure = (sr) => {
+  if (!sr) return { buttons: [], inputs: [], selects: [], svgs: [], links: [], hoverCards: [], texts: [], font: cs(document.body).fontFamily.slice(0, 80) }
+  const openPops = [...document.querySelectorAll('[popover]')].filter((p) => p.matches(':popover-open'))
+  return {
+    buttons: [...sr.querySelectorAll('button')].map((b) => ({ key: b.getAttribute('data-press-key') ?? null, text: b.textContent.trim().slice(0, 40), ...box(b), bg: cs(b).backgroundColor, color: cs(b).color })),
+    inputs: [...sr.querySelectorAll('input, textarea')].map((i) => ({ key: i.closest('[data-engine-input]')?.getAttribute('data-press-key') ?? i.getAttribute('aria-label') ?? null, ...box(i), bg: cs(i).backgroundColor, shadow: cs(i).boxShadow })),
+    selects: [...sr.querySelectorAll('[data-engine-select]')].map((s) => ({ text: s.textContent.trim().slice(0, 40), ...box(s) })),
+    svgs: [...sr.querySelectorAll('img[src^="data:image/svg+xml"], iframe[sandbox], svg')].filter((el) => !el.ownerSVGElement).map((el) => ({ tag: el.tagName.toLowerCase(), alt: el.getAttribute('alt') ?? null, ...box(el) })),
+    links: [...sr.querySelectorAll('a, [data-engine-link]')].map((a) => ({ text: a.textContent.trim().slice(0, 40), href: a.getAttribute('href') ?? null, ...box(a), color: cs(a).color })),
+    hoverCards: [
+      ...[...sr.querySelectorAll('[data-hover-card], [data-hover-box] > [style*="position: absolute"], [data-hover-box] > [style*="position:absolute"]')].map((c) => ({ lifted: c.hasAttribute('popover'), open: c.hasAttribute('popover') ? c.matches(':popover-open') : cs(c).display !== 'none', ...box(c), bg: cs(c).backgroundColor })),
+      ...openPops.filter((p) => !sr.contains(p)).map((p) => ({ lifted: true, open: true, ...box(p), bg: cs(p).backgroundColor })),
+    ],
+    texts: [...sr.querySelectorAll('span')].filter((s) => s.children.length === 0 && s.textContent.trim()).slice(0, 40).map((s) => {
+      const bg = effectiveBgOf(s), fg = blendOver(rgbaOf(cs(s).color), bg)
+      return { text: s.textContent.trim().slice(0, 60), ...box(s), fontSize: cs(s).fontSize, weight: cs(s).fontWeight, color: cs(s).color, contrast: contrastRatio(fg, bg) }
+    }),
+    font: cs(sr.host).fontFamily.slice(0, 80),
+  }
+}
+
+/** Deterministic DOM diagnostics for agents: catches traps that static source checks miss. */
+function diagnose(sr, region, liftsHoverCards, baseDiags) {
+  const out = [...baseDiags]
+  const add = (code, severity, message, extra = {}) => out.push({ code, severity, message, ...extra })
+  if (!sr || !region) return out
+  const regBox = box(region)
+  // 1. Touching sibling buttons on the same row (Trap #1, Rule 3).
+  const byParent = new Map()
+  for (const b of sr.querySelectorAll('button')) {
+    const r = box(b)
+    if (r.w <= 0 || r.h <= 0) continue
+    const list = byParent.get(b.parentElement) ?? []
+    list.push({ el: b, ...r, label: b.textContent.trim().slice(0, 30) })
+    byParent.set(b.parentElement, list)
+  }
+  for (const list of byParent.values()) {
+    list.sort((a, b) => a.x - b.x)
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1], b = list[i]
+      const gap = Math.round((b.x - (a.x + a.w)) * 10) / 10
+      if (Math.abs(a.y - b.y) < 6 && gap >= -1 && gap < 2) {
+        add('TOUCHING_BUTTONS', 'warn', `Buttons "${a.label}" and "${b.label}" sit ${gap} px apart; Desktop adds no default Button gap — set columnGap={1} or gap="xs"`, { gap })
+      }
+    }
+  }
+  // 2. Horizontal overflow past the site region or un-truncated overflow (Rule 8, Trap #18).
+  if (regBox.w > 0) {
+    for (const el of sr.querySelectorAll('button, input, textarea, [data-engine-select], span, img, iframe')) {
+      const r = box(el)
+      if (r.w <= 0 || r.h <= 0 || cs(el).position === 'fixed') continue
+      const spill = Math.round((r.x + r.w - (regBox.x + regBox.w)) * 10) / 10
+      if (spill > 2) {
+        add('HORIZONTAL_OVERFLOW', 'warn', `${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 30) || el.getAttribute('placeholder') || ''}" extends ${spill} px past the ${input.site} width (${regBox.w} px); wrap truncating content in <Box flexGrow={1} minWidth={0}>`, { spill })
+        break
+      }
+    }
+  }
+  // 3. Accidental auto-mono grid from multi-space runs (Trap #27).
+  for (const s of sr.querySelectorAll('span')) {
+    if (s.closest('code, pre') || !/\s{2,}/.test(s.textContent)) continue
+    if (/mono|consolas|courier/i.test(cs(s).fontFamily)) {
+      add('ACCIDENTAL_MONO_GRID', 'info', `Text "${s.textContent.trim().slice(0, 40)}" triggered Desktop's multi-space auto-mono grid rule, which also forces sibling lines into monospace`)
+      break
+    }
+  }
+  // 4. Hover-card traps: transparent card in dock pane (Trap #40) or unlifted card in band/rail (Trap #5).
+  for (const hb of sr.querySelectorAll('[data-hover-box]')) {
+    for (const child of hb.children) {
+      const st = cs(child)
+      const isAbsCard = child.style.position === 'absolute' || st.position === 'absolute'
+      if (!liftsHoverCards && isAbsCard && rgbaOf(st.backgroundColor)[3] === 0) {
+        add('TRANSPARENT_PANE_HOVER_CARD', 'warn', 'Hover card in a dock pane has a transparent background, so underlying rows bleed through; set backgroundColor="composerSidebarBackground" and key every row')
+      }
+      if (liftsHoverCards && isAbsCard && !child.hasAttribute('popover') && !child.hasAttribute('data-hover-card')) {
+        add('UNLIFTED_HOVER_CARD', 'warn', `Hover card in ${input.site} was not lifted to a native popover (check for hover.scope, which breaks lifting on band and rail)`)
+      }
+    }
+  }
+  // 5. Zero-size interactive or visual elements.
+  for (const el of sr.querySelectorAll('img, iframe, button, input, textarea, [data-engine-select]')) {
+    if (cs(el).display === 'none') continue
+    const r = box(el)
+    if (r.w === 0 || r.h === 0) add('ZERO_SIZE_ELEMENT', 'warn', `${el.tagName.toLowerCase()} rendered at ${r.w}x${r.h} px`)
+  }
+  // 6. Low text contrast (< 2.5 for dim/caption, < 3.0 for primary text).
+  for (const s of sr.querySelectorAll('span')) {
+    if (s.children.length > 0 || !s.textContent.trim() || cs(s).display === 'none' || Number(cs(s).opacity) < 0.2) continue
+    const r = box(s)
+    if (r.w <= 0 || r.h <= 0) continue
+    const bg = effectiveBgOf(s), fg = blendOver(rgbaOf(cs(s).color), bg), ratio = contrastRatio(fg, bg)
+    const isDim = s.hasAttribute('data-dim') || parseFloat(cs(s).fontSize) <= 12.5
+    if (ratio < (isDim ? 2.5 : 3.0)) {
+      add('LOW_CONTRAST_TEXT', 'warn', `Text "${s.textContent.trim().slice(0, 35)}" has contrast ${ratio}:1 against its background`, { contrast: ratio })
+      break
+    }
+  }
+  return out
+}
+
+// --measure: the player's fields, sampled on the real clock, as the report's shader.runtime.
 const r2 = (v) => Math.round(v * 100) / 100
 function runtime(samples, stops, sh, s) {
   const first = samples[0], last = samples.at(-1), span = (k) => samples.map((x) => x[k])
@@ -51,7 +237,6 @@ function runtime(samples, stops, sh, s) {
     clock: 'real', windowMs: sh.measure, samples: samples.length,
     msPerFrame: timed.length ? { mean: r2(timed.reduce((a, b) => a + b, 0) / timed.length), max: r2(Math.max(...timed)) } : null,
     ...(!timed.length && { msPerFrameMissing: !samples.length ? 'the player gave no sample: it stopped or never drew' : samples.some((x) => x.timer) ? 'the GPU timer gave no reading' : 'no GPU timer (EXT_disjoint_timer_query_webgl2) in this browser' }),
-    // A nap adds 0.25 s to the player's time and draws nothing, so a resting Shader's fps blends awake frames and naps.
     fps: first && last.time > first.time ? Math.round(((last.frame - first.frame) / (last.time - first.time)) * 10) / 10 : null,
     fpsWall: first && last.at > first.at ? Math.round(((last.frame - first.frame) / (last.at - first.at)) * 10000) / 10 : null,
     frames: last?.frame ?? 0,
@@ -65,30 +250,113 @@ function runtime(samples, stops, sh, s) {
   }
 }
 
+/** Builds a still-ground SVG when ThemeGround holds a vector drawing (sitesFile `fa`). */
+function buildGroundSvg(drawing) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('class', 'absolute inset-0 size-full')
+  const { width: w, height: h, paths, tile } = drawing
+  const scale = tile ? Math.sqrt((tile.width / w) * (tile.height / h)) : 1
+  const makePaths = (parent) => {
+    for (const p of paths) {
+      const el = document.createElementNS(ns, 'path')
+      el.setAttribute('d', p.d)
+      if (p.strokeWidth === undefined) { el.setAttribute('fill', p.color); el.setAttribute('fill-rule', 'evenodd') }
+      else { el.setAttribute('fill', 'none'); el.setAttribute('stroke', p.color); el.setAttribute('stroke-width', String(p.strokeWidth / scale)); el.setAttribute('stroke-linecap', 'round'); el.setAttribute('stroke-linejoin', 'round'); if (!tile) el.setAttribute('vector-effect', 'non-scaling-stroke') }
+      parent.appendChild(el)
+    }
+  }
+  if (!tile) {
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.setAttribute('preserveAspectRatio', 'none'); makePaths(svg)
+  } else {
+    const defs = document.createElementNS(ns, 'defs'), pat = document.createElementNS(ns, 'pattern'), rect = document.createElementNS(ns, 'rect')
+    pat.setAttribute('id', 'preview-ground-pattern'); pat.setAttribute('width', String(tile.width)); pat.setAttribute('height', String(tile.height))
+    pat.setAttribute('patternUnits', 'userSpaceOnUse'); pat.setAttribute('viewBox', `0 0 ${w} ${h}`); pat.setAttribute('preserveAspectRatio', 'none')
+    makePaths(pat); defs.appendChild(pat)
+    rect.setAttribute('width', '100%'); rect.setAttribute('height', '100%'); rect.setAttribute('fill', 'url(#preview-ground-pattern)')
+    svg.append(defs, rect)
+  }
+  return svg
+}
+
+/** Sample native conversation rows for --site theme, using Desktop's own data-cds and data-engine-styled hooks. */
+function buildThemeSpecimen(column) {
+  const wrap = document.createElement('div')
+  wrap.className = 'preview-specimen'
+  wrap.innerHTML = `
+    <div class="preview-user-row" data-engine-styled="user"><div data-cds="UserMessage"><div class="cds-user-message-body preview-user-bubble bg-[var(--cds-bg-user-message)]">Review the palette contrast, glass blur and code block colors in both modes.</div></div></div>
+    <div data-engine-styled="tool"><div data-cds="ToolUse" class="preview-tool-row">Read 3 files · 12 ms</div></div>
+    <div data-engine-styled="reply"><div data-cds="Prose" class="preview-prose">
+      <h3>Theme preview specimen</h3>
+      <p>Body text sits over the surface or glass veil, with <span style="color:var(--cds-text-secondary)">secondary notes</span>, <span style="color:var(--cds-text-muted)">muted hints</span>, and an <a href="https://example.com">inline documentation link</a>.</p>
+      <div class="epitaxy-fence preview-fence" data-code-text="export const ready = true">export const ready = true // surface-1 code block</div>
+    </div></div>`
+  column.appendChild(wrap)
+  return wrap
+}
+
+const saveName = () => `${frameNo === null ? 'preview' : `frame-${frameNo.padStart(4, '0')}`}-${mode}`
+let hostRef = null, regionRef = null, liftsRef = false
+const baseDiags = []
+
 try {
   const info = await (await fetch('/__preview-names.json')).json()
   const N = Object.fromEntries(Object.entries(info.names).map(([k, v]) => [k, v.value]))
+  const X = info.extra ?? {}
   report.build = { engine: info.engineFile, sites: info.sitesFile, theme: info.themeFile }
   await Promise.all([...info.sheets].reverse().map((href) => new Promise((ok) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.onload = l.onerror = ok; document.head.prepend(l) })))
-  const Eng = await import('/assets/v1/__preview-engine.js')
-  const Sites = await import('/assets/v1/__preview-sites.js')
-  const Theme = await import(`/assets/v1/${info.themeFile}`)
-  const E = (k) => Eng[`__${N[k]}`], S = (k) => Sites[`__${N[k]}`]
+  const [Eng, Sites, Theme, StyleMod, WireMod] = await Promise.all([
+    import('/assets/v1/__preview-engine.js'),
+    import('/assets/v1/__preview-sites.js'),
+    import(`/assets/v1/${info.themeFile}`),
+    info.themeStyle?.patched ? import(info.themeStyle.patched) : Promise.resolve(null),
+    info.wire?.patched ? import(info.wire.patched) : Promise.resolve(null),
+  ])
+  const E = (k) => Eng[`__${N[k] ?? X[k]}`], S = (k) => Sites[`__${N[k] ?? X[k]}`]
   const handlers = { press() {}, input() {}, select() {} }
   const frame = document.querySelector('.dframe-root'), ground = document.querySelector('.dframe-content')
+  const column = document.getElementById('column')
 
   // The theme: the input's colors, else the palette this computer's Desktop keeps for the active mod theme.
   const theme = input.theme ?? {}
   const colors = theme.colors ?? (input.theme ? null : user?.palette)
   if (colors) { Theme[N.applyTheme](colors, { target: root }); report.steps.push('colors') }
-  if (theme.backdrop && theme.backdropTree) {
+
+  // Still ground: { color }, { gradient } or { vector } with no scene hook.
+  if (theme.backdrop && !theme.backdrop.scene && !theme.backdropTree && !input.shader) {
+    const parseGround = S('stillGround')
+    const g = parseGround ? parseGround(theme.backdrop) : null
+    if (!g) {
+      baseDiags.push({ code: 'INVALID_STILL_GROUND', severity: 'error', message: 'backdrop holds a value outside ThemeGround ({ color }, { gradient } or { vector }), so Desktop draws no ground' })
+    } else {
+      const div = document.createElement('div')
+      div.setAttribute('aria-hidden', 'true'); div.setAttribute('inert', '')
+      div.setAttribute('data-engine-backdrop', ''); div.setAttribute('data-engine-still-ground', '')
+      div.className = 'pointer-events-none absolute inset-0 -z-20 overflow-hidden'
+      Object.assign(div.style, g.style)
+      if (g.drawing) div.appendChild(buildGroundSvg(g.drawing))
+      ground.prepend(div)
+      S('backdropOn')(frame)
+      report.steps.push('still-ground')
+    }
+  }
+
+  if (theme.backdrop && theme.backdropTree && !input.shader) {
+    const sanitize = S('sanitizeScene')
+    const rawSvg = theme.backdropTree.type === 'Svg' ? theme.backdropTree.props?.source : null
+    if (sanitize && typeof rawSvg === 'string') {
+      const cleaned = sanitize(rawSvg)
+      report.backdrop = { chars: rawSvg.length, accepted: cleaned !== null }
+      if (cleaned === null) baseDiags.push({ code: 'BACKDROP_SCENE_REFUSED', severity: 'error', message: `Desktop's scene sanitizer refused the Backdrop Svg (${rawSvg.length} chars; max 131,072, pure <svg> with no <image> or embedded fonts)` })
+    }
     const layer = S('backdropLayer')(document)
     ground.prepend(layer)
     S('backdropMark')(layer, theme.backdrop.scene)
     const holder = document.createElement('div'); holder.className = 'absolute inset-0'
     const host = document.createElement('div'); host.className = 'absolute inset-0'; host.setAttribute('data-plugin-drawn', 'Backdrop'); host.setAttribute('data-engine-swaps-once-loaded', '')
     holder.appendChild(host); layer.appendChild(holder)
-    const site = S('backdropSite')
+    const allowMotion = frameNo !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const site = (allowMotion && S('backdropMovingSite')) || S('backdropSite')
     E('attach')(host, site.surfaceCss)
     E('build')(host, site.shapeTree(theme.backdropTree), { handlers, clients: null, liftsHoverCards: false })
     if (theme.backdrop.glass) { S('glass')(frame, theme.backdrop.glass, mode); report.steps.push('glass') }
@@ -97,15 +365,10 @@ try {
     await new Promise((ok) => { const img = host.shadowRoot.querySelector('img'); if (!img || img.complete) ok(); else { img.onload = img.onerror = ok } })
   }
 
-  // The Shader, in the app's own worker, driven with the messages the PointerBackdrop chunk sends: start, stage,
-  // pause, then underlay (the Svg over the surface color) once the worker names its size. The driver is this page,
-  // not the app's own path: it sends no composer box, no veils, no pointer but the one --click asks for and no GPU
-  // class, and it treats the Svg as still. isFrosted is on, so the worker posts the 64x40 readback the app's glass
-  // paints from.
+  // The Shader, in the app's own worker, driven with the messages the PointerBackdrop chunk sends.
   if (input.shader) {
     const sh = input.shader
     report.shader = { worker: sh.worker, desktop: sh.desktop, cli: sh.cli, driver: `preview page after PointerBackdrop, not the app${sh.click ? '; one pointer, from --click' : ''}${sh.measure ? "; a copy of the app's worker with one preview-metrics listener appended, from --measure" : ''}`, messages: [], sizes: [], size: null, sharpness: null, frost: null }
-    // --click: the frost cell under the pointer at each readback after drawn, named by what had been sent by then.
     const click = sh.click && (report.shader.click = { ...sh.click, cell: null, pressedAt: null, liftedAt: null, samples: [] })
     let afterClick = 0
     const gl = document.createElement('canvas').getContext('webgl2'), dbg = gl?.getExtension('WEBGL_debug_renderer_info')
@@ -122,14 +385,10 @@ try {
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sh.svg)}`
     await img.decode().catch(() => {})
     const t0 = performance.now(), at = () => Math.round(performance.now() - t0)
-    // With frames, shader-clock.js runs before the worker and the page steps each frame itself, from fit on.
     const w = new Worker(sh.frames ? '/__preview-shader-clock.js' : sh.worker, { type: 'module', name: 'backdrop' })
     const STOPS = ['refused', 'unfit', 'flash', 'slow', 'lost']
     let drawn = false, readbacks = 0, reply = null, tick = 0, drawnTick = null
     const ask = (msg) => new Promise((ok, no) => { reply = (d) => (d.preview === 'error' ? no(new Error(d.error)) : ok(d)); w.postMessage(msg) })
-    // Frame n is the nth frame request after the first frame drawn. While the shader moves, the worker draws at each
-    // request with 1/fps, so frame n sits at n/fps s on the shader's clock. A calm shader naps instead: the nap adds
-    // 0.25 s and the request after it draws nothing, so from the first nap on `t` is nominal and `naps` counts them.
     const stepFrames = async () => {
       const fps = sh.ir.fps ?? 60, want = new Set(sh.frames), last = Math.max(...sh.frames)
       let naps = 0
@@ -148,8 +407,6 @@ try {
       }
       return 'drawn'
     }
-    // --measure: the patched worker answers preview-metrics with its player's fields; the page asks every 100 ms of the
-    // real clock from the first drawn frame until the window ends or the player stops.
     const samples = [], stops = []
     let poll = null
     const measured = (ok) => {
@@ -162,12 +419,10 @@ try {
       w.addEventListener('message', ({ data: d }) => {
         if (d?.preview === 'metrics') { if (d.player) samples.push({ at: at(), ...d.player }); return }
         if (d?.preview) { reply?.(d); return }
-        // The worker posts drawn inside the frame it first draws, before that frame's reply.
         if (sh.frames && d === 'drawn' && drawnTick === null) drawnTick = tick
         if (sh.frames && d === 'fit' && !report.shader.frames) stepFrames().then(ok, (e) => { report.shader.messages.push({ at: at(), error: e.message }); ok('frames failed') })
         if (sh.frames && d instanceof ImageData) return
         if (d instanceof ImageData) {
-          // Three readbacks after drawn, so the one kept is a frame the shader painted, not the first clear.
           if (drawn && ++readbacks === 3) {
             const sum = [0, 0, 0, 0]
             for (let i = 0; i < d.data.length; i++) sum[i % 4] += d.data[i]
@@ -179,15 +434,12 @@ try {
             const i = (cy * d.width + cx) * 4
             const phase = click.pressedAt === null ? 'before' : click.liftedAt === null ? 'hold' : 'after'
             click.samples.push({ at: at(), phase, rgba: [...d.data.slice(i, i + 4)] })
-            // Three readbacks after the lift show the shader let go; the mean above is kept as without --click.
             if (phase === 'after' && ++afterClick >= 3 && report.shader.frost) ok('drawn')
           }
           return
         }
         report.shader.messages.push({ at: at(), msg: d })
         if (Array.isArray(d)) {
-          // The worker's drawing size; it can grow again after a while. Sharpness is its width over the stage's CSS
-          // width, the figure validate prints as sharpness. The driver names no GPU class, so no tier is claimed.
           report.shader.sizes.push(d); report.shader.size = d
           report.shader.sharpness = Math.round((d[0] / report.shader.stage.width) * 100) / 100
           const c = new OffscreenCanvas(Math.ceil(d[0]), Math.ceil(d[1])), cx = c.getContext('2d')
@@ -204,8 +456,6 @@ try {
       w.postMessage({ kind: 'pause', isPaused: false })
       if (click) {
         if (click.x > b.width || click.y > b.height) { report.shader.messages.push({ at: at(), error: `--click ${click.x},${click.y} is outside the ${b.width}x${b.height} stage` }); ok('click outside the stage'); return }
-        // As PointerBackdrop's onPoint and onLift: a press, a move to the release point while pressed, a release there,
-        // then the lift. The release point is the press point unless --click names another.
         const point = (x, y, isPressed) => w.postMessage({ kind: 'point', id: 1, x, y, isPressed, isOverApp: false })
         setTimeout(() => {
           point(click.x, click.y, true); click.pressedAt = at()
@@ -216,39 +466,120 @@ try {
     clearInterval(poll)
     if (sh.measure) report.shader.runtime = runtime(samples, stops, sh, report.shader)
     report.steps.push('shader')
-    // Under --measure a player's stop is a measured outcome, kept in runtime.stops, not a failed run; a refusal still fails.
     if (report.shader.status !== 'drawn' && !(sh.measure && ['flash', 'slow', 'lost', 'unfit'].includes(report.shader.status))) throw new Error(`shader: ${report.shader.status}`)
   }
 
-  // The tree, in the site the engine's own wrapper would give it.
-  // The tree is drawn as given. Desktop's own check runs on the wire form the CLI sends, which this input is not.
-  const tree = input.tree ?? sample
-  const band = input.site === 'band'
-  const region = document.createElement('div'); region.className = `min-h-0 min-w-0 text-body text-primary ${band ? E('bandClass') : N.paneClass}`
-  const scroll = document.createElement('div'); scroll.setAttribute('data-engine-site', band ? 'AbovePrompt' : 'Pane'); scroll.setAttribute('data-engine-site-drawn', 'true'); scroll.className = E('siteClass')
-  const mid = document.createElement('div'); Object.assign(mid.style, E('holderStyle'))
-  const host = document.createElement('div'); host.setAttribute('data-plugin-drawn', band ? 'AbovePrompt' : 'Pane'); host.className = N.hostClass
-  mid.appendChild(host); scroll.appendChild(mid); region.appendChild(scroll)
-  if (band) {
-    // The band sits above the composer in a 768 px column, 96 px from the window's bottom (an assumption for the frame).
-    const holderB = document.createElement('div'); holderB.style.cssText = 'position:absolute;left:50%;bottom:96px;width:768px;transform:translateX(-50%)'
-    holderB.appendChild(region); document.getElementById('panel').appendChild(holderB)
-  } else document.getElementById('column').appendChild(region)
-  E('attach')(host, band ? E('bandCss') : '')
-  E('build')(host, (band ? E('bandShaper') : E('defaultShaper'))(tree), { handlers, clients: null, liftsHoverCards: band })
-  report.region = { ...box(region), bg: cs(region).backgroundColor, radius: cs(region).borderRadius }
+  if (frame.hasAttribute('data-engine-glass-unsuited')) {
+    baseDiags.push({ code: 'GLASS_TINT_UNSUITED', severity: 'warn', message: `Desktop dropped glass.tint "${theme.backdrop?.glass?.tint}" in ${mode} mode because its luminance does not fit ${mode} (light needs >= 0.179, dark <= 0.179)` })
+  }
+
+  // ThemeStyle & message colors: validate with Desktop's own parser and apply variables to the transcript column.
+  const msgInputs = colors?.inputs?.[mode] ?? {}
+  const msgColors = Object.fromEntries(['bg-user-message', 'text-user-message', 'bg-assistant-message', 'text-assistant-message'].filter((k) => /^#[0-9a-f]{6}$/i.test(msgInputs[k] ?? '')).map((k) => [k, msgInputs[k]]))
+  for (const [k, v] of Object.entries(msgColors)) column.style.setProperty(`--cds-${k}`, v)
+  if ((theme.style || Object.keys(msgColors).length) && StyleMod) {
+    const parsed = theme.style ? StyleMod.__parseStyle(theme.style) : {}
+    if (typeof parsed === 'string') {
+      report.themeStyle = { valid: false, error: parsed }
+      baseDiags.push({ code: 'THEME_STYLE_INVALID', severity: 'error', message: `Desktop refused theme.style: ${parsed}` })
+    } else {
+      const probe = document.createElement('span'); probe.style.display = 'none'; root.appendChild(probe)
+      const literalOf = (tokName) => { probe.style.color = `var(--cds-${tokName})`; return cs(probe).color }
+      const built = StyleMod.__buildStyle(parsed, {
+        messageColors: msgColors, literalOf, fontNames: new Map(), keepsOwnFont: false,
+        isForOtherMode: Boolean(theme.overrideColorScheme && theme.overrideColorScheme !== mode),
+        isOverBackdrop: frame.hasAttribute('data-engine-backdrop-on'),
+      })
+      probe.remove()
+      built.variables.forEach((val, key) => column.style.setProperty(key, val))
+      column.setAttribute('data-engine-style', built.marks)
+      report.steps.push('style')
+      report.themeStyle = { valid: true, marks: built.marks, isTilted: built.isTilted, contrastRefusal: built.hasRefusal }
+      if (built.hasRefusal) baseDiags.push({ code: 'THEME_STYLE_CONTRAST_REFUSAL', severity: 'warn', message: 'A theme.style rule puts text under 3:1 contrast against what lies behind it in this mode, so Desktop falls back to its own colors for that rule' })
+    }
+  }
+
+  // Site mounting: theme specimen when --site theme has no mod tree; otherwise Pane, rail, band, footer or transcript row.
+  if (input.site === 'theme' && !input.tree) {
+    const specimen = buildThemeSpecimen(column)
+    regionRef = specimen
+  } else {
+    const rawTree = input.tree ?? sample
+    const { parsedTree, ...wireInfo } = checkWireTree(rawTree, WireMod?.__parseRender, input.wireSource === 'cli')
+    report.wire = wireInfo
+    if (!wireInfo.limitsOk || wireInfo.accepted === false) {
+      baseDiags.push({ code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `Desktop refused the whole wire tree (${wireInfo.chars}/262144 chars, ${wireInfo.nodes}/2000 nodes, depth ${wireInfo.depth}/32, nesting ${wireInfo.nesting}/66); the site clears on screen` })
+    } else if (wireInfo.degraded?.length) {
+      baseDiags.push({ code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${wireInfo.degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check required props such as non-empty Svg alt, key or <=500 Select options)`, degraded: wireInfo.degraded })
+    }
+    const tree = parsedTree ?? rawTree
+
+    const site = input.site
+    const isBand = site === 'band', isRail = site === 'rail', isFooter = site === 'footer', isRow = site === 'message' || site === 'tool'
+    liftsRef = isBand || isRail
+    const compName = isBand ? 'AbovePrompt' : isFooter ? 'SessionMode' : site === 'message' ? 'AssistantMessage' : site === 'tool' ? 'ToolUse' : 'Pane'
+    const regionCls = isBand ? E('bandClass') : isRail ? 'w-full px-xs max-h-[calc(var(--engine-rail-rows,12)*1lh+var(--spacing,4px)*2)] py-1' : isFooter ? 'inline-flex items-center text-body text-secondary' : isRow ? 'w-full max-h-[70vh] overflow-y-auto' : N.paneClass
+    const region = document.createElement('div'); region.className = `min-h-0 min-w-0 text-body text-primary ${regionCls}`
+    const scroll = document.createElement('div'); scroll.setAttribute('data-engine-site', compName); scroll.setAttribute('data-engine-site-drawn', 'true'); scroll.className = E('siteClass')
+    const mid = document.createElement('div'); Object.assign(mid.style, E('holderStyle'))
+    const host = document.createElement('div'); host.setAttribute('data-plugin-drawn', compName); host.className = N.hostClass
+    mid.appendChild(host); scroll.appendChild(mid); region.appendChild(scroll)
+
+    if (isBand) {
+      const holderB = document.createElement('div'); holderB.style.cssText = 'position:absolute;left:50%;bottom:96px;width:768px;max-width:calc(100% - 48px);transform:translateX(-50%)'
+      holderB.appendChild(region); document.getElementById('panel').appendChild(holderB)
+    } else if (isRail) {
+      const rail = document.getElementById('rail'); rail.style.display = 'block'; rail.style.setProperty('--engine-rail-rows', '12')
+      rail.setAttribute('data-engine-rail-pane', 'preview-rail'); rail.appendChild(region)
+    } else if (isFooter) {
+      const bar = document.getElementById('footer-bar'); bar.style.display = 'flex'
+      const label = document.createElement('span'); label.style.cssText = 'color:var(--cds-text-muted);font-size:13px'; label.textContent = 'Claude Sonnet'
+      const strip = document.createElement('span'); strip.setAttribute('data-engine-footer-strip', ''); strip.className = 'flex min-w-0 items-center gap-sm'
+      strip.appendChild(region); bar.append(strip, label)
+    } else {
+      column.appendChild(region)
+    }
+    const surfaceCss = isBand ? E('bandCss') : isFooter ? (E('footerCss') ?? '') : ''
+    const shaper = isBand ? E('bandShaper') : isFooter ? (E('footerShaper') ?? E('defaultShaper')) : E('defaultShaper')
+    E('attach')(host, surfaceCss)
+    E('build')(host, shaper(tree), { handlers, clients: null, liftsHoverCards: liftsRef })
+    hostRef = host; regionRef = region
+  }
 
   const tok = (n) => cs(root).getPropertyValue(n).trim()
   report.tokens = Object.fromEntries(['--cds-surface-0', '--cds-surface-1', '--cds-surface-2', '--cds-text-primary', '--cds-text-secondary', '--cds-page-bg'].map((n) => [n, tok(n)]))
-  report.frame = { glass: frame.hasAttribute('data-engine-glass'), backdropOn: frame.hasAttribute('data-engine-backdrop-on') }
-  // The glass: the veil host's ::before tints and fades, its ::after blurs. A mask of "none" means the fade broke.
+  report.frame = { glass: frame.hasAttribute('data-engine-glass'), glassUnsuited: frame.hasAttribute('data-engine-glass-unsuited'), backdropOn: frame.hasAttribute('data-engine-backdrop-on') }
   const panel = document.getElementById('panel'), veil = getComputedStyle(panel, '::before'), frost = getComputedStyle(panel, '::after')
   report.veil = { tint: veil.backgroundColor, fade: veil.maskImage === 'none' ? 'none' : 'gradient', blur: frost.backdropFilter, blurBand: frost.maskImage === 'none' ? 'none' : 'gradient' }
-  // Measure once fonts have loaded: before that the boxes use a fallback face and their widths are wrong.
+
+  // Event-driven layout settle: trigger font fetches by forcing layout, await fonts + shadow images, then two paint frames.
+  regionRef?.getBoundingClientRect()
   await document.fonts.ready
-  await new Promise((ok) => setTimeout(ok, 1500))
-  Object.assign(report, measure(host.shadowRoot))
-  report.region = { ...box(region), bg: cs(region).backgroundColor, radius: cs(region).borderRadius }
+  await Promise.all([...document.fonts].filter((f) => f.status === 'loading').map((f) => f.loaded.catch(() => {})))
+  if (hostRef?.shadowRoot) {
+    await Promise.all([...hostRef.shadowRoot.querySelectorAll('img')].map((i) => (i.complete ? null : new Promise((ok) => { i.onload = i.onerror = ok }))))
+  }
+  await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
+
+  if (regionRef && !hostRef) {
+    // Specimen contrast & link-under-glass check for --site theme.
+    const link = regionRef.querySelector('a'), prose = regionRef.querySelector('[data-cds="Prose"]'), bubble = regionRef.querySelector('.preview-user-bubble')
+    if (prose && link && bubble) {
+      const proseBg = effectiveBgOf(prose), proseFg = blendOver(rgbaOf(cs(prose).color), proseBg)
+      const bubbleBg = effectiveBgOf(bubble), bubbleFg = blendOver(rgbaOf(cs(bubble).color), bubbleBg)
+      report.specimen = {
+        proseColor: cs(prose).color, linkColor: cs(link).color, linkMatchesProse: cs(link).color === cs(prose).color,
+        proseContrast: contrastRatio(proseFg, proseBg), userBubbleBg: cs(bubble).backgroundColor, userContrast: contrastRatio(bubbleFg, bubbleBg),
+      }
+      if (report.specimen.proseContrast < 3) baseDiags.push({ code: 'LOW_CONTRAST_TEXT', severity: 'warn', message: `Assistant prose contrast is ${report.specimen.proseContrast}:1 over the theme surface/glass` })
+      if (report.specimen.userContrast < 3) baseDiags.push({ code: 'LOW_CONTRAST_TEXT', severity: 'warn', message: `User message contrast is ${report.specimen.userContrast}:1` })
+    }
+  }
+
+  Object.assign(report, measure(hostRef?.shadowRoot))
+  report.region = regionRef ? { ...box(regionRef), bg: cs(regionRef).backgroundColor, radius: cs(regionRef).borderRadius } : null
+  report.diagnostics = diagnose(hostRef?.shadowRoot, regionRef, liftsRef, baseDiags)
+
   if (frameNo !== null) {
     // An Svg without isInteractive is an <img>, whose clock no script can pause. For a frame, each one is redrawn as a
     // sandboxed document of the same box, size and color scheme, which the capture can pause. Not the app's own path.
@@ -257,7 +588,7 @@ try {
     for (let i = 0; i < roots.length; i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot)
     const loads = []
     report.redrawnImages = 0
-    for (const root of roots) for (const img of root.querySelectorAll('img[src^="data:image/svg+xml"]')) {
+    for (const rootEl of roots) for (const img of rootEl.querySelectorAll('img[src^="data:image/svg+xml"]')) {
       const b = img.getBoundingClientRect(), st = cs(img)
       const frameEl = document.createElement('iframe')
       frameEl.setAttribute('sandbox', '')
@@ -275,7 +606,48 @@ try {
 } catch (e) {
   report.failed = String(e?.stack ?? e).slice(0, 800)
 }
+
+// Hooks for capture.mjs: locate a hover target, re-measure after pointer hover, and compute a tight site crop clip.
+window.__hoverTarget = (query) => {
+  const sr = hostRef?.shadowRoot
+  if (!sr) return { found: false }
+  const candidates = [
+    sr.querySelector(`[data-press-key=${CSS.escape(query)}]`),
+    sr.querySelector(`[data-hover-box=${CSS.escape(query)}]`),
+    ...[...sr.querySelectorAll('[data-hover-anchor], [data-hover-box], button, [data-engine-select], a')].filter((el) => el.textContent.trim() === query || el.textContent.trim().includes(query)),
+  ].filter(Boolean)
+  let el = candidates[0] ?? null
+  if (!el) { try { el = sr.querySelector(query) } catch {} }
+  if (!el) return { found: false }
+  const b = el.getBoundingClientRect()
+  if (el.focus) el.focus({ preventScroll: true })
+  return { found: true, x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), tag: el.tagName.toLowerCase(), text: el.textContent.trim().slice(0, 40) }
+}
+
+window.__remeasure = async () => {
+  if (!hostRef?.shadowRoot) return null
+  Object.assign(report, measure(hostRef.shadowRoot))
+  report.diagnostics = diagnose(hostRef.shadowRoot, regionRef, liftsRef, baseDiags)
+  document.getElementById('out').textContent = JSON.stringify(report, null, 1)
+  await fetch(`/__save?name=${saveName()}`, { method: 'POST', body: JSON.stringify(report, null, 1) })
+  return { hoverCards: report.hoverCards, buttons: report.buttons }
+}
+
+window.__cropClip = (pad = 24) => {
+  const base = (input.site === 'footer' ? document.getElementById('footer-bar') : input.site === 'rail' ? document.getElementById('rail') : regionRef)
+  if (!base) return null
+  const boxes = [base.getBoundingClientRect()]
+  for (const p of document.querySelectorAll('[popover]')) if (p.matches(':popover-open')) boxes.push(p.getBoundingClientRect())
+  if (hostRef?.shadowRoot) for (const c of hostRef.shadowRoot.querySelectorAll('[data-hover-box] > *')) if (cs(c).display !== 'none') boxes.push(c.getBoundingClientRect())
+  const left = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.left)) - pad))
+  const top = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.top)) - pad))
+  const right = Math.min(innerWidth, Math.ceil(Math.max(...boxes.map((b) => b.right)) + pad))
+  const bottom = Math.min(innerHeight, Math.ceil(Math.max(...boxes.map((b) => b.bottom)) + pad))
+  return { x: left, y: top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) }
+}
+
 document.getElementById('out').textContent = JSON.stringify(report, null, 1)
 window.__report = report
-await fetch(`/__save?name=${frameNo === null ? 'preview' : `frame-${frameNo.padStart(4, '0')}`}-${mode}`, { method: 'POST', body: JSON.stringify(report, null, 1) })
+await fetch(`/__save?name=${saveName()}`, { method: 'POST', body: JSON.stringify(report, null, 1) })
 window.__done = true
+resolveDone(report.failed ?? 'ok')

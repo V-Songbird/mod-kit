@@ -13,11 +13,22 @@
   .dframe-content { position: relative; isolation: isolate; width: 100%; height: 100%; }
   .preview-panel { position: absolute; inset: 0; }
   .preview-column { position: relative; margin: 0 auto; width: var(--transcript-measure, 768px); max-width: 100%; height: 100%; box-sizing: border-box; padding: 32px 24px; }
+  .preview-rail { position: absolute; top: 32px; right: 24px; width: 317px; box-sizing: border-box; background: var(--cds-surface-2, var(--cds-page-bg)); border: 1px solid var(--cds-border); border-radius: 12px; padding: 12px; display: none; }
+  .preview-footer { position: absolute; left: 50%; bottom: 36px; width: var(--transcript-measure, 768px); max-width: calc(100% - 48px); transform: translateX(-50%); box-sizing: border-box; background: var(--cds-surface-1); border: 1px solid var(--cds-border); border-radius: 12px; padding: 8px 14px; display: none; align-items: center; justify-content: space-between; gap: 12px; }
+  .preview-specimen { display: flex; flex-direction: column; gap: 20px; max-width: 100%; }
+  .preview-user-row { display: flex; justify-content: flex-end; }
+  .preview-user-bubble { background-color: var(--cds-bg-user-message, var(--cds-surface-2)); color: var(--cds-text-user-message, var(--cds-text-primary)); border-radius: 16px; padding: 10px 16px; max-width: 78%; font-size: 15px; line-height: 20px; }
+  .preview-tool-row { color: var(--cds-text-secondary); font-size: 13px; line-height: 18px; padding: 4px 8px; border-radius: 6px; width: fit-content; }
+  .preview-prose { color: var(--cds-text-assistant-message, var(--cds-text-primary)); font-size: 15px; line-height: 22px; display: flex; flex-direction: column; gap: 10px; }
+  .preview-prose h3 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; }
+  .preview-prose p { margin: 0; }
+  .preview-prose a { color: var(--cds-text-link-color, var(--cds-text-accent)); text-decoration: underline; }
+  .preview-fence { background: var(--code-fence-bg, var(--cds-surface-1)); border: 1px solid var(--cds-border); border-radius: 8px; padding: 10px 14px; font-family: var(--cds-font-mono, monospace); font-size: 13px; line-height: 19px; color: var(--cds-text-primary); }
   #out { display: none; }
 </style>
 </head>
 <body>
-<div class="dframe-root"><div class="dframe-content"><div class="engine-veil-host preview-panel" id="panel"><div class="preview-column" id="column"></div></div></div></div>
+<div class="dframe-root"><div class="dframe-content"><div class="engine-veil-host epitaxy-chat-panel preview-panel" id="panel"><div class="preview-column" id="column" data-epitaxy-transcript-region=""></div><div class="preview-rail" id="rail"></div><div class="preview-footer" id="footer-bar"></div></div></div></div>
 <pre id="out"></pre>
 <script type="module" src="/preview.js"></script>
 </body>

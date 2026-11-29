@@ -1,24 +1,24 @@
 #!/usr/bin/env node
-// Desktop preview: draws a mod tree, and optionally a theme, with the code and stylesheets of the Claude Desktop app
-// installed on this computer, in a loopback page, and saves PNGs and a measurement report.
+// Desktop preview: draws a mod tree, a live mod folder, and optionally a theme, with the code and stylesheets of the
+// Claude Desktop app installed on this computer, in a loopback page, and saves PNGs and a measurement + diagnostic report.
 // Each run extracts the app's renderer into a cache folder outside any Git work tree. No byte of the app is shipped
 // with Mod Kit or written into a repository.
 //
-// usage: node preview.mjs [--tree <tree.json>] [--site pane|band] [--theme <theme.json>] [--settings user]
+// usage: node preview.mjs [--plugin <mod dir> [--cwd <dir>] [--pane <id>] [--props <json|file>]
+//                          [--press <key>]... [--input <key=text>]... [--submit <key[=text]>]...
+//                          [--select <key=val>]... [--pointer <x,y>]... [--step-frames] [--no-shader]]
+//                         [--tree <tree.json>] [--site pane|rail|band|footer|message|tool|theme]
+//                         [--theme <theme.json>] [--settings user]
 //                         [--timeline <timeline.json> | --times <ms,ms,...>] [--reduced-motion] [--video]
+//                         [--hover <key|text|selector>] [--crop [padPx]]
 //                         [--shots <dir>] [--modes light,dark] [--size 1628x1348]
 //                         [--asar <ion-dist.asar>] [--cache <dir>] [--port <n>]
 //                         [--shader <plugin dir> [--frames <n,n,...> | --click <x,y,tMs[,holdMs[,upX,upY]]> | --measure <ms>]]
 // With --shots it captures each mode and exits; without it, it serves until stopped.
-// With --timeline or --times it captures one PNG per frame, with every animation paused at the frame's time.
-// With --shader it asks the CLI for the Shader the plugin's Backdrop hook draws and plays it in the app's own worker.
-// With --frames it steps that worker on a fixed clock and saves the canvas at each frame number after the first drawn
-// one, as shader-<mode>-<n>.png, with shader-frames-<mode>.json holding each frame's time, size, center and hash.
-// With --click it presses a pointer at x,y (CSS px of the stage) at tMs on the page clock, holds it holdMs (100 when
-// left out), then releases it at upX,upY (x,y when left out) and lifts it, as PointerBackdrop does; the report keeps the
-// frost cell under it over time, and shader.click.pointer holds the ui.pointer data the app would send, or none and why.
-// With --measure <ms> it plays a patched copy of the worker on the real clock for that long after the first drawn frame
-// and keeps the player's own fields in the report's shader.runtime, beside validate's static cost as the control.
+// With --plugin it attaches to `claude -p` over stream-json with no user message (no model turn), runs the mod's real
+// hooks, applies any --press/--input/--submit/--select/--pointer actions in order, and draws the resulting tree and theme.
+// With --timeline, --times or --step-frames it captures one PNG per frame, with every animation paused at the frame's time.
+// With --shader (or --plugin on a theme whose Backdrop returns a Shader) it plays the Shader in the app's own worker.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -28,11 +28,30 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extractAsar } from './asar.mjs'
 import { capture } from './capture.mjs'
-import { locate } from './locate.mjs'
+import { LOCATOR_HASH, locate } from './locate.mjs'
 import { readSettings } from './settings.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PAGE = path.join(here, 'page')
+export const SITES = ['pane', 'rail', 'band', 'footer', 'message', 'tool', 'theme']
+const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
+const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
+
+/** Fast Windows Store Appx lookup through HKCU AppModel Repository (~25 ms vs ~1 s for PowerShell Get-AppxPackage). */
+function findWindowsStoreAsar() {
+  try {
+    const out = execFileSync('reg', ['query', 'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages', '/f', 'Claude_', '/k'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    const keys = out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('HKEY_'))
+    const parsed = keys.map((k) => ({ key: k, version: /Claude_([\d.]+)_/.exec(k)?.[1] ?? '0' })).sort((a, b) => cmpVer(b.version, a.version))
+    for (const { key, version } of parsed) {
+      const sub = execFileSync('reg', ['query', key, '/v', 'PackageRootFolder'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      const loc = /PackageRootFolder\s+REG_SZ\s+(.+)/.exec(sub)?.[1]?.trim()
+      const asar = loc && path.join(loc, 'app', 'resources', 'ion-dist.asar')
+      if (asar && fs.existsSync(asar)) return { asar, version }
+    }
+  } catch {}
+  return null
+}
 
 /** The installed renderer archive and the app version. The Windows Store install is verified; others are not. */
 export function findAsar(given) {
@@ -41,6 +60,8 @@ export function findAsar(given) {
     return { asar: given, version: /Claude_([\d.]+)_/.exec(given)?.[1] ?? `given-${Math.round(fs.statSync(given).mtimeMs)}` }
   }
   if (process.platform === 'win32') {
+    const fast = findWindowsStoreAsar()
+    if (fast) return fast
     const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8' }).trim()
     const [version, loc] = out.split('|')
     const asar = loc && path.join(loc, 'app', 'resources', 'ion-dist.asar')
@@ -66,13 +87,27 @@ export function assertOutsideGit(dir) {
   if (r.status === 0) throw new Error(`cache ${dir} is inside the Git work tree ${r.stdout.trim()}; pick a --cache outside any repository`)
 }
 
-/** Extracts the renderer once per version and finds the pieces the page calls. */
+/** Extracts the renderer once per version and reuses the locator output while its hash and patched files match. */
 export function prepareBundle({ asar, version, cache = path.join(os.tmpdir(), 'mod-kit-desktop-preview', version) }) {
   assertOutsideGit(cache)
   const bundle = path.join(cache, 'bundle')
   if (!fs.existsSync(path.join(bundle, 'index.html'))) {
     fs.mkdirSync(bundle, { recursive: true })
     extractAsar(asar, bundle)
+  }
+  const namesFile = path.join(bundle, '__preview-names.json')
+  if (fs.existsSync(namesFile)) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(namesFile, 'utf8'))
+      const v1 = path.join(bundle, 'assets', 'v1')
+      const ok = cached.locatorHash === LOCATOR_HASH
+        && fs.existsSync(path.join(v1, '__preview-engine.js'))
+        && fs.existsSync(path.join(v1, '__preview-sites.js'))
+        && (!cached.shader?.metrics || fs.existsSync(path.join(bundle, `.${cached.shader.metrics}`)))
+        && (!cached.themeStyle?.patched || fs.existsSync(path.join(bundle, `.${cached.themeStyle.patched}`)))
+        && (!cached.wire?.patched || fs.existsSync(path.join(bundle, `.${cached.wire.patched}`)))
+      if (ok) return { cache, bundle, found: cached }
+    } catch {}
   }
   return { cache, bundle, found: locate(bundle) }
 }
@@ -82,7 +117,7 @@ export function readInput({ tree, site, theme, settings, timeline, times }) {
   const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'))
   const tl = timeline ? json(timeline) : null
   site = site ?? tl?.site ?? 'pane'
-  if (!['pane', 'band'].includes(site)) throw new Error(`--site must be pane or band, not ${site}`)
+  if (!SITES.includes(site)) throw new Error(`--site must be one of ${SITES.join(', ')}, not ${site}`)
   const t = tree ? json(tree) : null
   const input = { tree: t ? (t.type ? t : t.tree) : null, site, theme: theme ? json(theme) : null, settings: settings === 'user' ? readSettings() : null }
   if (tl) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, ...tl })
@@ -94,7 +129,6 @@ export function readInput({ tree, site, theme, settings, timeline, times }) {
  * Resolves a timeline into one full input per frame. A frame holds `t`, ms on the mod's clock, and `tree` or `theme`
  * when they changed; what it leaves out carries over. A tree that differs from the one before is a redraw, which
  * restarts every animation, so `svgTime` counts from the tree's last change. One given again unchanged is no redraw.
- * The theme's scene is drawn still, so a theme change moves no clock.
  */
 export function resolveTimeline({ tree = null, theme = null, frames }) {
   if (!Array.isArray(frames) || frames.length === 0) throw new Error('a timeline needs a non-empty frames list')
@@ -125,12 +159,37 @@ export function parseClick(text) {
   return { x, y, t, hold, upX, upY }
 }
 
+/** Ordered interactive actions from argv: --press <key>, --input <key=text>, --submit <key[=text]>, --select <key=val>, --pointer <x,y>. */
+export function parseActions(argv) {
+  const actions = []
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i], val = argv[i + 1]
+    if (!['--press', '--input', '--submit', '--select', '--pointer'].includes(flag)) continue
+    if (val === undefined || val.startsWith('--')) throw new Error(`${flag} needs a value`)
+    i++
+    if (flag === '--press') {
+      const at = val.indexOf('@')
+      actions.push(at > 0 ? { kind: 'press', key: val.slice(0, at), href: val.slice(at + 1) } : { kind: 'press', key: val })
+    } else if (flag === '--input' || flag === '--select') {
+      const eq = val.indexOf('=')
+      if (eq <= 0) throw new Error(`${flag} takes key=value, not ${val}`)
+      actions.push({ kind: flag.slice(2), key: val.slice(0, eq), value: val.slice(eq + 1) })
+    } else if (flag === '--submit') {
+      const eq = val.indexOf('=')
+      actions.push(eq > 0 ? { kind: 'submit', key: val.slice(0, eq), value: val.slice(eq + 1) } : { kind: 'submit', key: val, value: null })
+    } else if (flag === '--pointer') {
+      const parts = val.split(',').map((s) => Number(s.trim()))
+      if (parts.length !== 2 || parts.some((n) => !Number.isFinite(n) || n < 0)) throw new Error(`--pointer takes x,y numbers 0 or more (0..1 stage fraction or CSS px), not ${val}`)
+      actions.push({ kind: 'pointer', x: parts[0], y: parts[1] })
+    }
+  }
+  return actions
+}
+
 /**
  * The ui.pointer data the app would send for this press, as Desktop 6.28899.6 decides it (chunk c4dc8d9c8-*): a click
  * only when the release comes within 400 ms and 8 px of the press and inside the stage, with x and y the release
  * point as fractions of the stage rounded to 1/64. `data` is null when the app sends none, and `why` says which rule.
- * Not modelled: the 500 ms gap between two clicks, a press over the app's own controls or its top band, an open dialog
- * or menu. `hold` is the asked hold, not the measured one, which ran about 8 ms longer on 2026-11-26.
  */
 export function clickPayload({ x, y, hold, upX = x, upY = y }, stage) {
   const fx = upX / stage.width, fy = upY / stage.height
@@ -164,11 +223,222 @@ export function makeVideo(files, times, out) {
   return out
 }
 
+/** Walks rendered site trees to find a pressable/input/select element by its `props.key` (or exact `props.label`). */
+function findControl(sites, want) {
+  let byLabel = null
+  for (const { component, instanceId, tree } of sites) {
+    const stack = [tree]
+    while (stack.length) {
+      const node = stack.pop()
+      if (!node || typeof node !== 'object') continue
+      if (node.press?.plugin && typeof node.press?.handle === 'number') {
+        const hit = { type: node.type, key: node.props?.key, label: node.props?.label, value: node.props?.value, plugin: node.press.plugin, handle: node.press.handle, component, instanceId }
+        if (node.props?.key === want || node.key === want) return hit
+        if (!byLabel && node.props?.label === want) byLabel = hit
+      }
+      if (Array.isArray(node.children)) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i])
+    }
+  }
+  return byLabel
+}
+
+const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
+  const id = paneId ?? 'preview-pane'
+  if (site === 'pane') return { component: 'Pane', instance_id: id, props: { id, title: id, placement: 'dock', bodyColumns: 42, scroll: { offset: 0, bodyRows: 30 }, ...customProps }, viewport: { columns: 42, rows: 30, isFullscreen: true } }
+  if (site === 'rail') return { component: 'Pane', instance_id: id, props: { id, title: id, placement: 'rail', rows: 12, bodyColumns: 38, scroll: { offset: 0, bodyRows: 12 }, ...customProps }, viewport: { columns: 38, rows: 12, isFullscreen: true } }
+  if (site === 'band') return { component: 'AbovePrompt', instance_id: 'above-prompt', props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 12 }, view: {}, ...customProps }, viewport: { columns: 80, rows: 12, isFullscreen: true } }
+  if (site === 'footer') return { component: 'SessionMode', instance_id: 'session-mode', props: { modes: [], ...customProps } }
+  if (site === 'message') return { component: 'AssistantMessage', instance_id: 'msg-1', props: { text: 'Checked 4 files and found no issues.', isFirstOfReply: true, ...customProps }, viewport: { columns: 80, rows: 30, isFullscreen: true } }
+  if (site === 'tool') return { component: 'ToolUse', instance_id: 'tool-1', props: { tool: 'Bash', input: { command: 'npm test' }, output: 'ok', isError: false, ...customProps }, viewport: { columns: 80, rows: 30, isFullscreen: true } }
+  return null
+}
+
+/**
+ * Starts a headless `claude -p` session over stream-json with a temporary copy of `pluginDir` (no user message, so no
+ * model turn runs and zero tokens are spent), attaches as a desktop client, answers host UI queries (`ui_prompt_*`,
+ * `ui_copy`), executes any interactive `actions`, and returns the live rendered tree, theme, shader and side effects.
+ */
+export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000 }) {
+  const manifest = path.join(pluginDir, '.claude-plugin', 'plugin.json')
+  if (!fs.existsSync(manifest)) throw new Error(`--plugin needs a plugin folder with .claude-plugin/plugin.json: ${pluginDir}`)
+  const name = JSON.parse(fs.readFileSync(manifest, 'utf8')).name
+  const [cmd, ...pre] = command
+  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-plugin-'))
+  const copy = path.join(work, name.replace(/[^\w-]/g, '_'))
+  fs.cpSync(pluginDir, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
+  const runCwd = cwd ? path.resolve(cwd) : work
+  const p = spawn(cmd, [...pre, '-p', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--plugin-dir', copy], { cwd: runCwd, stdio: ['pipe', 'pipe', 'pipe'] })
+  const waiting = new Map()
+  const effects = { toasts: [], statuses: {}, logs: [], promptFills: [], promptSuggestions: [], copies: [], actions: [] }
+  let draft = { text: '', cursor: 0 }, buf = '', err = ''
+  const gone = new Promise((_, no) => {
+    p.on('error', no)
+    p.on('exit', (code) => no(new Error(`the CLI exited with ${code} before it answered: ${err.trim().slice(-400)}`)))
+    setTimeout(() => no(new Error(`the CLI did not answer within ${timeoutMs / 1000} s`)), timeoutMs).unref()
+  })
+  gone.catch(() => {})
+  p.stderr.on('data', (d) => { err += d })
+  const replyHost = (id, response) => p.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: id, response } })}\n`)
+  p.stdout.on('data', (d) => {
+    buf += d
+    for (let i; (i = buf.indexOf('\n')) >= 0;) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1)
+      let j; try { j = JSON.parse(line) } catch { continue }
+      if (j.type === 'system') {
+        if (j.subtype === 'ui_toast' && j.text) effects.toasts.push({ plugin: j.plugin, text: j.text, timeoutMs: j.timeout_ms ?? 4000 })
+        else if (j.subtype === 'ui_status' && j.plugin) effects.statuses[j.plugin] = j.text ?? null
+        else if (j.subtype === 'ui_log' && j.text) effects.logs.push({ plugin: j.plugin, text: j.text })
+      } else if (j.type === 'control_request' && j.request) {
+        const q = j.request
+        if (q.subtype === 'ui_prompt_read') replyHost(j.request_id, draft)
+        else if (q.subtype === 'ui_prompt_fill') {
+          const text = q.mode === 'append' ? draft.text + q.text : q.mode === 'insert' ? draft.text.slice(0, draft.cursor) + q.text + draft.text.slice(draft.cursor) : q.text
+          draft = { text, cursor: text.length }
+          effects.promptFills.push({ text: q.text, mode: q.mode, decorations: q.decorations ?? null })
+          replyHost(j.request_id, { filled: true, supported: true, text: draft.text, cursor: draft.cursor })
+        } else if (q.subtype === 'ui_prompt_paint') replyHost(j.request_id, { supported: true })
+        else if (q.subtype === 'ui_prompt_suggest') { effects.promptSuggestions.push(q.text); replyHost(j.request_id, { shown: draft.text === '' }) }
+        else if (q.subtype === 'ui_copy') { effects.copies.push({ plugin: q.plugin, text: q.text }); replyHost(j.request_id, { copied: true }) }
+        else if (q.subtype === 'ui_read_selection') replyHost(j.request_id, {})
+      }
+      const r = j.type === 'control_response' && j.response
+      if (r && waiting.has(r.request_id)) { waiting.get(r.request_id)(r); waiting.delete(r.request_id) }
+    }
+  })
+  let seq = 0
+  const ask = (request) => {
+    const id = `q${++seq}`
+    const answer = new Promise((ok) => waiting.set(id, ok))
+    p.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`)
+    return Promise.race([answer, gone]).then((r) => { if (r.subtype !== 'success') throw new Error(`the CLI refused ${request.subtype}: ${r.error ?? JSON.stringify(r).slice(0, 300)}`); return r.response })
+  }
+  const client = { surface: 'desktop', client_id: 'mod-kit-preview' }
+  const readThemeState = async () => {
+    const th = await ask({ subtype: 'ui_render', ...client, component: 'Theme', instance_id: 'theme', props: {} })
+    const tp = th.props ?? {}
+    let style = null, sound = null, shader = null, backdropTree = null
+    if (tp.styleHash) style = (await ask({ subtype: 'ui_render', ...client, component: 'Theme', instance_id: `style:${tp.styleHash}`, props: {} })).props?.style ?? null
+    if (tp.soundHash) sound = (await ask({ subtype: 'ui_render', ...client, component: 'Theme', instance_id: `sound:${tp.soundHash}`, props: {} })).props?.sound ?? null
+    const bdProps = themeOverride?.backdrop?.scene ? { ...themeOverride.backdrop, plugin: themeOverride.backdrop.plugin ?? name } : {}
+    const bd = await ask({ subtype: 'ui_render', ...client, component: 'Theme', instance_id: 'backdrop', props: bdProps })
+    const hasScene = Boolean(bd.drawn_by?.length || (bd.tree && bd.tree.type !== 'engine'))
+    let backdrop = tp.backdrop ?? null
+    if (hasScene) {
+      backdrop = { ...backdrop, ...bd.props, ...(themeOverride?.backdrop ?? {}) }
+      if (bd.tree?.type === 'Shader' && bd.tree.props?.ir) {
+        const svgNode = bd.tree.children?.find((c) => c?.type === 'Svg') ?? null
+        backdropTree = svgNode
+        if (typeof svgNode?.props?.source === 'string') shader = { ir: bd.tree.props.ir, values: bd.tree.props.values ?? [], svg: svgNode.props.source, cli }
+      } else backdropTree = bd.tree
+    }
+    const merged = {
+      ...(tp.colors && { colors: tp.colors }),
+      ...(tp.overrideColorScheme && { overrideColorScheme: tp.overrideColorScheme }),
+      ...(backdrop && { backdrop }),
+      ...(backdropTree && { backdropTree }),
+      ...(style && { style }),
+      ...(sound && { sound }),
+      ...themeOverride,
+    }
+    return { theme: Object.keys(merged).length ? merged : null, shader, themePlugin: tp.plugin ?? bd.props?.plugin ?? null }
+  }
+  const probeSites = async (chosenSite) => {
+    const panesRes = await ask({ subtype: 'ui_panes', client_id: client.client_id })
+    const panes = panesRes.panes ?? []
+    const openPane = (paneId && panes.find((x) => x.id === paneId)) ?? panes.find((x) => x.id === panesRes.shown_id) ?? panes[0] ?? null
+    const rendered = []
+    const renderSpec = async (s, pid) => {
+      const spec = DEFAULT_SITE_SPEC(s, pid, customProps)
+      if (!spec) return null
+      const res = await ask({ subtype: 'ui_render', ...client, ...spec })
+      const entry = { site: s, component: spec.component, instanceId: spec.instance_id, ...res }
+      rendered.push(entry)
+      return entry
+    }
+    if (chosenSite) {
+      if (chosenSite === 'theme') return { panes, shownId: panesRes.shown_id ?? null, picked: { site: 'theme', tree: null, hooked: true, drawn_by: [name] }, rendered }
+      const pid = paneId ?? openPane?.id ?? `${name}-pane`
+      // Also render SessionMode and AbovePrompt when actions may target a toggle button there before opening a pane.
+      if (actions.length) {
+        if (chosenSite !== 'footer') await renderSpec('footer')
+        if (chosenSite !== 'band') await renderSpec('band')
+        for (const pn of panes) if (pn.id !== pid) await renderSpec(pn.placement === 'rail' ? 'rail' : 'pane', pn.id)
+      }
+      const main = await renderSpec(chosenSite, pid)
+      return { panes, shownId: panesRes.shown_id ?? null, picked: main, rendered }
+    }
+    // Auto-detect: open pane first, then band, footer, message, tool; else theme if set, else pane.
+    if (openPane || paneId) {
+      const s = openPane?.placement === 'rail' ? 'rail' : 'pane'
+      if (actions.length) { await renderSpec('footer'); await renderSpec('band') }
+      const main = await renderSpec(s, paneId ?? openPane.id)
+      return { panes, shownId: panesRes.shown_id ?? null, picked: main, rendered }
+    }
+    for (const candidate of ['band', 'footer', 'message', 'tool']) {
+      const r = await renderSpec(candidate)
+      if (r?.hooked && r.drawn_by?.length) return { panes, shownId: null, picked: r, rendered }
+    }
+    return { panes, shownId: null, picked: null, rendered }
+  }
+  try {
+    await ask({ subtype: 'initialize' })
+    await ask({ subtype: 'ui_attach', ...client, viewport: { columns: 100, rows: 40, isFullscreen: true }, draws: ['Theme', 'Shader', 'PartCell'], answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_paint', 'ui_prompt_suggest', 'ui_read_selection'] })
+    const snapshots = []
+    let state = await probeSites(site)
+    let thState = await readThemeState()
+    if (stepFrames && actions.length) snapshots.push({ t: 0, tree: state.picked?.tree ?? null, theme: thState.theme })
+    for (let idx = 0; idx < actions.length; idx++) {
+      const act = actions[idx]
+      if (act.kind === 'pointer') {
+        const fx = act.x > 1 ? Math.round((act.x / stageSize.width) * 64) / 64 : act.x
+        const fy = act.y > 1 ? Math.round((act.y / stageSize.height) * 64) / 64 : act.y
+        const targetPlugin = thState.themePlugin ?? name
+        const r = await ask({ subtype: 'ui_message', ...client, plugin: targetPlugin, component: 'Theme', instance_id: 'backdrop', client: 'backdrop', module: '', data: { type: 'click', x: fx, y: fy } })
+        effects.actions.push({ ...act, x: fx, y: fy, handled: r.handled })
+      } else {
+        const hit = findControl(state.rendered, act.key)
+        if (!hit) {
+          const seen = state.rendered.flatMap((s) => { const ks = []; const st = [s.tree]; while (st.length) { const n = st.pop(); if (n && typeof n === 'object') { if (n.press && n.props?.key) ks.push(`${s.site}:${n.props.key}`); if (Array.isArray(n.children)) st.push(...n.children) } } return ks })
+          throw new Error(`--${act.kind} "${act.key}" matched no control in ${name} (available keys: ${seen.join(', ') || 'none'})`)
+        }
+        if (act.kind === 'press') {
+          const r = await ask({ subtype: 'ui_press', ...client, plugin: hit.plugin, handle: hit.handle, ...(hit.key && { key: hit.key }), ...(act.href && { href: act.href }) })
+          effects.actions.push({ kind: 'press', key: act.key, handled: r.handled, element: r.element ?? hit.key })
+        } else if (act.kind === 'input' || act.kind === 'submit') {
+          const text = act.value ?? String(hit.value ?? '')
+          const r = await ask({ subtype: 'ui_input', ...client, plugin: hit.plugin, handle: hit.handle, kind: act.kind === 'submit' ? 'submit' : 'change', value: text, ...(hit.key && { key: hit.key }), component: hit.component, instance_id: hit.instanceId })
+          effects.actions.push({ kind: act.kind, key: act.key, value: text, handled: r.handled })
+        } else if (act.kind === 'select') {
+          const r = await ask({ subtype: 'ui_select', ...client, plugin: hit.plugin, handle: hit.handle, value: act.value, ...(hit.key && { key: hit.key }), component: hit.component, instance_id: hit.instanceId })
+          effects.actions.push({ kind: 'select', key: act.key, value: act.value, handled: r.handled })
+        }
+      }
+      state = await probeSites(site)
+      thState = await readThemeState()
+      if (stepFrames) snapshots.push({ t: (idx + 1) * 500, tree: state.picked?.tree ?? null, theme: thState.theme })
+    }
+    const finalSite = state.picked?.site ?? (thState.theme ? 'theme' : (site ?? 'pane'))
+    const finalTree = finalSite === 'theme' ? null : (state.picked?.tree?.type === 'engine' && !state.picked?.drawn_by?.length ? null : state.picked?.tree ?? null)
+    return {
+      cli, plugin: name, site: finalSite, tree: finalTree, theme: thState.theme, shader: thState.shader,
+      frames: stepFrames && snapshots.length ? resolveTimeline({ site: finalSite, frames: snapshots }) : null,
+      live: {
+        cli, plugin: name, site: finalSite, hooked: state.picked?.hooked ?? false, drawnBy: state.picked?.drawn_by ?? [],
+        panes: state.panes, shownPaneId: state.shownId, ...effects,
+      },
+    }
+  } finally {
+    p.stdin.end()
+    try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : p.kill('SIGKILL') } catch {}
+    await waitExit(p, 500)
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+}
+
 /**
  * Asks the CLI for the Shader a plugin's Backdrop hook draws, as the desktop app does: ui_attach naming Theme and
- * Shader, then ui_render of the Theme backdrop. It sends no user message, so no model turn runs, and it reads no user
- * settings, so only the given plugin's hooks answer. The plugin is loaded
- * from a temporary copy, so nothing the CLI writes lands in its folder. `command` replaces `claude` in tests.
+ * Shader, then ui_render of the Theme backdrop. Kept with its exact contract for callers and tests.
  * Returns { ir, values, svg, cli }.
  */
 export async function fetchShader({ pluginDir, theme = null, command = ['claude'], timeoutMs = 60000 }) {
@@ -181,8 +451,6 @@ export async function fetchShader({ pluginDir, theme = null, command = ['claude'
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-shader-'))
   const copy = path.join(work, name.replace(/[^\w-]/g, '_'))
   fs.cpSync(pluginDir, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
-  // Project settings only, in an empty folder: the user's enabled plugins stay off, so an installed theme cannot answer
-  // for this one. --bare would turn off the --plugin-dir mod too (2.1.330).
   const p = spawn(cmd, [...pre, '-p', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--plugin-dir', copy], { cwd: work, stdio: ['pipe', 'pipe', 'pipe'] })
   const waiting = new Map()
   let buf = '', err = ''
@@ -219,8 +487,8 @@ export async function fetchShader({ pluginDir, theme = null, command = ['claude'
   } finally {
     p.stdin.end()
     try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : p.kill('SIGKILL') } catch {}
-    await new Promise((ok) => setTimeout(ok, 500))
-    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 })
+    await waitExit(p, 500)
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }
 
@@ -238,7 +506,7 @@ export function parseMeasure(text) {
 export function validateCost(pluginDir, command = ['claude']) {
   const [cmd, ...pre] = command
   const r = spawnSync(cmd, [...pre, 'plugin', 'validate', pluginDir], { encoding: 'utf8' })
-  const lines = `${r.stdout}`.split(/\r?\n/).map((l) => l.replace(/^\s*❯\s*/, '').trim()).filter((l) => /^shader \S+:/.test(l))
+  const lines = `${r.stdout}`.split(/\r?\n/).map((l) => l.replace(/^\s*[❯>]\s*/, '').trim()).filter((l) => /^shader \S+:/.test(l))
   const passes = lines.flatMap((l) => { const m = /pass (\d+) .*?: frame ms ([\d.]+) weak, ([\d.]+) fast/.exec(l); return m ? [{ pass: Number(m[1]), weakMs: Number(m[2]), fastMs: Number(m[3]) }] : [] })
   return { source: 'claude plugin validate, a static estimate', exit: r.status, lines, passes }
 }
@@ -282,42 +550,91 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
   return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok(server)))
 }
 
+function parseJsonOrFile(raw) {
+  if (!raw) return null
+  if (fs.existsSync(raw)) return JSON.parse(fs.readFileSync(raw, 'utf8'))
+  return JSON.parse(raw)
+}
+
 async function main(argv) {
-  const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d }
+  const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d }
+  const has = (k) => argv.includes(`--${k}`)
   const { asar, version } = findAsar(arg('asar'))
   const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
   console.log(`Claude Desktop ${version}: engine ${found.engineFile}, sites ${found.sitesFile}, theme ${found.themeFile}`)
   console.log(`cache ${cache}`)
-  const input = readInput({ tree: arg('tree'), site: arg('site'), theme: arg('theme'), settings: arg('settings'), timeline: arg('timeline'), times: arg('times') })
-  if (arg('frames') && !arg('shader')) throw new Error('--frames needs --shader')
-  if (arg('click') && !arg('shader')) throw new Error('--click needs --shader')
-  if (arg('click') && arg('frames')) throw new Error('--click takes no --frames: the page clock runs free')
-  if (arg('measure') && !arg('shader')) throw new Error('--measure needs --shader')
-  if (arg('measure') && (arg('frames') || arg('click'))) throw new Error('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
-  if (arg('shader')) {
+  const [w, h] = arg('size', '1628x1348').split('x').map(Number)
+  const explicitSite = arg('site')
+  const input = readInput({ tree: arg('tree'), site: explicitSite, theme: arg('theme'), settings: arg('settings'), timeline: arg('timeline'), times: arg('times') })
+  const shaderDir = arg('shader'), pluginDir = arg('plugin')
+  if (has('frames') && !shaderDir && !pluginDir) throw new Error('--frames needs --shader or --plugin')
+  if (has('click') && !shaderDir && !pluginDir) throw new Error('--click needs --shader or --plugin')
+  if (has('click') && has('frames')) throw new Error('--click takes no --frames: the page clock runs free')
+  if (has('measure') && !shaderDir && !pluginDir) throw new Error('--measure needs --shader or --plugin')
+  if (has('measure') && (has('frames') || has('click'))) throw new Error('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
+
+  if (pluginDir) {
+    const actions = parseActions(argv)
+    const stepFrames = has('step-frames')
+    const live = await fetchPlugin({
+      pluginDir: path.resolve(pluginDir),
+      cwd: arg('cwd'),
+      site: explicitSite ?? null,
+      paneId: arg('pane'),
+      customProps: parseJsonOrFile(arg('props')),
+      themeOverride: input.theme,
+      actions,
+      stepFrames,
+      stageSize: { width: w, height: h },
+    })
+    input.site = live.site
+    input.tree = input.tree ?? live.tree
+    input.theme = live.theme ?? input.theme
+    input.live = live.live
+    input.wireSource = 'cli'
+    if (live.frames) input.frames = live.frames
+    else if (arg('times')) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: arg('times').split(',').map((s) => ({ t: Number(s) })) })
+    console.log(`plugin ${live.plugin} (${live.cli}): site ${live.site}, hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}`)
+    if (live.shader && !has('no-shader') && !input.frames && found.shader) {
+      const measure = arg('measure') ? parseMeasure(arg('measure')) : null
+      if (measure && !found.shader.metrics) throw new Error(found.shader.metricsMissing)
+      input.shader = { ...live.shader, worker: measure ? found.shader.metrics : found.shader.worker, desktop: version, frames: arg('frames') ? parseFrames(arg('frames')) : null, click: arg('click') ? parseClick(arg('click')) : null, measure, control: measure ? validateCost(path.resolve(pluginDir)) : null }
+      console.log(`shader worker ${found.shader.worker} (started by ${found.shader.backdropFile}), ${live.cli}`)
+    }
+  }
+  if (shaderDir) {
     if (input.frames) throw new Error('--shader takes no --timeline or --times')
     if (!found.shader) throw new Error('anchor "shader-worker" not found: no PointerBackdrop chunk names an existing /assets/shader-worker-*.js in this Desktop build')
     const measure = arg('measure') ? parseMeasure(arg('measure')) : null
     if (measure && !found.shader.metrics) throw new Error(found.shader.metricsMissing)
-    const s = await fetchShader({ pluginDir: path.resolve(arg('shader')), theme: input.theme })
-    input.shader = { ...s, worker: measure ? found.shader.metrics : found.shader.worker, desktop: version, frames: arg('frames') ? parseFrames(arg('frames')) : null, click: arg('click') ? parseClick(arg('click')) : null, measure, control: measure ? validateCost(path.resolve(arg('shader'))) : null }
+    const s = await fetchShader({ pluginDir: path.resolve(shaderDir), theme: input.theme })
+    input.shader = { ...s, worker: measure ? found.shader.metrics : found.shader.worker, desktop: version, frames: arg('frames') ? parseFrames(arg('frames')) : null, click: arg('click') ? parseClick(arg('click')) : null, measure, control: measure ? validateCost(path.resolve(shaderDir)) : null }
     console.log(`shader worker ${found.shader.worker} (started by ${found.shader.backdropFile}), ${s.cli}`)
   }
   const shots = arg('shots')
   const server = await startServer({ bundle, input, saveDir: shots ? path.resolve(shots) : path.join(cache, 'out'), port: Number(arg('port', shots ? 0 : 4173)) })
   const base = `http://127.0.0.1:${server.address().port}`
   if (!shots) { console.log(`${base}/preview.html?mode=light  ${base}/preview.html?mode=dark`); return }
-  const modes = arg('modes', input.settings ? input.settings.mode : 'light,dark').split(',')
-  const [w, h] = arg('size', '1628x1348').split('x').map(Number)
-  const reducedMotion = argv.includes('--reduced-motion')
+  const defaultModes = input.settings ? input.settings.mode : (input.theme?.overrideColorScheme === 'light' || input.theme?.overrideColorScheme === 'dark' ? input.theme.overrideColorScheme : 'light,dark')
+  const modes = arg('modes', defaultModes).split(',')
+  const reducedMotion = has('reduced-motion')
+  const hover = arg('hover', null)
+  const cropIdx = argv.indexOf('--crop')
+  const crop = cropIdx < 0 ? null : (argv[cropIdx + 1] && /^\d+$/.test(argv[cropIdx + 1]) ? Number(argv[cropIdx + 1]) : 24)
   const out = path.resolve(shots)
   const list = input.frames
     ? modes.flatMap((m) => input.frames.map((f, i) => ({ url: `${base}/preview.html?mode=${m}&frame=${i}`, name: `frame-${String(i).padStart(4, '0')}-${m}`, mode: m, t: f.t, svgTime: f.svgTime })))
     : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m }))
   let failed = false
   try {
-    const results = await capture(list, out, w, h, { reducedMotion })
+    const results = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop })
     for (const r of results) { console.log(`${r.file}\t${r.status}\t${r.sha256}`); failed ||= r.status !== 'ok' }
+    if (!input.frames) for (const m of modes) {
+      const repFile = path.join(out, `preview-${m}.json`)
+      if (!fs.existsSync(repFile)) continue
+      const rep = JSON.parse(fs.readFileSync(repFile, 'utf8'))
+      if (rep.diagnostics?.length) console.log(`diagnostics ${m}: ${rep.diagnostics.map((d) => `${d.code} (${d.message})`).join('; ')}`)
+    }
     if (input.shader) for (const m of modes) {
       const s = JSON.parse(fs.readFileSync(path.join(out, `preview-${m}.json`), 'utf8')).shader
       for (const f of s?.frames ?? []) {
@@ -339,7 +656,7 @@ async function main(argv) {
     }
     if (input.frames) {
       fs.writeFileSync(path.join(out, 'frames.json'), JSON.stringify({ reducedMotion, frames: results }, null, 1))
-      if (argv.includes('--video')) for (const m of modes) {
+      if (has('video')) for (const m of modes) {
         const mine = results.filter((r) => r.mode === m)
         const video = makeVideo(mine.map((r) => r.file), mine.map((r) => r.t), path.join(out, `video-${m}.mp4`))
         console.log(video ?? 'ffmpeg is not on the PATH: no video, the PNG frames stay')

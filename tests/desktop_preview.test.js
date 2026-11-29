@@ -169,6 +169,31 @@ describe("locator", () => {
     assert.deepStrictEqual(structuredClone(posted), [{ preview: "metrics", player: { frame: 7, time: 0.5, gpuMs: 0.4, quality: 0.9, calm: 95, held: 0, slowMs: 0, late: 1, stopped: undefined, timer: true } }]);
     assert.strictEqual(fs.readFileSync(path.join(bundle, "assets", "shader-worker-Ab_1.js"), "utf8").includes("preview-metrics"), false, "the app's own worker file stays as extracted");
   });
+
+  test("extracts optional footer, stillGround, backdropMovingSite, ThemeStyle and wire-validator anchors when present", async () => {
+    const { locate } = await load("locate.mjs");
+    const bundle = fakeBundle();
+    const v1 = path.join(bundle, "assets", "v1");
+    fs.appendFileSync(path.join(v1, "engine.js"), '\n,Wh={surfaceCss:Uh,shapeTree:Vh};function Gh(e,t){let n=e.scrollWidth>e.clientWidth;return n}var Kh={component:"SessionMode"};');
+    fs.writeFileSync(path.join(v1, "sites.js"), [
+      "ENGINE_MOUNTS;",
+      'function Ea(e,t,n){let r=Q(e,"data-engine-glass")}',
+      'function ua(e){if(!F(e)||ia(e.scene)||ia(e.glass))return null;let{color:t}=e;return{style:{}}}',
+      'function Ia(e){if(e.length>131072)return null;return e}',
+      "var oo={surfaceCss:ya,shapeTree:ao(Va)},so={surfaceCss:ya,shapeTree:sh(x)};function lz(e){return{matchMedia:1}}",
+      'function lo(e){let t=e.createElement("div");return t.setAttribute("aria-hidden","true"),t.setAttribute("inert",""),t}',
+      'function uo(e,t){e.toggleAttribute("data-engine-backdrop-unseen",!t)}',
+      'function Ji(e){let t=Q(e,"data-engine-backdrop-on")}',
+    ].join("\n"));
+    fs.writeFileSync(path.join(v1, "style.css"), "[data-engine-style]{color:inherit}");
+    fs.writeFileSync(path.join(v1, "style.js"), 'function ze(e){try{if(!Be(e))throw new P(`style may hold at most 1`)}catch{}}function rn(e,t){let n=new Map,r=[],i=(e,t)=>{for(let[r,i]of Object.entries(t))i!==void 0&&n.set(`--engine-${e}`,i)};return{variables:n}}export{Cn as ThemeStyle};');
+    fs.writeFileSync(path.join(v1, "wire.js"), 'var x="pressableLinks",y="client_modules",z=262144;function At(e){if(!Ae(typeof e=="object"&&e&&"tree"in e?e.tree:void 0))return null;return e}');
+    const r = locate(bundle);
+    assert.deepStrictEqual(r.extra, { footerSite: "Wh", footerCss: "Uh", footerShaper: "Vh", backdropMovingSite: "oo", stillGround: "ua", sanitizeScene: "Ia" });
+    assert.ok(r.sheets.includes("/assets/v1/style.css"));
+    assert.strictEqual(r.themeStyle.patched, "/assets/v1/__preview-theme-style.js");
+    assert.strictEqual(r.wire.patched, "/assets/v1/__preview-wire.js");
+  });
 });
 
 describe("measure", () => {
@@ -181,7 +206,7 @@ describe("measure", () => {
   test("the control keeps validate's shader lines as printed and each pass's weak and fast frame ms", async () => {
     const { validateCost } = await load("preview.mjs");
     const file = path.join(tmp(), "validate.js");
-    fs.writeFileSync(file, `console.log("Validating hooks: x\\n  \\u276F ./register.tsx hooks: ui.render\\n  \\u276F shader hooks/a.ts: runs on any GPU; sharpness 2.00 weak, 2.00 fast, at 60 fps\\n  \\u276F shader hooks/a.ts: pass 1 picture a: frame ms 1.30 weak, 0.40 fast; first frame ms 1.30 weak, 0.40 fast\\n  \\u276F shader hooks/a.ts: pass 2 buffer b: frame ms 4.37 weak, 2.83 fast; first frame ms 5 weak, 3 fast")`);
+    fs.writeFileSync(file, `console.log("Validating hooks: x\\n  \\u276F ./register.tsx hooks: ui.render\\n  \\u276F shader hooks/a.ts: runs on any GPU; sharpness 2.00 weak, 2.00 fast, at 60 fps\\n  \\u276F shader hooks/a.ts: pass 1 picture a: frame ms 1.30 weak, 0.40 fast; first frame ms 1.30 weak, 0.40 fast\\n  > shader hooks/a.ts: pass 2 buffer b: frame ms 4.37 weak, 2.83 fast; first frame ms 5 weak, 3 fast")`);
     const c = validateCost("plugin", [process.execPath, file]);
     assert.strictEqual(c.lines.length, 3);
     assert.match(c.source, /static estimate/);
@@ -236,6 +261,67 @@ setInterval(() => {}, 1000);`);
     await assert.rejects(fetchShader({ pluginDir: fixture, command: stub({ type: "Svg", props: { source: "<svg/>" } }).command }), /answered Svg, not a Shader/);
     await assert.rejects(fetchShader({ pluginDir: tmp(), command: stub(shaderTree).command }), /plugin folder/);
   });
+
+  test("fetchPlugin drives interactive actions, answers prompt/copy requests, and records live side effects", async () => {
+    const { fetchPlugin, parseActions } = await load("preview.mjs");
+    const dir = tmp();
+    const cliFile = path.join(dir, "live-cli.js");
+    fs.writeFileSync(cliFile, `
+const fs = require("node:fs");
+if (process.argv.includes("--version")) { console.log("2.1.332 (stub)"); process.exit(0); }
+let opened = false, searchVal = "", buf = "";
+const send = (o) => console.log(JSON.stringify(o));
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (let i; (i = buf.indexOf("\\n")) >= 0;) {
+    const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+    if (m.type !== "control_request") continue;
+    const q = m.request, id = m.request_id;
+    const ok = (response) => send({ type: "control_response", response: { subtype: "success", request_id: id, response } });
+    if (q.subtype === "initialize") ok({});
+    else if (q.subtype === "ui_attach") {
+      send({ type: "system", subtype: "ui_status", plugin: "preview-shader-fixture", text: "ready" });
+      ok({ surfaces: ["desktop"] });
+    } else if (q.subtype === "ui_panes") {
+      ok({ panes: opened ? [{ id: "my-pane", title: "My Pane", plugin: "preview-shader-fixture" }] : [], shown_id: opened ? "my-pane" : null });
+    } else if (q.subtype === "ui_render" && q.component === "Theme" && q.instance_id === "theme") {
+      ok({ tree: { type: "engine", ref: 0 }, props: { plugin: "preview-shader-fixture", colors: { label: "Warm" }, styleHash: "abc123" }, hooked: true, rewritten: false });
+    } else if (q.subtype === "ui_render" && q.component === "Theme" && q.instance_id === "style:abc123") {
+      ok({ tree: { type: "engine", ref: 0 }, props: { style: { Text: { fontSize: 16, lineHeight: 24 } } }, hooked: true, rewritten: false });
+    } else if (q.subtype === "ui_render" && q.component === "Theme" && q.instance_id === "backdrop") {
+      ok({ tree: { type: "engine", ref: 0 }, props: {}, hooked: true, rewritten: false, drawn_by: [] });
+    } else if (q.subtype === "ui_render" && q.component === "SessionMode") {
+      ok({ hooked: true, rewritten: false, drawn_by: ["preview-shader-fixture"], props: {}, tree: { type: "Box", props: {}, children: [{ type: "Button", props: { key: "open-btn", label: "Open" }, press: { plugin: "preview-shader-fixture", handle: 7 } }] } });
+    } else if (q.subtype === "ui_render" && q.component === "Pane") {
+      ok({ hooked: true, rewritten: false, drawn_by: ["preview-shader-fixture"], props: {}, tree: { type: "Box", props: {}, children: [{ type: "Input", props: { key: "filter", value: searchVal }, press: { plugin: "preview-shader-fixture", handle: 8 } }, { type: "Text", props: {}, children: ["Query: " + searchVal] }] } });
+    } else if (q.subtype === "ui_press") {
+      opened = true;
+      send({ type: "system", subtype: "ui_toast", plugin: "preview-shader-fixture", text: "Opened pane.", timeout_ms: 4000 });
+      send({ type: "control_request", request_id: "host-1", request: { subtype: "ui_prompt_fill", surface: "desktop", client_id: "mod-kit-preview", text: "/check", mode: "replace" } });
+      send({ type: "control_request", request_id: "host-2", request: { subtype: "ui_copy", surface: "desktop", client_id: "mod-kit-preview", plugin: "preview-shader-fixture", text: "copied-id" } });
+      ok({ handled: true, element: "open-btn" });
+    } else if (q.subtype === "ui_input") {
+      searchVal = q.value;
+      ok({ handled: true, element: "filter", value: searchVal });
+    } else {
+      ok({ hooked: false, rewritten: false, drawn_by: [], props: {}, tree: { type: "engine", ref: 0 } });
+    }
+  }
+});
+setInterval(() => {}, 1000);`);
+    const actions = parseActions(["--press", "open-btn", "--input", "filter=hello"]);
+    const res = await fetchPlugin({ pluginDir: fixture, actions, stepFrames: true, command: [process.execPath, cliFile] });
+    assert.strictEqual(res.site, "pane");
+    assert.strictEqual(res.frames.length, 3);
+    assert.strictEqual(res.theme.colors.label, "Warm");
+    assert.strictEqual(res.theme.style.Text.fontSize, 16);
+    assert.deepStrictEqual(res.live.panes.map((p) => p.id), ["my-pane"]);
+    assert.strictEqual(res.live.toasts[0].text, "Opened pane.");
+    assert.strictEqual(res.live.statuses["preview-shader-fixture"], "ready");
+    assert.strictEqual(res.live.promptFills[0].text, "/check");
+    assert.strictEqual(res.live.copies[0].text, "copied-id");
+    assert.deepStrictEqual(res.live.actions.map((a) => [a.kind, a.key, a.handled]), [["press", "open-btn", true], ["input", "filter", true]]);
+  });
 });
 
 describe("preview cache and server", () => {
@@ -245,6 +331,36 @@ describe("preview cache and server", () => {
     cp.execFileSync("git", ["init", "-q", repo]);
     assert.throws(() => assertOutsideGit(path.join(repo, "cache", "6.0")), /inside the Git work tree/);
     assert.doesNotThrow(() => assertOutsideGit(path.join(tmp(), "cache")));
+  });
+
+  test("reuses the located bundle index on warm runs and re-locates when the hash changes", async () => {
+    const { prepareBundle } = await load("preview.mjs");
+    const cache = path.join(tmp(), "warm-cache");
+    const bundle = fakeBundle();
+    fs.mkdirSync(cache, { recursive: true });
+    fs.cpSync(bundle, path.join(cache, "bundle"), { recursive: true });
+    const first = prepareBundle({ asar: "unused", version: "1.0", cache });
+    const engPath = path.join(cache, "bundle", "assets", "v1", "__preview-engine.js");
+    fs.appendFileSync(engPath, "// warm-marker\n");
+    prepareBundle({ asar: "unused", version: "1.0", cache });
+    assert.match(fs.readFileSync(engPath, "utf8"), /warm-marker/, "warm cache skips rewriting the chunks");
+    const namesPath = path.join(cache, "bundle", "__preview-names.json");
+    fs.writeFileSync(namesPath, JSON.stringify({ ...first.found, locatorHash: "stale" }));
+    prepareBundle({ asar: "unused", version: "1.0", cache });
+    assert.doesNotMatch(fs.readFileSync(engPath, "utf8"), /warm-marker/, "a changed locator hash re-runs locate");
+  });
+
+  test("accepts all seven site names and parses ordered interactive flags", async () => {
+    const { readInput, parseActions, SITES } = await load("preview.mjs");
+    for (const site of SITES) assert.strictEqual(readInput({ site }).site, site);
+    assert.throws(() => readInput({ site: "unknown" }), /--site must be/);
+    assert.deepStrictEqual(parseActions(["--press", "a", "--input", "q=hi=1", "--submit", "q", "--select", "s=v", "--pointer", "0.5,0.25"]), [
+      { kind: "press", key: "a" },
+      { kind: "input", key: "q", value: "hi=1" },
+      { kind: "submit", key: "q", value: null },
+      { kind: "select", key: "s", value: "v" },
+      { kind: "pointer", x: 0.5, y: 0.25 },
+    ]);
   });
 
   test("serves its page, the bundle and the inputs, and nothing to another host or outside the bundle", async () => {
@@ -364,6 +480,33 @@ describe("frame capture", () => {
       assert.deepStrictEqual(r[0].seek.flatMap((d) => d.smil), [{ id: "sq", attribute: "x", value: 25 }]);
       assert.ok(r[0].seek.every((d) => d.reduced === true));
       assert.strictEqual(r[0].sha256, r[1].sha256);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("triggers CSS hover via CDP mouse move and clips screenshots when crop is given", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    const hoverPage = `<!doctype html><style>body{margin:0}#btn{margin:40px;width:80px;height:28px;background:rgb(200,200,200)}#btn:hover{background:rgb(10,20,30)}</style>
+      <button id="btn">Hover me</button>
+      <script>
+        window.__hoverTarget=(q)=>{const b=document.getElementById("btn").getBoundingClientRect();return{found:q==="Hover me",x:b.x+10,y:b.y+10}};
+        window.__remeasure=()=>({bg:getComputedStyle(document.getElementById("btn")).backgroundColor});
+        window.__cropClip=(pad)=>({x:30,y:30,width:100+pad,height:48+pad});
+        onload=()=>{window.__done=true};
+      </script>`;
+    const server = http.createServer((q, r) => r.writeHead(200, { "content-type": "text/html" }).end(hoverPage));
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    try {
+      const out = tmp();
+      const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+      const [res] = await capture([{ url, name: "h" }], out, 400, 300, { hover: "Hover me", crop: 10, browserArgs });
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.hovered.bg, "rgb(10, 20, 30)");
+      const png = fs.readFileSync(res.file);
+      assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [110, 58], "PNG header matches the cropped box");
     } finally {
       server.close();
     }

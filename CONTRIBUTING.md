@@ -37,7 +37,7 @@ SECURITY.md             # how to report a vulnerability
 LICENSE                 # MIT
 assets/                 # the README art, copied from the Foundry brand kit
 docs/
-└── knowledge/          # how-it-works.md and benchmarks.md
+└── knowledge/          # how-it-works.md, install.md, limits.md and benchmarks.md
 README.md               # the front page: what Mod Kit does, install, limits and the evidence
 ```
 

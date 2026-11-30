@@ -81,10 +81,11 @@ Every claim in the skill carries one label, so the assistant knows how far to tr
 | `HARNESS` | Drawn by the desktop app's own code on a test page, outside the app, and measured |
 | `CODE` | Read in the build named |
 | `DOC` | Stated by Anthropic's pages or the bundled skill, and not measured |
+| `MOD` | Stated in a community mod's source or README at the commit named, and not measured |
 | `INF` | Inferred from code or records |
 | `UNVERIFIED` | Stated by types or inferred, and never seen on screen |
 
-Each value names its build. The measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325. The comparison with Anthropic's pages used Claude Code 2.1.330.
+Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332.
 
 ## The reference pages
 
@@ -103,7 +104,7 @@ The skill keeps its detail in 18 pages under [references/](../../skills/mod-nati
 | `terminal.md` | The terminal side: elements, themes and the CLI's own conventions |
 | `themes.md` | What three published theme mods do beyond the bundled guide, and a checklist before shipping a theme |
 
-The pages were written in the repository where the measurements were taken. `themes.md` is the exception: it was written from Anthropic's `theme-examples` and two community theme mods, and nothing in it was measured. Where they name "the owner" or "the project checks", read your own project's reviewer and checks.
+The pages were written in the repository where the measurements were taken. `themes.md` combines Anthropic's `theme-examples`, two community theme mods (`DOC` and `MOD`, not measured) and `OBS` and `CODE` checks from one theme built on Claude Desktop 6.28899.6 with Claude Code 2.1.330. Where they name "the owner" or "the project checks", read your own project's reviewer and checks.
 
 ## The audit
 
@@ -116,6 +117,7 @@ Given one mod folder, it reads the skill, then the mod's manifest, hook registra
 3. Each of the skill's 21 rules.
 4. The tree limits of the desktop app.
 5. Themes, when the mod sets one.
-6. APIs that were removed or renamed in the build named.
+6. Theme hooks and shaders, when the mod sets a theme: pointer target size, timer cleanup, glass blur and shader redraw limits.
+7. APIs that were removed or renamed in the build named.
 
-It returns its findings ranked most serious first, each with its file, line, rule and evidence label. It ends with what it could not judge from source, which always includes how the mod looks.
+It returns its findings ranked most serious first, each with its file, line, rule and evidence label, plus one `preview.mjs` command to check bounds and layout diagnostics next. It ends with what it could not judge from source, which always includes how the mod looks.

@@ -14,8 +14,6 @@ This page holds every published measurement of Mod Kit. It extends [Does it work
 
 No batch has been recorded. No session has compared a mod built with Mod Kit against one built without it, on any model.
 
-Each figure comes from recorded test sessions. The figures describe those runs, not yours, and results vary between runs.
-
 ### Claude Code results
 
 <!-- foundry:evidence {"platform":"Claude","status":"pending","reason":"No session measurement of Mod Kit exists.","source":"docs/knowledge/benchmarks.md"} -->

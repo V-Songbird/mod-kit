@@ -511,7 +511,7 @@ export function validateCost(pluginDir, command = ['claude']) {
   return { source: 'claude plugin validate, a static estimate', exit: r.status, lines, passes }
 }
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon' }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8','.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon' }
 
 /** Serves the page, the extracted bundle and the inputs on 127.0.0.1 only, and answers only requests addressed to it. */
 export function startServer({ bundle, input, saveDir, port = 0 }) {
@@ -539,7 +539,7 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
     }
     let rel
     try { rel = decodeURIComponent(url.pathname === '/' ? '/preview.html' : url.pathname) } catch { return res.writeHead(400).end() }
-    const root = ['/preview.html', '/preview.js', '/shader-clock.js'].includes(rel) ? PAGE : bundle
+    const root = ['/preview.html', '/preview.js', '/leaves.mjs','/shader-clock.js'].includes(rel) ? PAGE : bundle
     const file = path.resolve(root, `.${rel}`)
     if (!file.startsWith(root + path.sep)) return res.writeHead(403).end()
     fs.readFile(file, (err, buf) => {

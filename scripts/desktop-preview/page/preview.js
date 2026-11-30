@@ -6,6 +6,8 @@
 //   backdrop    -> the engine builder with the backdrop site's CSS and shaper, in the layer the app creates
 //   style       -> the ThemeStyle chunk's validator and 3:1 contrast/variable builder on the transcript region
 // Then it measures what was drawn, runs layout/contrast/wire checks, and saves the report.
+import { undrawnLeaves } from './leaves.mjs'
+
 let resolveDone
 window.__donePromise = new Promise((ok) => { resolveDone = ok })
 
@@ -296,7 +298,7 @@ function buildThemeSpecimen(column) {
 }
 
 const saveName = () => `${frameNo === null ? 'preview' : `frame-${frameNo.padStart(4, '0')}`}-${mode}`
-let hostRef = null, regionRef = null, liftsRef = false
+let hostRef = null, regionRef = null, liftsRef = false, leavesRef = []
 const baseDiags = []
 
 try {
@@ -542,7 +544,7 @@ try {
     const surfaceCss = isBand ? E('bandCss') : isFooter ? (E('footerCss') ?? '') : ''
     const shaper = isBand ? E('bandShaper') : isFooter ? (E('footerShaper') ?? E('defaultShaper')) : E('defaultShaper')
     E('attach')(host, surfaceCss)
-    E('build')(host, shaper(tree), { handlers, clients: null, liftsHoverCards: liftsRef })
+    leavesRef = E('build')(host, shaper(tree), { handlers, clients: null, liftsHoverCards: liftsRef })
     hostRef = host; regionRef = region
   }
 
@@ -578,6 +580,8 @@ try {
 
   Object.assign(report, measure(hostRef?.shadowRoot))
   report.region = regionRef ? { ...box(regionRef), bg: cs(regionRef).backgroundColor, radius: cs(regionRef).borderRadius } : null
+  const undrawn = undrawnLeaves(leavesRef)
+  if (undrawn) baseDiags.push(undrawn)
   report.diagnostics = diagnose(hostRef?.shadowRoot, regionRef, liftsRef, baseDiags)
 
   if (frameNo !== null) {

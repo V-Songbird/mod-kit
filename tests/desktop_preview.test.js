@@ -376,12 +376,28 @@ describe("preview cache and server", () => {
       assert.strictEqual(server.address().address, "127.0.0.1");
       assert.strictEqual((await get(port, "/index.html")).body, "bundle");
       assert.match((await get(port, "/preview.js")).body, /applyTheme/);
+      assert.match((await get(port, "/leaves.mjs")).body, /undrawnLeaves/, "the page's own import is served");
       assert.strictEqual(JSON.parse((await get(port, "/__input.json")).body).site, "pane");
       assert.strictEqual((await get(port, "/__input.json", "attacker.example")).status, 403);
       assert.strictEqual((await get(port, "/..%2fbundle-secret.txt")).status, 403);
     } finally {
       server.close();
     }
+  });
+});
+
+describe("leaves", () => {
+  // The builder's leaf list, written by hand: one entry per Code or Markdown node, with the holder the app fills.
+  const leaf = (type, filled, key) => ({ slot: "s", node: { type, props: key ? { key } : {} }, holder: { childNodes: filled ? [{}] : [] } });
+
+  test("names each Code and Markdown leaf whose holder stayed empty, and stays quiet when each one has content", async () => {
+    const { undrawnLeaves } = await load("page/leaves.mjs");
+    const d = undrawnLeaves([leaf("Markdown", false), leaf("Code", true), leaf("Code", false, "diff")]);
+    assert.strictEqual(d.code, "LEAF_NOT_DRAWN");
+    assert.deepStrictEqual(d.leaves, [{ type: "Markdown", key: null }, { type: "Code", key: "diff" }]);
+    assert.match(d.message, /^Not drawn: Markdown, Code\(diff\)\. The PNG shows the source text/);
+    assert.strictEqual(undrawnLeaves([leaf("Markdown", true)]), null);
+    assert.strictEqual(undrawnLeaves([]), null);
   });
 });
 

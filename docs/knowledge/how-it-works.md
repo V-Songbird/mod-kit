@@ -3,8 +3,10 @@ type: knowledge
 summary: "What Mod Kit's skill and agent hold and do: how the skill is loaded, its evidence labels, its reference pages, and what the mod-auditor agent checks; read to predict what Mod Kit adds to a session or before changing the skill or the agent."
 related_files:
   - README.md
+  - assets/demo.svg
   - skills/mod-native-guide/SKILL.md
   - skills/mod-native-guide/references/
+  - scripts/desktop-preview/preview.mjs
   - agents/mod-auditor.md
 ---
 

@@ -273,7 +273,7 @@ Then check by hand what no check reads:
 - [ ] Nothing repeats what the session panel, footer or composer already show.
 - [ ] The module passes the static reading rules (`references/doc-only.md`, create).
 
-A look is verified only by a screenshot of the real surface: Desktop light, Desktop dark, terminal. The test kit returns the tree, a `Client` module's included, as plain data with step names as written, and paints no cells or pixels on either surface (DOC, OBS 2.1.332); it drops Svg and Text keys. No route draws the terminal without a screenshot, so read its rows and cells from the step names in the Spacing steps table above. Say plainly which of the three was not seen. The `mod-auditor` agent of this plugin runs this list over a mod's source and reports; it never edits.
+A look is verified only by a screenshot of the real surface: Desktop light, Desktop dark, terminal. The test kit returns the tree, a `Client` module's included, as plain data with step names as written, and paints no cells or pixels on either surface (DOC, OBS 2.1.332); it drops Svg and Text keys. A passing test does not prove a `Client` module runs on Desktop: a JSX-factory shadow there still fails ([Client](references/desktop-elements.md#client)). No route draws the terminal without a screenshot, so read its rows and cells from the step names in the Spacing steps table above. Say plainly which of the three was not seen. The `mod-auditor` agent of this plugin runs this list over a mod's source and reports; it never edits.
 
 ### Live check in the app
 

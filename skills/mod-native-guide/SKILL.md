@@ -42,7 +42,7 @@ A mod cannot write CSS, fonts, pixels or DOM. It returns a tree of `Box`, `Text`
 
 ## Workflow
 
-1. **Find the native twin.** What does Claude already draw that does this job? Look it up in `references/native-components.md`. If Claude already shows the same information, do not draw it again.
+1. **Find the native twin.** What does Claude already draw that does this job? Look the topic up first in the topic index, "What Desktop already shows, by topic", at the top of `references/native-components.md`, then in the rest of that file. If Claude already shows the same information, do not draw it again.
 2. **Pick the site** from the table below. One job, one site.
 3. **Take a recipe** from `references/recipes.md` before composing your own. Each one records where it was seen.
 4. **Branch on the surface** only where the recipe says so (`e.surface === 'terminal'`), and take elements from `$.ui.resolve(e)`. `'Svg' in ui` only says this engine knows the element; it is true on the terminal too, so the surface test comes first.
@@ -84,7 +84,7 @@ Details per site, both surfaces: `references/desktop-sites.md`, `references/term
 11. **Every state draws**: a meter at 0 or 100%, an empty list line, a reading line, an error line with a Refresh.
 12. **No silent state change, no chat spam**: a press shows its effect in the control, plus a toast when the effect is elsewhere.
 13. **Dangerous actions end in the prompt**: fill the composer with the request and let the person press Enter.
-14. **Never duplicate native UI**: no diff view, no context breakdown, no effort name, no own close button in a pane.
+14. **Never duplicate native UI**: no diff view, no context breakdown, no effort name, no workflow phases or progress, no background task list, no own close button in a pane. Look the topic up in the topic index in `references/native-components.md` before claiming it.
 15. **Language follows the interface**, English by default, with a complete catalog per language.
 16. **The plugin's name is added by the host** to toasts, status lines and commands. Keep it out of your text.
 17. **Keys on everything in a list**, siblings in a Box (never a fragment), `alt` non-empty on every Svg.
@@ -253,7 +253,7 @@ A look is verified only by a screenshot of the real surface: Desktop light, Desk
 | `references/desktop-elements.md` | you need to know what DOM and CSS an element and prop become on Desktop, and the limits |
 | `references/desktop-sites.md` | you draw in the band, a pane, the footer, a toast, a status line or the transcript |
 | `references/harness-measurements.md` | you need the px, ink or box a tree really gets on Desktop |
-| `references/native-components.md` | you want the native control or surface to imitate: rows, meters, tooltips, menus, dialogs, toasts |
+| `references/native-components.md` | you want the index of what Desktop already shows natively, by topic, or the native control or surface to imitate: rows, meters, tooltips, menus, dialogs, toasts |
 | `references/native-catalog.md` | the rest of the native kit: Badge, tabs, tables, cards, icons, pickers, ring and shadow rules |
 | `references/codetab-surfaces.md` | what sits beside a mod in the Code tab: code fences, diffs, sidebar rows, banners, loading and empty states |
 | `references/native-screens.md` | what native controls and shipped mods measure on a real screen (4.16336 and 5.11492) |

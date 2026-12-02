@@ -1,8 +1,12 @@
 // What a transcript row shows when Desktop's answer store holds no answer for it. An answer reaches the store as null
 // when the hook gives none within the 5 s timer, when the CLI refuses the ask, when it holds no tree, and when the wire
 // validator refuses the tree (CODE 18.19841, chunk c5539b346: `Pt` returns null, and the ask reads a refused reply as
-// null). The store keeps such a row unanswered while its component is hooked, and otherwise counts the component toward
-// unhooked (`xi` and `ci`, same chunk).
+// null). The store keeps such a row unanswered once an accepted answer has confirmed its component, and otherwise counts
+// it: at the second one it sets the component not hooked (`ci`, same chunk: `e.guessed.add(o),si(e,t,{hooked:!1})`).
+// An accepted answer that says not hooked does the same. From then on Desktop asks no row of that component (`xi`:
+// `d===!1` returns null without asking), so each later row shows its native row. Desktop clears that only when its
+// store resets the session, on a mod reload or a new epoch (`ki` and the epoch bump, same chunk); a preview run has no
+// such event. The preview still asks those rows of the mod, and drops their answers.
 // A message row (`withEngineMessageRow`, `cS` in chunk c2719cf1b: AssistantMessage, UserMessage, ToolResult) that mounts
 // while the session is hooked for its component and has no answer is hidden, then shown after 5 s with "…" as its text;
 // one that mounts while the component is not known to be hooked shows its native row. A ToolUse row (`Ow` and `xw`) and
@@ -21,14 +25,26 @@ export const WITHHOLDS = new Set(['AssistantMessage', 'UserMessage', 'ToolResult
 export const unanswered = (row, why) => ({ ...row, props: row.ownProps ?? row.props, answered: false, hooked: false, unanswered: why })
 
 /**
- * Each row's state once every answer is in: an asked row with `answered` false becomes `withheld` when an earlier
- * answered row of its component said `hooked`, else `native`. Other rows are returned as given; no row is changed.
+ * Each row's state once every answer is in, from the rows' answers as read (never from rows settled before): an asked
+ * row with `answered` false becomes `withheld` when an earlier accepted answer of its component said `hooked`, else
+ * `native`. Once Desktop would ask a component no more (two unanswered rows before any accepted answer, or an accepted
+ * answer that says not hooked), each later row of it is unanswered and `native`, with the reason under `unanswered`.
+ * Rows without a component are returned as given; no row is changed.
  */
 export function settleRows(rows) {
-  const hooked = new Map()
+  const store = new Map() // component -> { hooked, confirmed, misses, why }
   return rows.map((row) => {
     if (!row.component) return row
-    if (row.answered !== false) { hooked.set(row.component, row.hooked === true); return row }
-    return { ...row, state: WITHHOLDS.has(row.component) && hooked.get(row.component) === true ? 'withheld' : 'native' }
+    const s = store.get(row.component) ?? { misses: 0 }
+    store.set(row.component, s)
+    if (s.why) return { ...unanswered(row, s.why), state: 'native' }
+    if (row.answered !== false) {
+      Object.assign(s, { confirmed: true, hooked: row.hooked === true })
+      if (!s.hooked) s.why = 'not asked: an accepted answer said its component is not hooked'
+      return row
+    }
+    const shown = { ...row, state: WITHHOLDS.has(row.component) && s.hooked === true ? 'withheld' : 'native' }
+    if (!s.confirmed && ++s.misses === 2) s.why = 'not asked: two rows of its component had no answer before any answer was accepted'
+    return shown
   })
 }

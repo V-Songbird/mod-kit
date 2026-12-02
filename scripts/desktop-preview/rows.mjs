@@ -61,9 +61,12 @@ const blockText = (content) => typeof content === 'string' ? content : Array.isA
  * one ToolGroup after the run. A queued command in a saved transcript was delivered, so it asks UserMessage like a prompt
  * when its text is one, as mounts-and-transcript.md section 2a gives a delivered queued send; whether Desktop rebuilds a
  * user item from that attachment, and with which origin, is UNVERIFIED. Narrations, hook rows, compactions and queued
- * commands whose text is no prompt are native rows. A hook row inside an open tool run is no row: Desktop rolls a plain
- * hook notice into the run (CODE 18.19841 chunk c5da7eb42, its roll-up table), so it does not count toward `last`; a
- * notice with a warning or a recap stands alone there, which a saved record does not tell apart (UNVERIFIED). Text and prompt rows take `<record uuid>-<block index>` as
+ * commands whose text is no prompt are native rows. A hook row after one tool call or more, with nothing between that
+ * ends the run, is no row and does not count toward `last`, though transcript-rows.mjs's inventory counts it as
+ * `hookRow`: Desktop's roll-up table rolls a `hook_notice` item without a warning or recap into the `tools` item before
+ * it, which holds one call or more (CODE 18.19841 chunk c5da7eb42). That a saved hook record becomes such an item is
+ * UNVERIFIED, as that chunk builds them from other records, and a notice with a warning or a recap stands alone there,
+ * which a saved record does not tell apart (UNVERIFIED). Text and prompt rows take `<record uuid>-<block index>` as
  * requestId, tool rows the tool_use id, a group `group:<first id>`; Desktop's own item ids differ (UNVERIFIED).
  */
 export function rowsFromJsonl(text, { last = Infinity } = {}) {

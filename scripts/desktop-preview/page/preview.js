@@ -109,7 +109,7 @@ function collectDegraded(orig, parsed, out = []) {
  * it accepts (CODE 18.19841.1: whole-tree bounds, the tags it allows, per-node schema degradation); the size limits
  * counted here are the ones read in 6.28899.6, kept as figures and as the only check when no validator was found.
  */
-function checkWireTree(tree, parseRender, fromCli) {
+function checkWireTree(tree, parseRender, fromCli, props = {}) {
   const raw = JSON.stringify(tree)
   const stack = [{ value: tree, depth: 0, nesting: 0, isChild: true }]
   let nodes = 0, maxDepth = 0, maxNesting = 0
@@ -129,8 +129,9 @@ function checkWireTree(tree, parseRender, fromCli) {
   if (!parseRender) return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk }
   const candidate = fromCli ? tree : withWireHandles(tree)
   // Desktop calls it with rewritten:true and hooked:true. Confirmed only on 18.19841.1: it reads neither beyond the
-  // schema's two booleans; another build may.
-  const checked = parseRender({ tree: candidate, props: {}, rewritten: true, hooked: true })
+  // schema's two booleans; another build may. It also bounds the answer's props (`pt`, chunk c5539b346: at most
+  // 2,280,000 written, depth 99), so a transcript row passes the props it draws with; other sites pass none.
+  const checked = parseRender({ tree: candidate, props, rewritten: true, hooked: true })
   const degraded = checked ? collectDegraded(candidate, checked.tree) : []
   return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk, accepted: checked !== null, degraded, parsedTree: checked?.tree ?? null }
 }
@@ -644,10 +645,10 @@ try {
     report.rows = []
     if (wireMissing) report.wire = { unavailable: wireMissing }
     // Desktop's store takes a tree its wire validator refuses as no answer (CODE 18.19841, chunk c5539b346), so each
-    // drawn tree is checked first and the rows are settled again with those answers gone.
+    // answered tree, a native one included, is checked first and the rows are settled with those answers gone.
     const rows = settleRows((input.rows ?? []).map((row) => {
-      if (row.state !== 'drawn') return row
-      const checked = checkWireTree(row.tree, WireMod?.__parseRender, true)
+      if (row.answered !== true || row.tree === undefined) return row
+      const checked = checkWireTree(row.tree, WireMod?.__parseRender, true, row.props)
       return treeToDraw(row.tree, checked) === null ? { ...unanswered(row, 'wire refused'), checked } : { ...row, checked }
     }))
     for (const row of rows) {

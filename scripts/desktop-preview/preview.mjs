@@ -271,8 +271,9 @@ const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
  * settleRows (page/answers.mjs) decides whether Desktop withholds it; an unhooked session or a tree that is an `engine`
  * node with ref 0 is `native`, with the row's own props; any other tree, a string included, is `drawn`, with the answer's
  * props when it rewrote them (the row's own then kept as `ownProps`), and the native row then shows only in the tree's
- * `engine` node, when it holds one. The page runs Desktop's wire validator on a drawn tree, and a tree it refuses makes
- * the row unanswered too, with its own props back (`unanswered` in page/answers.mjs).
+ * `engine` node, when it holds one. A native answer keeps its tree too: the page runs Desktop's wire validator on every
+ * answered tree, as Desktop's `Pt` checks each answer, and a tree it refuses makes the row unanswered, with its own props
+ * back (`unanswered` in page/answers.mjs).
  */
 export function rowState(row, answer) {
   const none = (unanswered) => ({ state: 'native', props: row.props, answered: false, hooked: false, rewritten: false, drawnBy: [], unanswered })
@@ -280,7 +281,7 @@ export function rowState(row, answer) {
   if (answer.subtype !== 'success') return none(`refused: ${answer.error ?? 'no reason given'}`)
   const res = answer.response ?? {}, drawnBy = res.drawn_by ?? [], rewritten = res.rewritten === true, tree = res.tree
   if (tree == null) return none('no tree')
-  if (res.hooked === false || (tree.type === 'engine' && tree.ref === 0)) return { state: 'native', props: row.props, answered: true, hooked: res.hooked !== false, rewritten, drawnBy }
+  if (res.hooked === false || (tree.type === 'engine' && tree.ref === 0)) return { state: 'native', props: row.props, tree, answered: true, hooked: res.hooked !== false, rewritten, drawnBy }
   const props = rewritten && res.props && typeof res.props === 'object' ? res.props : row.props
   return { state: 'drawn', props, ...(props !== row.props && { ownProps: row.props }), tree, answered: true, hooked: true, rewritten, drawnBy }
 }
@@ -290,7 +291,8 @@ export function rowState(row, answer) {
  * model turn runs and zero tokens are spent), attaches as a desktop client, answers host UI queries (`ui_prompt_*`,
  * `ui_copy`), executes any interactive `actions`, and returns the live rendered tree, theme, shader and side effects.
  * With `rows` it reads the theme, then asks each `ask` row in order, one at a time, waiting up to `rowTimeoutMs` for
- * each (Desktop's withhold timer, 5 s on 18.19841), and returns the rows with their states instead of a site's tree.
+ * each (Desktop's withhold timer, 5 s on 18.19841), and returns instead of a site's tree each row's answer as read under
+ * `rows`, for the page to settle after its wire check, and each row's settled state under `live.rows`.
  */
 export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000, rows = null, rowTimeoutMs = 5000 }) {
   if (rows) timeoutMs += rows.filter((r) => r.kind === 'ask').length * rowTimeoutMs
@@ -431,19 +433,20 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     await ask({ subtype: 'ui_attach', ...client, viewport: { columns: 100, rows: 40, isFullscreen: true }, draws: ['Theme', 'Shader', 'PartCell'], answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_paint', 'ui_prompt_suggest', 'ui_read_selection'] })
     if (rows) {
       const { theme } = await readThemeState()
-      let out = []
+      const out = []
       for (const row of rows) {
         if (row.kind !== 'ask') { out.push({ n: row.n, native: row.native, requestId: row.requestId, state: 'not asked', text: row.text }); continue }
         const answer = await askRow({ subtype: 'ui_render', ...client, component: row.component, instance_id: row.requestId, props: row.props, viewport: { columns: 80, rows: 30, isFullscreen: true } })
         out.push({ n: row.n, component: row.component, requestId: row.requestId, ...rowState(row, answer) })
       }
-      out = settleRows(out)
+      // `rows` keeps the answers as read, which the page settles after its wire check; `live.rows` settles them now.
+      const settled = settleRows(out)
       const drawnBy = [...new Set(out.flatMap((r) => r.drawnBy ?? []))]
       return {
         cli, plugin: name, site: 'transcript', tree: null, theme, shader: null, frames: null, rows: out,
         live: {
           cli, plugin: name, site: 'transcript', hooked: out.some((r) => r.hooked), drawnBy, panes: [], shownPaneId: null, ...effects,
-          rows: out.map(({ n, component, native, requestId, state, rewritten, unanswered }) => ({ n, ...(component ? { component } : { native }), requestId, state, ...(rewritten && { rewritten }), ...(unanswered && { unanswered }) })),
+          rows: settled.map(({ n, component, native, requestId, state, rewritten, unanswered }) => ({ n, ...(component ? { component } : { native }), requestId, state, ...(rewritten && { rewritten }), ...(unanswered && { unanswered }) })),
         },
       }
     }
@@ -690,9 +693,10 @@ export function parseTestTrees(text) {
  * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
  * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
  * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs`, or one under way when this
- * process gets SIGINT or (on macOS and Linux, as Windows delivers none a handler sees) SIGTERM, is stopped with every
- * process it started: on Windows through taskkill, on macOS and Linux as its own process group, where a process that
- * left the group keeps running. A signal then ends this process with exit code 128 plus the signal's number.
+ * process gets SIGINT, SIGTERM, SIGHUP or SIGQUIT (on Windows only the ones it delivers to a handler, such as SIGINT), is
+ * stopped with every process it started: on Windows through taskkill, on macOS and Linux as its own process group, where
+ * a process that left the group keeps running. A signal then removes the copy and ends this process with exit code 128
+ * plus the signal's number. A SIGKILL to this process runs no handler, so the run's group keeps running and the copy stays.
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)
@@ -709,14 +713,15 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-test-'))
   let p = null
-  // A terminal's Ctrl-C reaches only its foreground process group, which a detached run has left, so SIGINT or SIGTERM
-  // stops the run as a timeout does before this process exits.
-  const onSignal = (sig) => {
-    if (p) killTree(p, true)
-    try { fs.rmSync(work, { recursive: true, force: true }) } catch {}
+  // A terminal's Ctrl-C or hangup reaches only its foreground process group, which a detached run has left, so each of
+  // these signals stops the run as a timeout does, and removes the copy, before this process exits.
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']
+  const onSignal = async (sig) => {
+    if (p) { killTree(p, true); await waitExit(p, 500) }
+    try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch {}
     process.exit(128 + os.constants.signals[sig])
   }
-  for (const s of ['SIGINT', 'SIGTERM']) process.once(s, onSignal)
+  for (const s of signals) process.once(s, onSignal)
   try {
     const copy = path.join(work, String(name).replace(/[^\w-]/g, '_'))
     fs.cpSync(mod, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
@@ -735,7 +740,7 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     const output = `${r.stdout}\n${r.stderr}`
     return { cli, exit: r.status, ...parseTestTrees(output), output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK)).join('\n').trim().slice(-4000) }
   } finally {
-    for (const s of ['SIGINT', 'SIGTERM']) process.off(s, onSignal)
+    for (const s of signals) process.off(s, onSignal)
     if (p) await waitExit(p, 500)
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
@@ -893,7 +898,7 @@ async function main(argv) {
     input.site = live.site
     if (rows) {
       input.rows = live.rows
-      for (const r of live.rows) console.log(`row ${r.n} ${r.component ?? r.native} ${r.requestId}: ${r.state}${r.rewritten ? ' (rewritten)' : ''}${r.unanswered ? ` (unanswered: ${r.unanswered})` : ''}`)
+      for (const r of live.live.rows) console.log(`row ${r.n} ${r.component ?? r.native} ${r.requestId}: ${r.state}${r.rewritten ? ' (rewritten)' : ''}${r.unanswered ? ` (unanswered: ${r.unanswered})` : ''}`)
     }
     input.tree = input.tree ?? live.tree
     input.theme = live.theme ?? input.theme
@@ -967,7 +972,12 @@ async function main(argv) {
       const repFile = path.join(out, `preview-${m}.json`)
       if (!fs.existsSync(repFile)) continue
       const rep = JSON.parse(fs.readFileSync(repFile, 'utf8'))
-      if (rep.diagnostics?.length) console.log(`diagnostics ${m}: ${rep.diagnostics.map((d) => `${d.code} (${d.message})`).join('; ')}`)
+      // The page settles the rows again after its wire check, so a row it changed is printed with the state it drew.
+      for (const e of rep.rows ?? []) {
+        const before = input.live?.rows?.find((r) => r.n === e.n)
+        if (before && (before.state !== e.state || before.unanswered !== e.unanswered)) console.log(`row ${e.n} ${e.component ?? e.native} ${e.requestId}: ${e.state} in ${m} after the page's wire check${e.unanswered ? ` (unanswered: ${e.unanswered})` : ''}`)
+      }
+      if (rep.diagnostics?.length) console.log(`diagnostics ${m}:${rep.diagnostics.map((d) => `${d.code} (${d.message})`).join('; ')}`)
     }
     if (input.shader) for (const m of modes) {
       const s = JSON.parse(fs.readFileSync(path.join(out, `preview-${m}.json`), 'utf8')).shader

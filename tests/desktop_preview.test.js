@@ -15,9 +15,11 @@ const { pathToFileURL } = require("node:url");
 
 const DIR = path.join(__dirname, "..", "scripts", "desktop-preview");
 const load = (name) => import(pathToFileURL(path.join(DIR, name)).href);
-const made = [];
-const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "mod-kit-preview-test-")); made.push(d); return d; };
-after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+// Every fixture folder sits in one folder per run, removed with retries, as Windows can hold a file a moment after its
+// process ends: a removal that failed on one folder used to stop the rest, and a killed run now leaves one folder.
+let runDir = null;
+const tmp = () => fs.mkdtempSync(path.join(runDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "mod-kit-preview-test-")), "t-"));
+after(() => { if (runDir) fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 const get = (port, pathName, host) => new Promise((ok, no) => {
   http.get({ host: "127.0.0.1", port, path: pathName, headers: { host: host ?? `127.0.0.1:${port}` } }, (res) => {
     let body = ""; res.on("data", (d) => { body += d; }); res.on("end", () => ok({ status: res.statusCode, body }));
@@ -1014,8 +1016,10 @@ setInterval(() => {}, 1000);
     }
   });
 
-  test("a SIGTERM during a test run stops its whole process group on macOS and Linux", { skip: process.platform === "win32" && "Windows delivers no SIGTERM a handler can catch" }, async () => {
+  for (const sig of ["SIGTERM", "SIGHUP", "SIGQUIT"]) test(`a ${sig} during a test run stops its whole process group and removes its temp copy on macOS and Linux`, { skip: process.platform === "win32" && `Windows delivers no ${sig} a handler can catch` }, async () => {
     const root = tmp();
+    const temp = path.join(root, "temp");
+    fs.mkdirSync(temp);
     const mod = path.join(root, "mod");
     fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
     fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hang" }));
@@ -1034,7 +1038,7 @@ const { runTestTrees } = await import(${JSON.stringify(pathToFileURL(path.join(D
 await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}, command: [process.execPath, ${JSON.stringify(cli)}], timeoutMs: 60000 }).catch(() => {});
 `);
     const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    const run = cp.spawn(process.execPath, [driver], { stdio: "ignore" });
+    const run = cp.spawn(process.execPath, [driver], { stdio: "ignore", env: { ...process.env, TMPDIR: temp } });
     const exited = new Promise((ok) => run.on("exit", (code) => ok(code)));
     let pid = null;
     try {
@@ -1042,10 +1046,12 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
       for (let i = 0; i < 100 && !read(); i++) await new Promise((ok) => setTimeout(ok, 100));
       pid = read();
       assert.ok(pid, "the CLI started its child");
-      run.kill("SIGTERM");
-      assert.strictEqual(await exited, 143, "the run ends with 128 plus SIGTERM's number");
+      assert.strictEqual(fs.readdirSync(temp).filter((f) => f.startsWith("mod-kit-preview-test-")).length, 1, "the run made its temp copy");
+      run.kill(sig);
+      assert.strictEqual(await exited, 128 + os.constants.signals[sig], `the run ends with 128 plus ${sig}'s number`);
       for (let i = 0; i < 20 && alive(pid); i++) await new Promise((ok) => setTimeout(ok, 100));
       assert.strictEqual(alive(pid), false, "the process the CLI started is stopped with it");
+      assert.deepStrictEqual(fs.readdirSync(temp), [], "the temp copy is removed");
     } finally {
       if (run.exitCode === null) run.kill("SIGKILL");
       if (pid && alive(pid)) process.kill(pid);
@@ -1263,8 +1269,9 @@ describe("transcript rows", () => {
     assert.deepStrictEqual(rowState(row, null), none("no answer within 5 s"));
     assert.deepStrictEqual(rowState(row, { subtype: "error", error: "no hook" }), none("refused: no hook"));
     assert.deepStrictEqual(rowState(row, ok({ hooked: true, drawn_by: [] })), none("no tree"));
-    assert.deepStrictEqual(rowState(row, ok({ hooked: false, tree: { type: "Box" } })), { state: "native", props: row.props, answered: true, hooked: false, rewritten: false, drawnBy: [] });
-    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: row.props, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] });
+    // A native answer keeps its tree, so the page can run the wire validator on it as Desktop does on every answer.
+    assert.deepStrictEqual(rowState(row, ok({ hooked: false, tree: { type: "Box" } })), { state: "native", props: row.props, tree: { type: "Box" }, answered: true, hooked: false, rewritten: false, drawnBy: [] });
+    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: row.props, tree: { type: "engine", ref: 0 }, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] });
     // A string tree, the empty string included, and an engine node with a ref other than 0 count as drawn.
     for (const tree of ["", "folded", { type: "engine", ref: 1 }]) {
       assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree, drawn_by: ["m"] })), { state: "drawn", props: { text: "y" }, ownProps: row.props, tree, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] }, JSON.stringify(tree));
@@ -1292,6 +1299,24 @@ describe("transcript rows", () => {
     ];
     assert.deepStrictEqual(settleRows(rows).map((r) => r.state), ["native", "drawn", "withheld", "not asked", "native", "native", "withheld", "drawn", "native", "drawn", "native", "drawn", "native"]);
     assert.strictEqual(rows[2].state, "native", "the rows given are not changed");
+  });
+
+  test("a component Desktop gives up on, or that an answer says is not hooked, is asked no more and its later rows stay native", async () => {
+    const { settleRows } = await load("page/answers.mjs");
+    const ask = (component, answered, hooked = answered) => ({ component, state: answered ? "drawn" : "native", answered, hooked, props: { n: 1 }, ...(answered && { ownProps: { n: 0 } }) });
+    const states = (rows) => settleRows(rows).map((r) => [r.state, r.unanswered ?? null]);
+    const gaveUp = "not asked: two rows of its component had no answer before any answer was accepted";
+    const unhooked = "not asked: an accepted answer said its component is not hooked";
+    // Two rows with no answer before any accepted one: Desktop marks the component not hooked (`ci`) and stops asking (`xi`).
+    assert.deepStrictEqual(states([ask("AssistantMessage", false), ask("AssistantMessage", false), ask("AssistantMessage", true), ask("AssistantMessage", false), ask("UserMessage", true)]),
+      [["native", null], ["native", null], ["native", gaveUp], ["native", gaveUp], ["drawn", null]]);
+    assert.deepStrictEqual(settleRows([ask("AssistantMessage", false), ask("AssistantMessage", false), ask("AssistantMessage", true)])[2].props, { n: 0 }, "a row never asked keeps its own props");
+    // An accepted answer stops the count, so later rows with no answer are withheld, never given up on.
+    assert.deepStrictEqual(states([ask("AssistantMessage", false), ask("AssistantMessage", true), ask("AssistantMessage", false), ask("AssistantMessage", false), ask("AssistantMessage", false)]).map((s) => s[0]),
+      ["native", "drawn", "withheld", "withheld", "withheld"]);
+    // An accepted answer that says not hooked stops the asking too.
+    assert.deepStrictEqual(states([{ ...ask("ToolUse", true, false), state: "native" }, ask("ToolUse", true), ask("ToolResult", true)]),
+      [["native", null], ["native", unhooked], ["drawn", null]]);
   });
 
   test("a drawn row the wire refuses is unanswered with its own props, not the ones its answer rewrote", async () => {
@@ -1345,7 +1370,8 @@ setInterval(() => {}, 1000);`);
     ]));
     const res = await fetchPlugin({ pluginDir: path.join(__dirname, "fixtures", "desktop-preview-shader"), command: [process.execPath, cliFile], rows, rowTimeoutMs: 200 });
     assert.strictEqual(res.site, "transcript");
-    assert.deepStrictEqual(res.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "drawn"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"], [6, "folded", "drawn"], [7, "late-tool", "native"]]);
+    assert.deepStrictEqual(res.live.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "drawn"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"], [6, "folded", "drawn"], [7, "late-tool", "native"]]);
+    assert.strictEqual(res.rows[4].state, "native", "rows holds the answers as read, which the page settles after its wire check");
     assert.deepStrictEqual([res.rows[2].props, res.rows[2].tree], [{ text: "new" }, { type: "engine", ref: 1 }]);
     assert.strictEqual(res.rows[6].tree, "");
     assert.deepStrictEqual([res.rows[3].unanswered, res.rows[4].unanswered, res.rows[4].hooked], ["refused: no such row", "no answer within 5 s", false]);
@@ -1392,7 +1418,8 @@ setInterval(() => {}, 1000);`);
     assert.match(block, /rowWrapper\('data-engine-native', kind/);
     assert.match(block, /setAttribute\('data-engine-row-instance', row\.requestId\)/);
     assert.match(block, /setAttribute\('slot', `engine-\$\{ref\}`\)/);
-    assert.match(block, /checkWireTree\(row\.tree, WireMod\?\.__parseRender, true\)/);
+    assert.match(block, /if \(row\.answered !== true \|\| row\.tree === undefined\) return row/, "every answered tree is checked, a native one included");
+    assert.match(block, /checkWireTree\(row\.tree, WireMod\?\.__parseRender, true, row\.props\)/, "with the props the answer carries, as Desktop's pt bounds them");
     assert.match(block, /unanswered\(row, 'wire refused'\)/, "a tree the wire refuses reaches Desktop's store as no answer");
     assert.match(block, /settleRows\(/, "each unanswered row is settled as Desktop's message row does");
     assert.match(block, /for \(const el of \[frame, ground, panel\]\) el\.style\.minHeight = '100vh'/, "the panel surface reaches the bottom of the window");

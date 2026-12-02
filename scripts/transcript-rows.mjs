@@ -16,9 +16,11 @@
 // signature decodes to "narration" (CODE chunk c7beb2bf5); with text it counts as `narration`, without text under its
 // `thinking:<value>` key like other thinking.
 // Hook rows, compactions and server-tool blocks (server_tool_use, *_tool_result) keep the run: the row builder draws
-// no row for server-tool blocks, and a plain hook notice or a compaction rolls up into the run (CODE 18.19841 chunk
-// c5da7eb42, its roll-up table); a hook notice with a warning or recap stands alone there, which this script cannot
-// tell apart (UNVERIFIED on screen).
+// no row for server-tool blocks, and its roll-up table rolls a `hook_notice` item without a warning or recap, and a
+// compaction, into the run (CODE 18.19841 chunk c5da7eb42). That a saved hook_* attachment or hook system record
+// becomes such an item is UNVERIFIED: that chunk builds `hook_notice` items from other records, such as a stopped hook
+// or a plugin's log line. A hook row is counted as `hookRow` wherever it sits, so a hook row that the preview's
+// `--from-jsonl` rows roll into a tool run, even a run of one call, still counts here.
 // Read-only: it writes nothing and prints counts, never transcript text.
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'

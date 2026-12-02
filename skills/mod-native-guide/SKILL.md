@@ -212,6 +212,28 @@ Each run reads the app's `ion-dist.asar` into a cache under the system temp fold
 
 What it proves is HARNESS, never OBS. On 6.28899.6 it reproduced the owner's captures where they could judge: Input 183 px, Buttons 28 px with the same rest and hover fills, and a real band card of 40 px. The chat panel spans the window, with the reading column at `--transcript-measure`, 768 px, and the theme's glass tints and blurs that column and fades out toward the sides. With no sidebar and no session panel drawn, the scene shows on both sides, where the app would cover part of it. It does not draw the window chrome, `Client` frame modules, sound playback, the Code tab's `@builtin` band button, display scaling above 1, or the app's live shader restart/composer-box driver. Nor does it draw formatted `Code` or `Markdown`: Desktop's DOM builder puts their source text in place, and a lazy component of the app replaces it (CODE 6.28899.6). The two share that component (CODE). Mounted on the preview page for a `Markdown` node, it asked for the app's feature-flag provider, and with a stand-in for it, for a `QueryClient` provider (HARNESS 6.28899.6), so the preview supplies neither and reports `LEAF_NOT_DRAWN`.
 
+## Probe mod
+
+When a mod's work rests on a payload shape nobody has seen (an event's fields, a transcript row's `requestId`, a drawing's props), record the real one before designing on the types' word. `scripts/probe/` is a mod of its own (`mod-kit-probe`) that does only that. It hooks every event with `on('*')` and every `ui.render` drawing of any plugin, and for each keeps the event name or component, how often it came, and the shape of its payload: keys and value types, never a value. A drawing also keeps up to six distinct `requestId`s and the surfaces it was asked on. It always answers `next(e)`, so it changes nothing. Its bounds: a shape is cut at 600 characters, 4 levels and 30 keys per object, 12 distinct shapes per name, 300 names, and the whole record at 200,000 characters; what does not fit is counted (`other`, `dropped`), not kept. Keys are recorded, so look at a capture before sharing it: a key that comes from the person's data is a value. (CODE, engine 2.1.332 types; the load below is UNVERIFIED.)
+
+Load it beside the mod under test; both folders are read as `--plugin-dir` folders:
+
+```bash
+claude --plugin-dir ./my-mod --plugin-dir "<plugin root>/scripts/probe"
+```
+
+Where no flag can be given (a session Desktop starts), put both absolute paths in `CLAUDE_CODE_PLUGIN_DIRS`, separated by the platform's path-list separator, in the process environment or the `env` block of the user's `~/.claude/settings.json`. Use the session as usual, so the rows you want drawn do come: a narration, a tool call, a subagent. Then read it:
+
+```bash
+node "<plugin root>/scripts/probe/read.mjs" find <claude config folder>
+node "<plugin root>/scripts/probe/read.mjs" summary <file that find marked probe>
+node "<plugin root>/scripts/probe/read.mjs" dump <any mod's store file> [--shapes]
+```
+
+`find` lists the `.json` files under a folder, three levels down, and marks the one with a probe record. `summary` prints each event and drawing with its count and shapes. `dump` prints a store file whole, to see what a mod kept or lost, or with `--shapes` as one shape per top-level key. The reader only reads. `$.store` is "a JSON file of the plugin's own under the user's Claude Code configuration directory" (DOC, the 2.1.332 types); its file name and layout are UNVERIFIED, which is why `find` and `summary` look for the record at any depth.
+
+Remove it after: drop its folder from the `--plugin-dir` flags or from `CLAUDE_CODE_PLUGIN_DIRS`, and delete the store file that `find` marked once the capture is read; the engine keeps a store between sessions, so the record stays until then. Never leave the probe loaded beside a mod you ship measurements on: it hears every event and costs a hook on each.
+
 ## Verification
 
 Run for each changed mod: `claude plugin validate <mod>`, `claude plugin test <mod>`, and `tsc -p <mod>` once the engine has written the mod's types. `/reload-plugins` reads a local mod again from its folder, so a change shows without a version bump (OBS 2.1.330). That holds for a mod loaded from a folder. One installed from a marketplace runs its cached copy until its version is bumped and updated (`references/themes.md`, Setting the theme). The test kit's `expect` has no `toBeCloseTo`. `validate` reports it only as a `TS2339` warning, and the test then fails (OBS 2.1.330).

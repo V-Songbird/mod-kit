@@ -1,0 +1,5 @@
+{
+  "name": "mod-kit-probe",
+  "version": "0.1.0",
+  "description": "Records the shape of every event and ui.render drawing a session raises, keys and value types only, never values."
+}

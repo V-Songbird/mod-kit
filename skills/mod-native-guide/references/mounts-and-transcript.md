@@ -87,7 +87,7 @@ NOT SETTLED: how often a drawn row redraws beyond "when the ask key changes" (th
 
 Every claim in this section is CODE: read in the renderer bundle of Desktop 18.19841.1.0 and in the 2.1.332 engine types (DOC where it says so), and not seen on screen. The Code tab is meant unless a line names Cowork. It replaces nothing above; where section 2 differs, this section holds for 18.19841.
 
-"Asked" means the host sends a `ui.render` event for the row, so a hook can answer. The closed set of components the 18.19841 mounts ask on a transcript or its edges is: `AssistantMessage`, `UserMessage`, `CommandOutput`, `ToolUse`, `ToolResult`, `ToolGroup`, `AskUserQuestion`, `Placed` and `AgentRow`, with `Spinner`, `Pane`, `AbovePrompt`, `BesidePrompt`, `SessionMode`, `PromptHint`, `ContextMenu` and `Theme` outside the transcript. The bundle also asks `CommandRow` (not traced) and `Theme`; the 2.1.332 `RenderComponent` type lists neither.
+"Asked" means the host sends a `ui.render` event for the row, so a hook can answer. The closed set of components the 18.19841 mounts ask on a transcript or its edges is: `AssistantMessage`, `UserMessage`, `CommandOutput`, `ToolUse`, `ToolResult`, `ToolGroup`, `AskUserQuestion`, `Placed` and `AgentRow`, with `Spinner`, `Pane`, `AbovePrompt`, `BesidePrompt`, `SessionMode`, `PromptHint`, `ContextMenu` and `Theme` outside the transcript. The bundle also asks `CommandRow` (not traced); the 2.1.332 `RenderComponent` type lists neither it nor `Theme`.
 
 | Row kind | Asked as | Rewrite on 18.19841 |
 |---|---|---|

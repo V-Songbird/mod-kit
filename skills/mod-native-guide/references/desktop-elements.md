@@ -6,7 +6,7 @@ CODE unless marked: read in the mod engine chunk a Desktop bundle file (248 KB).
 
 - Shadow-root host: `font-family` sans, weight regular, color text-primary, `isolation:isolate`, `contain:paint`. `b` is semibold. Scrollbars are thin.
 - Site region: `min-h-0 min-w-0 text-body text-primary`. The root Box's vertical margins are zeroed on every site.
-- Schema accepts only: `Box`, `Text` (and `div`, `span`, `b`), `Button`, `Input`, `Select`, `Link`, `Code`, `Markdown`, `Svg`, `Client`. **`Progress` is not in it**, and does not need to be: the CLI lowers a `Progress` to Box and Text before the tree reaches Desktop (CODE, engine). What that draws is a square bar that matches no native meter: `harness-measurements.md`, Progress.
+- Schema accepts only (6.28899.6; 18.19841 refuses `div`, `span` and `b`, CODE 18.19841, `SKILL.md` Desktop preview): `Box`, `Text` (and `div`, `span`, `b`), `Button`, `Input`, `Select`, `Link`, `Code`, `Markdown`, `Svg`, `Client`. **`Progress` is not in it**, and does not need to be: the CLI lowers a `Progress` to Box and Text before the tree reaches Desktop (CODE, engine). What that draws is a square bar that matches no native meter: `harness-measurements.md`, Progress.
 
 Sizes in this file were read from the CSS at the compact density, which 6.28899 removed. Desktop runs comfortable with the second color layer; the measured boxes, inks and gaps of every element are in `harness-measurements.md` and win where the two differ.
 - Limits: more than 2,000 nodes, depth over 32, or over 262,144 characters, and the tree is refused; the host draws without the mod. Transcript tool groups: 1,500 nodes, 196,608 characters. 6.28899 adds a third count, refused past 66 (CODE; what it counts was not traced).

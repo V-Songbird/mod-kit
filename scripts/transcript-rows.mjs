@@ -18,7 +18,7 @@
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-/** Engine records that carry no message: they are skipped, never counted as turns or rows. */
+/** Engine records that are no conversation turn (`api-request-blob` lines do carry a message): skipped, never counted as turns or rows. */
 export const NON_MESSAGE = new Set(['api-request', 'api-request-blob', 'api-request-shape', 'data-flow-records'])
 
 /** The row kinds this script counts. `thinking:<value>` keys add one count per `thinkingDisplay` value. */

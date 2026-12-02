@@ -196,7 +196,7 @@ Each agent of the run leaves `agent-<agentId>.jsonl`, `agent-<agentId>.meta.json
 }
 ```
 
-The agent and user records are ordinary transcript records with `isSidechain: true`, each carrying the agent's `agentId` and the parent session's `sessionId`. Not every line is one: 360 of the capture's 1,422 lines (10 agents) were other records with no `isSidechain`: `api-request` (245), `api-request-blob` (95), `api-request-shape` (10) and `data-flow-records` (10). Every `api-request-blob` line carries a `message`, with roles user, system and assistant. Keep only lines whose `type` is `assistant`, `user` or `attachment` before you read `message`, or a mod shows turns that never happened (Capture 2.1.334). The `prefix.json` file held request-cache hashes and tool names; nothing in it was read further.
+The assistant, user and attachment records are ordinary transcript records with `isSidechain: true`, each carrying the agent's `agentId` and the parent session's `sessionId`. Not every line is one: 360 of the capture's 1,422 lines (10 agents) were other records with no `isSidechain`: `api-request` (245), `api-request-blob` (95), `api-request-shape` (10) and `data-flow-records` (10). Every `api-request-blob` line carries a `message`, with roles user, system and assistant. Keep only lines whose `type` is `assistant`, `user` or `attachment` before you read `message`, or a mod shows turns that never happened (Capture 2.1.334). The `prefix.json` file held request-cache hashes and tool names; nothing in it was read further.
 
 ## An agent that answers only through StructuredOutput
 

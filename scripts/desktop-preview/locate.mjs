@@ -52,15 +52,20 @@ function styleCopy(v1, firstJs) {
   return { styleFile, patched: '/assets/v1/__preview-theme-style.js', parseStyle: found.parseStyle.value, buildStyle: found.buildStyle.value }
 }
 
-/** Optional wire-tree validator chunk: Desktop's exact ui_render schema, bounds check and per-node degradation. */
+/**
+ * Optional wire-tree validator chunk: Desktop's exact ui_render schema, bounds check and per-node degradation.
+ * Its parseRender({tree, props, rewritten, hooked}) returns the parsed render or null. Older builds test the tree
+ * inline; 18.19841 binds it to a local first, then runs the schema's safeParse. `wireMissing` says why it is absent.
+ */
 function wireCopy(v1, firstJs) {
   const wireFile = firstJs('pressableLinks', 'client_modules', '262144')
-  if (!wireFile) return null
+  if (!wireFile) return { wire: null, wireMissing: 'no chunk holds "pressableLinks", "client_modules" and "262144"' }
   const src = read(path.join(v1, wireFile))
-  const found = opt(wireFile, src, `function (${ID})\\(e\\)\\{if\\(!${ID}\\(typeof e=="object"&&e&&"tree"in e\\?e\\.tree:void 0\\)\\)return null`, ['parseRender'])
-  if (!found.parseRender) return null
+  const tree = 'typeof e=="object"&&e&&"tree"in e\\?e\\.tree:void 0'
+  const found = opt(wireFile, src, `function (${ID})\\(e\\)\\{(?:if\\(!${ID}\\(${tree}\\)\\)return null|let ${ID}=${tree};if\\([^;]*\\)return null;let ${ID}=${ID}\\.safeParse\\(e\\))`, ['parseRender'])
+  if (!found.parseRender) return { wire: null, wireMissing: `anchor "parseRender" not found in ${wireFile}` }
   fs.writeFileSync(path.join(v1, '__preview-wire.js'), `${src}\nexport{${found.parseRender.value} as __parseRender};\n`)
-  return { wireFile, patched: '/assets/v1/__preview-wire.js', parseRender: found.parseRender.value }
+  return { wire: { wireFile, patched: '/assets/v1/__preview-wire.js', parseRender: found.parseRender.value }, wireMissing: null }
 }
 
 export function locate(bundle) {
@@ -90,7 +95,7 @@ export function locate(bundle) {
     ...find(sitesFile, S, 'backdropLayer', `function (${ID})\\(e\\)\\{let t=e\\.createElement\\("div"\\);return t\\.setAttribute\\("aria-hidden","true"\\),t\\.setAttribute\\("inert",""\\)`, ['backdropLayer']),
     ...find(sitesFile, S, 'backdropMark', `function (${ID})\\(e,t\\)\\{e\\.toggleAttribute\\("data-engine-backdrop-unseen"`, ['backdropMark']),
     ...find(sitesFile, S, 'backdropOn', `function (${ID})\\(e\\)\\{let t=${ID}\\(e,"data-engine-backdrop-on"\\)`, ['backdropOn']),
-    ...find(themeFile, T, 'applyTheme', `function (${ID})\\(${ID},${ID}=\\{\\}\\)\\{(?:if\\(${ID}\\.target===void 0&&typeof document>"u"\\)|${ID}\\.target;let ${ID}=${ID}\\.target\\?\\?document\\.documentElement;if\\(typeof ${ID}\\?\\.getRootNode!="function"\\))`, ['applyThemeLocal']),
+    ...find(themeFile, T, 'applyTheme', `function (${ID})\\(${ID},${ID}=\\{\\}\\)\\{(?:if\\(${ID}\\.target===void 0&&typeof document>"u"\\)|(?:${ID}\\.target;)?let ${ID}=${ID}\\.target\\?\\?document\\.documentElement;if\\(typeof ${ID}\\?\\.getRootNode!="function"\\))`, ['applyThemeLocal']),
   }
   delete n._p
   const local = n.applyThemeLocal.value.replace(/\$/g, '\\$')
@@ -119,9 +124,9 @@ export function locate(bundle) {
   const worker = backdropFile && /"(\/assets\/shader-worker-[\w-]+\.js)"/.exec(readJs(backdropFile))?.[1]
   const shader = worker && fs.existsSync(path.join(bundle, worker)) ? { backdropFile, worker, ...playerCopy(bundle, worker) } : null
   const themeStyle = styleCopy(v1, firstJs)
-  const wire = wireCopy(v1, firstJs)
+  const { wire, wireMissing } = wireCopy(v1, firstJs)
   const extraNames = Object.fromEntries(Object.entries({ ...extraE, ...extraS }).map(([k, v]) => [k, v.value]))
-  const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, shader, themeStyle, wire }
+  const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, shader, themeStyle, wire, wireMissing }
   fs.writeFileSync(path.join(bundle, '__preview-names.json'), JSON.stringify(out, null, 1))
   return out
 }

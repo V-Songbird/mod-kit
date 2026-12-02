@@ -151,6 +151,26 @@ describe("locator", () => {
     const { locate } = await load("locate.mjs");
     const r = locate(fakeBundle({ layout: "18.19841" }));
     assert.deepStrictEqual([r.themeFile, r.names.applyTheme.value, r.names.backdropSite.value], ["theme.js", "t", "so"]);
+    const bundle = fakeBundle({ layout: "18.19841" });
+    const theme = path.join(bundle, "assets", "v1", "theme.js");
+    fs.writeFileSync(theme, fs.readFileSync(theme, "utf8").replace("r.target;", ""));
+    assert.strictEqual(locate(bundle).names.applyTheme.value, "t", "the bare target read before the default is optional");
+  });
+
+  // Desktop 18.19841 binds the tree to a local before its checks, then runs the schema's safeParse.
+  test("finds the Desktop 18.19841 wire validator, and names why wire validation is unavailable", async () => {
+    const { locate } = await load("locate.mjs");
+    const bundle = fakeBundle();
+    const wire = path.join(bundle, "assets", "v1", "wire.js");
+    const head = 'var x="pressableLinks",y="client_modules",z=262144;';
+    fs.writeFileSync(wire, `${head}function Pt(e){let t=typeof e=="object"&&e&&"tree"in e?e.tree:void 0;if(!ke(t)||_t(t))return null;let n=Nt.safeParse(e);if(!n.success)return null;return n.data}`);
+    const r = locate(bundle);
+    assert.deepStrictEqual([r.wire, r.wireMissing], [{ wireFile: "wire.js", patched: "/assets/v1/__preview-wire.js", parseRender: "Pt" }, null]);
+    assert.match(fs.readFileSync(path.join(bundle, "assets", "v1", "__preview-wire.js"), "utf8"), /\nexport\{Pt as __parseRender\};\n$/);
+    fs.writeFileSync(wire, `${head}function Pt(e){return e}`);
+    assert.deepStrictEqual([locate(bundle).wire, locate(bundle).wireMissing], [null, 'anchor "parseRender" not found in wire.js']);
+    fs.rmSync(wire);
+    assert.deepStrictEqual([locate(bundle).wire, locate(bundle).wireMissing], [null, 'no chunk holds "pressableLinks", "client_modules" and "262144"']);
   });
 
   test("a bundle with no theme chunk names the missing chunk", async () => {
@@ -476,10 +496,11 @@ describe("hover-card diagnostics", () => {
     return { kids, sr };
   };
   const pageSource = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8");
+  const pageBlock = (re) => { const m = pageSource.match(re); assert.ok(m, `page/preview.js holds no block matching ${re}`); return m[0]; };
 
   test("measure lists marked cards only, not a meter track", () => {
     const { kids, sr } = page();
-    const measure = new Function("box", "cs", "document", "effectiveBgOf", "blendOver", "rgbaOf", "contrastRatio", `${pageSource.match(/^const measure = [\s\S]*?\n\}\n/m)[0]}\nreturn measure`)(
+    const measure = new Function("box", "cs", "document", "effectiveBgOf", "blendOver", "rgbaOf", "contrastRatio", `${pageBlock(/^const measure = [\s\S]*?\n\}\n/m)}\nreturn measure`)(
       () => ({ x: 0, y: 0, w: 1, h: 1 }), (el) => el.computed, { querySelectorAll: () => [] }, () => null, () => null, () => null, () => 1);
     const cards = measure(sr).hoverCards;
     assert.deepStrictEqual(cards.length, 2);
@@ -492,7 +513,7 @@ describe("hover-card diagnostics", () => {
     const left = { meterTrack: 0, cardAtRest: 200, cardHovered: 500 };
     const win = {};
     const shadowRoot = { querySelectorAll: (s) => sr.querySelectorAll(s).map((n) => ({ computed: n.computed, getBoundingClientRect: () => ({ left: left[n.name], top: 0, right: left[n.name] + 10, bottom: 10 }) })) };
-    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", pageSource.match(/^window\.__cropClip = [\s\S]*?\n\}\n/m)[0])(
+    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
       win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 0, right: 110, bottom: 10 }) }, { shadowRoot }, (el) => el.computed, 1000, 1000);
     assert.deepStrictEqual(win.__cropClip(), { x: 76, y: 0, width: 458, height: 34 });
   });

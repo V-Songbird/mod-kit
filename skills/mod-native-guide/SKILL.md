@@ -92,6 +92,7 @@ Details per site, both surfaces: `references/desktop-sites.md`, `references/term
 19. **Redraw is the mod's job.** Desktop never re-asks a site on a timer. Invalidate on the event that changes the value. A transcript row is re-asked at most once a second; a band or a pane as fast as it invalidates, so throttle there (CODE, `references/engine-behaviour.md`).
 20. **Stay inside the tree limits**: under 2,000 nodes, depth 32 and 262,144 characters, or Desktop refuses the whole answer and the site clears (CODE, 5.11492 and 6.28899). The pages give larger numbers, which are the terminal's (`references/doc-only.md`, last section). Cap lists at 4 to 6 rows and a "Show more".
 21. **One `hotkey` per Button, unique in the site**: one character `0-9a-z`. It fires only from inside the site, never with Ctrl, Meta or Alt, and never while the person types in a field.
+22. **A redraw restarts every animation.** A tree that differs from the last one restarts each `animation`, `transition` and SMIL clock in its Svgs, which shows as a brief flash of the whole picture (MOD, garden's README, 2.1.325; the Desktop preview counts an Svg's clock from the tree's last change, HARNESS 6.28899.6). Keep motion out of a tree that changes on each tool call or tick: redraw only on the events that change the picture, carry each loop's phase in a negative `animation-delay`, and draw a finished picture under `prefers-reduced-motion: reduce`. A theme's scene adds its own limits: `references/themes.md`, Motion across redraws.
 
 ## Quick tables
 

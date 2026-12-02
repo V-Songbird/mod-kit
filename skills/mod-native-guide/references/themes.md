@@ -60,7 +60,7 @@ Pick the kind before drawing. Each costs more than the one above it.
 
 ## Motion across redraws
 
-- **A redraw restarts every animation.** Garden's README says it shows as a brief flash of the whole picture (MOD, 2.1.325).
+- **A redraw restarts every animation.** This is rule 22 of the rules in `SKILL.md`, which holds the fact and its evidence; the points below are how a scene lives with it.
 - **Redraw rarely.** Garden redraws at a turn's start and end only (MOD). Pixel office redraws when someone moves, checked once a second (MOD).
 - **Carry the phase over.** Give each loop a negative `animation-delay` for how far along it already is. Garden passes `--at`, seconds on a shared clock whose period every loop divides, and `--turn`, seconds into the turn (MOD). Pixel office sets `animation-delay: -(now mod 96 s)` on its long loops, and times each walk against `now` (MOD).
 - **Keep timed switches at 400 ms or more.** Pixel office says the app's player treats anything quicker as flashing. It starts a short wait part-way through a 400 ms step instead (MOD).

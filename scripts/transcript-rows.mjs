@@ -2,11 +2,12 @@
 // Counts the row kinds in a session JSONL, in total and per turn. It applies no mod rules.
 //   node transcript-rows.mjs <session.jsonl> [--json]
 // A turn starts at a user prompt; rows before the first prompt fall in turn 0.
-// Engine-written user records are no prompt: a compaction summary (its boundary draws the one compaction row),
-// an interrupt notice, command output, and text sent beside a tool_result.
-// A tool group is two or more tool calls in a run. Thinking with no text keeps the run (CODE Desktop 18.19841: the
-// row builder drops it). Thinking with text ends the run here; on 18.19841 only a narration does, and other
-// thinking text joins the next tool (CODE, UNVERIFIED on screen), which this script cannot tell apart.
+// Engine-written user records are no prompt and open no turn: a compaction summary (the boundary draws the one
+// compacted row, CODE Desktop 18.19841 chunk c5da7eb42), an interrupt notice, command output, and text sent beside a
+// tool_result. They are listed under skipped records; whether Desktop draws any row for them is UNVERIFIED.
+// A tool group is two or more tool calls in a run. Thinking with no text keeps the run (CODE 18.19841 chunk
+// c5da7eb42: the row builder drops it). Thinking with text ends the run here; on 18.19841 only a narration does, and
+// other thinking text joins the next tool (CODE c5da7eb42, UNVERIFIED on screen), which this script cannot tell apart.
 // Read-only: it writes nothing and prints counts, never transcript text.
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'

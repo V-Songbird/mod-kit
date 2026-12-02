@@ -5,9 +5,11 @@
 // Engine-written user records are no prompt and open no turn: a compaction summary (the boundary draws the one
 // compacted row, CODE Desktop 18.19841 chunk c5da7eb42), an interrupt notice, command output, and text sent beside a
 // tool_result. They are listed under skipped records; whether Desktop draws any row for them is UNVERIFIED.
-// A tool group is two or more tool calls in a run. Thinking with no text keeps the run (CODE 18.19841 chunk
-// c5da7eb42: the row builder drops it). Thinking with text ends the run here; on 18.19841 only a narration does, and
-// other thinking text joins the next tool (CODE c5da7eb42, UNVERIFIED on screen), which this script cannot tell apart.
+// A tool group is two or more tool calls in a run. Text, a prompt and those engine-written user records end the run;
+// a compaction summary does not. Thinking keeps the run unless it is a narration with text: the row builder drops
+// thinking with no text, joins other thinking text to the next tool, and draws a narration as its own row (CODE
+// 18.19841 chunk c5da7eb42, UNVERIFIED on screen). A narration is a thinking block whose signature decodes to
+// "narration" (CODE chunk c7beb2bf5); it counts as `narration`, not under its `thinking:<value>` key.
 // Hook rows, compactions and server-tool blocks (server_tool_use, *_tool_result) keep the run: the row builder draws
 // no row for server-tool blocks, and a plain hook notice or a compaction rolls up into the run (CODE 18.19841 chunk
 // c5da7eb42, its roll-up table); a hook notice with a warning or recap stands alone there, which this script cannot
@@ -22,7 +24,7 @@ export const NON_MESSAGE = new Set(['api-request', 'api-request-blob', 'api-requ
 /** The row kinds this script counts. `thinking:<value>` keys add one count per `thinkingDisplay` value. */
 export const KINDS = [
   'userPrompt', 'text', 'toolUse', 'toolGroup', 'toolResult', 'serverToolUse', 'serverToolResult',
-  'hookRow', 'queuedCommand', 'compaction',
+  'hookRow', 'queuedCommand', 'compaction', 'narration',
 ]
 
 const bump = (table, key) => { table[key] = (table[key] || 0) + 1 }
@@ -31,10 +33,63 @@ const bump = (table, key) => { table[key] = (table[key] || 0) + 1 }
 const thinkingKey = r => `thinking:${typeof r.thinkingDisplay === 'string' ? r.thinkingDisplay : 'unset'}`
 
 const INTERRUPT = /^\s*\[Request interrupted by user/
-const OUTPUT = /^\s*(?:<(local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>[\s\S]*?<\/\1>\s*)+$/
+const OUTPUT_TAG = /\s*<(local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>/y
+
+/** Whether the text is one or more output tag pairs and whitespace only; each body ends at its first close tag. */
+const isOutput = text => {
+  let at = 0
+  for (let pairs = 0; ; pairs++) {
+    OUTPUT_TAG.lastIndex = at
+    const open = OUTPUT_TAG.exec(text)
+    if (!open) return pairs > 0 && !text.slice(at).trim()
+    const close = text.indexOf(`</${open[1]}>`, OUTPUT_TAG.lastIndex)
+    if (close < 0) return false
+    at = close + open[1].length + 3
+  }
+}
 
 /** Why a user record with this text is engine-written, or undefined for a prompt. */
-const engineText = text => INTERRUPT.test(text) ? 'user:interrupt' : OUTPUT.test(text) ? 'user:commandOutput' : undefined
+const engineText = text => INTERRUPT.test(text) ? 'user:interrupt' : isOutput(text) ? 'user:commandOutput' : undefined
+
+/** The bytes of the last length-delimited protobuf field `field`; throws on a malformed message. */
+const protoField = (buf, field) => {
+  let at = 0
+  let found
+  const varint = () => {
+    let value = 0
+    for (let i = 0, scale = 1; i < 10 && at < buf.length; i++, scale *= 128) {
+      const byte = buf[at++]
+      value += (byte & 127) * scale
+      if (!(byte & 128)) return value
+    }
+    throw new Error('bad varint')
+  }
+  while (at < buf.length) {
+    const key = varint()
+    const wire = key & 7
+    if (wire === 0) varint()
+    else if (wire === 1 || wire === 5) at += wire === 1 ? 8 : 4
+    else if (wire === 2) {
+      const len = varint()
+      if (len > buf.length - at) throw new Error('bad length')
+      if (Math.floor(key / 8) === field) found = buf.subarray(at, at + len)
+      at += len
+    } else throw new Error('bad wire type')
+    if (at > buf.length) throw new Error('truncated')
+  }
+  return found
+}
+
+/** Whether a thinking block is a narration: its signature's field 2.1.8 reads "narration" (CODE 18.19841 c7beb2bf5). */
+const isNarration = b => {
+  if (typeof b.signature !== 'string' || !b.signature) return false
+  try {
+    const outer = protoField(Buffer.from(b.signature, 'base64'), 2)
+    const inner = outer && protoField(outer, 1)
+    const kind = inner && protoField(inner, 8)
+    return kind !== undefined && kind.toString('utf8') === 'narration'
+  } catch { return false }
+}
 
 /** Counts the rows of a transcript given as JSONL text. */
 export function inventory(text) {
@@ -45,7 +100,7 @@ export function inventory(text) {
   let lines = 0
   let turn = null
   let prompts = 0
-  let run = 0 // consecutive tool calls with no text, thinking or prompt between them
+  let run = 0 // consecutive tool calls with nothing between them that ends a run (see the header)
   const open = n => { turn = { turn: n, counts: {} }; turns.push(turn); run = 0 }
   const count = key => { if (!turn) open(0); bump(turn.counts, key); bump(totals, key) }
 
@@ -76,7 +131,7 @@ export function inventory(text) {
       if (r.isMeta === true || !blocks.some(b => b?.type !== 'tool_result')) continue
       const text = blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
       const engine = results.length ? 'user:textBesideToolResult' : blocks.every(b => b?.type === 'text') ? engineText(text) : undefined
-      if (engine) { bump(skipped, engine); continue }
+      if (engine) { bump(skipped, engine); run = 0; continue }
       open(++prompts)
       count('userPrompt')
     } else if (r.type === 'assistant') {
@@ -88,9 +143,11 @@ export function inventory(text) {
           continue
         }
         const server = b?.type === 'server_tool_use' || /_tool_result$/.test(String(b?.type ?? ''))
-        const hidden = server || b?.type === 'redacted_thinking' || (b?.type === 'thinking' && !String(b.thinking ?? '').trim())
-        if (!hidden) run = 0
+        const narration = b?.type === 'thinking' && isNarration(b)
+        const keeps = server || b?.type === 'redacted_thinking' || (b?.type === 'thinking' && !(narration && String(b.thinking ?? '').trim()))
+        if (!keeps) run = 0
         if (b?.type === 'text') count('text')
+        else if (narration) count('narration')
         else if (b?.type === 'thinking') count(thinkingKey(r))
         else if (b?.type === 'server_tool_use') count('serverToolUse')
         else if (server) count('serverToolResult')
@@ -107,8 +164,9 @@ const table = counts => Object.entries(counts).sort(([a], [b]) => a.localeCompar
 
 /** The inventory as text for a terminal. */
 export function render(result) {
+  const prompted = result.turns.filter(t => t.turn > 0).length
   const out = [
-    `${result.lines} lines, ${result.bad} unreadable, ${result.turns.length} turns`,
+    `${result.lines} lines, ${result.bad} unreadable, ${prompted} turns${prompted < result.turns.length ? ' plus turn 0' : ''}`,
     '', 'Rows', ...table(result.totals),
     '', 'Skipped records (no row)', ...(Object.keys(result.skipped).length ? table(result.skipped) : ['  none']),
     '', 'Per turn',

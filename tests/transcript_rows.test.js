@@ -122,6 +122,53 @@ test("keeps a tool run across invisible thinking and ends it at visible text", a
   assert.strictEqual(out.totals.toolGroup, 1, "a, b and c are one run; text ends it before d");
 });
 
+test("matches many output tag pairs in linear time", async () => {
+  const pairs = "<bash-stdout>out</bash-stdout><bash-stderr></bash-stderr>".repeat(2000);
+  const started = Date.now();
+  const out = await inventoryOf([user(pairs + "then a prompt"), user(pairs + "  \n"), user("<bash-stdout>open")]);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+  assert.strictEqual(out.totals.userPrompt, 2, "trailing text and an unclosed tag make prompts");
+  assert.strictEqual(out.skipped["user:commandOutput"], 1);
+});
+
+test("ends a tool run at an engine-written user record", async () => {
+  for (const between of [
+    user("[Request interrupted by user]"),
+    user("<local-command-stdout>done</local-command-stdout>"),
+    user([{ type: "tool_result", tool_use_id: "a", content: "ok" }, { type: "text", text: "sent beside" }]),
+  ]) {
+    const out = await inventoryOf([user("prompt"), asst([call("a")]), between, asst([call("b")])]);
+    assert.strictEqual(out.totals.toolUse, 2);
+    assert.strictEqual(out.totals.toolGroup, undefined, JSON.stringify(between));
+  }
+});
+
+// A thinking signature whose field 2.1.8 holds `kind`, the shape Desktop decodes to find a narration.
+const field = (n, bytes) => Buffer.concat([Buffer.from([n * 8 + 2, bytes.length]), bytes]);
+const signature = (kind) => field(2, field(1, field(8, Buffer.from(kind)))).toString("base64");
+const thought = (text, kind) => ({ type: "thinking", thinking: text, signature: signature(kind) });
+
+test("tells narrations apart and ends a tool run only at one with text", async () => {
+  const runAcross = async (block) => (await inventoryOf([user("prompt"), asst([call("a"), block, call("b")])])).totals;
+  const narrated = await runAcross(thought("I will read the next file", "narration"));
+  assert.strictEqual(narrated.toolGroup, undefined, "a narration with text ends the run");
+  assert.strictEqual(narrated.narration, 1);
+  assert.strictEqual(narrated["thinking:unset"], undefined);
+  assert.strictEqual((await runAcross(thought("", "narration"))).toolGroup, 1, "an empty narration draws no row");
+  const thinking = await runAcross(thought("weighing options", "thinking"));
+  assert.strictEqual(thinking.toolGroup, 1, "other thinking text joins the next tool");
+  assert.strictEqual(thinking["thinking:unset"], 1);
+  assert.strictEqual((await runAcross({ type: "thinking", thinking: "x", signature: "not base64!" })).toolGroup, 1);
+});
+
+test("prints the prompt-turn count and names turn 0", () => {
+  const res = run([{ type: "attachment", attachment: { type: "hook_success" } }, user("a"), user("b")].map((r) => JSON.stringify(r)).join("\n"));
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /^3 lines, 0 unreadable, 2 turns plus turn 0$/m);
+  const bare = run(JSON.stringify(user("a")));
+  assert.match(bare.stdout, /^1 lines, 0 unreadable, 1 turns$/m);
+});
+
 test("reserves turn 0 for rows before the first prompt", async () => {
   const bare = await inventoryOf([user("first"), user("second")]);
   assert.deepStrictEqual(bare.turns.map((t) => t.turn), [1, 2]);

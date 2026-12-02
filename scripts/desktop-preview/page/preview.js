@@ -122,7 +122,7 @@ function checkWireTree(tree, parseRender, fromCli) {
     if (depth > maxDepth) maxDepth = depth
     if (nesting > maxNesting) maxNesting = nesting
     // A string counts as a node only in a `children` array; a Select's options and a Markdown's links are counted above.
-    if (isObj) { const arr = Array.isArray(r); for (const [k, v] of Object.entries(r)) stack.push({ value: v, depth, nesting, isChild: arr && cur.inChildren, inChildren: !arr && k === 'children' }) }
+    if (isObj) { const arr = Array.isArray(r); for (const [k, v] of Object.entries(r)) stack.push({ value: v, depth, nesting, isChild: arr && cur.inChildren, inChildren: arr ? cur.inChildren : k === 'children' }) }
   }
   const limitsOk = raw.length < 262144 && nodes < 2000 && maxDepth < 32 && maxNesting <= 66
   if (!parseRender) return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk }

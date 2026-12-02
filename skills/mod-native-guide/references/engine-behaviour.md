@@ -57,7 +57,7 @@ Rules for a mod: a transcript row cannot animate faster than once a second; a ba
 
 ## 4. Limits on a tree
 
-Whole tree (ENG 30-60): fewer than **2,000 nodes**, depth under **32**, under **262,144** characters (6.28899 adds a third count refused past 66); a shared or cyclic object fails. Over any bound the whole answer is refused (null): the site clears. No host log text was found for it. A `Select` counts its options and a `Markdown` its pressable links as nodes.
+Whole tree (ENG 30-60; CODE, 5.11492 and 6.28899): fewer than **2,000 nodes**, depth under **32**, under **262,144** characters (6.28899 adds a third count refused past 66); a shared or cyclic object fails. Over any bound the whole answer is refused (null): the site clears. No host log text was found for it. A `Select` counts its options and a `Markdown` its pressable links as nodes.
 
 Desktop 18.19841 checks a mod's `ui.render` tree with its own, wider bounds (CODE 18.19841, function `Pt` in chunk `c5539b346`): more than 160,000 entries counted through `children`, strings included, more than 35 levels below the top node, or a node object used twice, and the whole tree is refused (function `ke`); so is a tree with a `div`, `span` or `b` node. After the per-node schema it refuses a tree whose props or nodes measure past 2,280,000 written units, whose props nest past 99, or where one child of a top `Box` holds more than 262,144 characters of text (function `pt`). It has no 2,000-node cap. The 20,000 / 32 / 98 bounds of function `Md` in chunk `c2719cf1b` check a `Client` module's render answer only, never a mod's tree (`SKILL.md`, Desktop preview).
 

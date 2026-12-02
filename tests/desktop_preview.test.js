@@ -604,6 +604,9 @@ describe("wire verdict", () => {
     assert.strictEqual(checkWireTree(md).nodes, 1002);
     const options = Array.from({ length: 10 }, (_, i) => ({ value: String(i) }));
     assert.strictEqual(checkWireTree({ type: "Box", props: {}, children: [{ type: "Select", props: { key: "s", options } }] }).nodes, 12);
+    const nested = checkWireTree({ type: "Box", props: {}, children: [Array.from({ length: 2001 }, () => "x")] });
+    assert.strictEqual(nested.nodes, 2002);
+    assert.strictEqual(nested.limitsOk, false);
   });
 
   test("the page reads the validator's absence from the wire copy's export, and says so on the theme-only path", () => {

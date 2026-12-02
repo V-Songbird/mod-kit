@@ -198,7 +198,8 @@ function diagnose(sr, region, liftsHoverCards, baseDiags) {
     for (const child of hb.children) {
       const st = cs(child)
       const isAbsCard = child.style.position === 'absolute' || st.position === 'absolute'
-      if (!liftsHoverCards && isAbsCard && rgbaOf(st.backgroundColor)[3] === 0) {
+      // The engine marks a card (absolute, display none, hover display flex) with data-hover-card-box, at rest and open.
+      if (!liftsHoverCards && child.hasAttribute('data-hover-card-box') && rgbaOf(st.backgroundColor)[3] === 0) {
         add('TRANSPARENT_PANE_HOVER_CARD', 'warn', 'Hover card in a dock pane has a transparent background, so underlying rows bleed through; set backgroundColor="composerSidebarBackground" and key every row')
       }
       if (liftsHoverCards && isAbsCard && !child.hasAttribute('popover') && !child.hasAttribute('data-hover-card')) {

@@ -401,6 +401,35 @@ describe("leaves", () => {
   });
 });
 
+describe("hover-card diagnostics", () => {
+  // The page's diagnose(), run without a browser on stand-in children of a keyed Box in a dock pane. The fixture
+  // writes by hand what the engine marks: data-hover-card-box only on a Box with position absolute, display none
+  // and hover display flex (CODE 6.28899.6 and 18.19841.1).
+  const elements = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "desktop-preview-hover-boxes.json"), "utf8"));
+  const source = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8").match(/^function diagnose\([\s\S]*?\n\}/m)[0];
+  const diagnose = new Function("box", "cs", "rgbaOf", "input", `${source}\nreturn diagnose`)(
+    () => ({ x: 0, y: 0, w: 0, h: 0 }),
+    (el) => el.computed,
+    (c) => (c === "rgba(0, 0, 0, 0)" ? [0, 0, 0, 0] : [25, 25, 25, 1]),
+    { site: "pane" });
+  const codes = (name) => {
+    const e = elements[name];
+    const child = { ...e, hasAttribute: (a) => a in e.attributes };
+    const sr = { querySelectorAll: (s) => (s === "[data-hover-box]" ? [{ children: [child] }] : []) };
+    return diagnose(sr, {}, false, []).map((d) => d.code);
+  };
+
+  test("a transparent hover card fires TRANSPARENT_PANE_HOVER_CARD at rest and while hovered", () => {
+    assert.deepStrictEqual(codes("cardAtRest"), ["TRANSPARENT_PANE_HOVER_CARD"]);
+    assert.deepStrictEqual(codes("cardHovered"), ["TRANSPARENT_PANE_HOVER_CARD"]);
+    assert.deepStrictEqual(codes("cardFilled"), []);
+  });
+
+  test("an absolute transparent meter track in a keyed Box is no hover card", () => {
+    assert.deepStrictEqual(codes("meterTrack"), []);
+  });
+});
+
 describe("timeline", () => {
   const tree = (n) => ({ type: "Box", props: {}, children: [String(n)] });
 

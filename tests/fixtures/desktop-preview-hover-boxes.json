@@ -1,0 +1,22 @@
+{
+  "meterTrack": {
+    "attributes": {},
+    "style": { "position": "absolute" },
+    "computed": { "position": "absolute", "display": "flex", "backgroundColor": "rgba(0, 0, 0, 0)" }
+  },
+  "cardAtRest": {
+    "attributes": { "data-hover-card-box": "" },
+    "style": { "position": "absolute", "display": "none" },
+    "computed": { "position": "absolute", "display": "none", "backgroundColor": "rgba(0, 0, 0, 0)" }
+  },
+  "cardHovered": {
+    "attributes": { "data-hover-card-box": "" },
+    "style": { "position": "absolute", "display": "none" },
+    "computed": { "position": "absolute", "display": "flex", "backgroundColor": "rgba(0, 0, 0, 0)" }
+  },
+  "cardFilled": {
+    "attributes": { "data-hover-card-box": "" },
+    "style": { "position": "absolute", "display": "none" },
+    "computed": { "position": "absolute", "display": "none", "backgroundColor": "rgb(25, 25, 25)" }
+  }
+}

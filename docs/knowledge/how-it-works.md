@@ -22,7 +22,7 @@ This page explains each part of Mod Kit and what it adds to a session. It extend
 - [The reference pages](#the-reference-pages)
 - [The audit](#the-audit)
 
-Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere.
+Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere; the Desktop preview's `--plugin` and `--shader` start `claude -p`, which may send what [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) describes, such as usage metrics and error reports.
 
 ## What you can do
 

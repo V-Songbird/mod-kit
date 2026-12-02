@@ -68,6 +68,24 @@ function wireCopy(v1, firstJs) {
   return { wire: { wireFile, patched: '/assets/v1/__preview-wire.js', parseRender: found.parseRender.value }, wireMissing: null }
 }
 
+/**
+ * Optional size pre-check: the limits the installed build applies to a ui_render answer before its schema runs. The
+ * pre-check counts each object with a `type` key as a node and refuses past a node count, a depth of typed levels below
+ * the top node, and an object nesting; its caller refuses a JSON string past a length first. `sizeLimitsMissing` says why
+ * they are absent, and the page then counts the 6.28899.6 limits.
+ */
+function sizeLimits(v1, firstJs) {
+  const file = firstJs('above:0,nesting:1', 'JSON.parse')
+  if (!file) return { sizeLimits: null, sizeLimitsMissing: 'no chunk holds "above:0,nesting:1" and "JSON.parse"' }
+  const src = read(path.join(v1, file))
+  const pre = new RegExp(`function (${ID})\\(e\\)\\{let ${ID}=\\[\\{value:e,above:0,nesting:1\\}\\].{0,300}?if\\(${ID}\\+=${ID},${ID}>([\\d.e+]+)\\|\\|${ID}\\+${ID}-1>(\\d+)\\|\\|${ID}>(\\d+)\\)return!1`, 's').exec(src)
+  const json = pre && new RegExp(`if\\(e\\.length>(\\d+)\\)return null;let ${ID};try\\{${ID}=JSON\\.parse\\(e\\)\\}catch\\{return null\\}if\\(!${pre[1].replace(/\$/g, '\\$')}\\(${ID}\\)\\)return null`).exec(src)
+  if (!json) return { sizeLimits: null, sizeLimitsMissing: `anchor "sizeLimits" not found in ${file}` }
+  const limits = { file, chars: Number(json[1]), nodes: Number(pre[2]), depth: Number(pre[3]), nesting: Number(pre[4]) }
+  if (![limits.chars, limits.nodes, limits.depth, limits.nesting].every((x) => Number.isInteger(x) && x > 0)) return { sizeLimits: null, sizeLimitsMissing: `anchor "sizeLimits" in ${file} gave no whole numbers` }
+  return { sizeLimits: limits, sizeLimitsMissing: null }
+}
+
 export function locate(bundle) {
   const v1 = path.join(bundle, 'assets', 'v1')
   const entries = fs.readdirSync(v1)
@@ -126,7 +144,7 @@ export function locate(bundle) {
   const themeStyle = styleCopy(v1, firstJs)
   const { wire, wireMissing } = wireCopy(v1, firstJs)
   const extraNames = Object.fromEntries(Object.entries({ ...extraE, ...extraS }).map(([k, v]) => [k, v.value]))
-  const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, shader, themeStyle, wire, wireMissing }
+  const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, shader, themeStyle, wire, wireMissing, ...sizeLimits(v1, firstJs) }
   fs.writeFileSync(path.join(bundle, '__preview-names.json'), JSON.stringify(out, null, 1))
   return out
 }

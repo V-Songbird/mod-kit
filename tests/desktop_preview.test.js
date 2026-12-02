@@ -1147,7 +1147,7 @@ setInterval(() => {}, 1000);
     }
   });
 
-  test("stops a test run past its time limit with its whole process group on macOS and Linux", { skip: process.platform === "win32" && "the process-group kill is the macOS and Linux path" }, async () => {
+  test("stops a test run past its time limit with its whole process group on POSIX (CI runs Linux)", { skip: process.platform === "win32" && "the process-group kill is the POSIX path" }, async () => {
     const { runTestTrees } = await load("preview.mjs");
     const root = tmp();
     const mod = path.join(root, "mod");
@@ -1175,7 +1175,7 @@ setInterval(() => {}, 1000);
     }
   });
 
-  for (const sig of ["SIGTERM", "SIGHUP", "SIGQUIT"]) test(`a ${sig} during a test run stops its whole process group and removes its temp copy on macOS and Linux`, { skip: process.platform === "win32" && `Windows delivers no ${sig} a handler can catch` }, async () => {
+  for (const sig of ["SIGTERM", "SIGHUP", "SIGQUIT"]) test(`a ${sig} during a test run stops its whole process group and removes its temp copy on POSIX (CI runs Linux)`, { skip: process.platform === "win32" && `Windows delivers no ${sig} a handler can catch` }, async () => {
     const root = tmp();
     const temp = path.join(root, "temp");
     fs.mkdirSync(temp);
@@ -1205,7 +1205,7 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
       for (let i = 0; i < 100 && !read(); i++) await new Promise((ok) => setTimeout(ok, 100));
       pid = read();
       assert.ok(pid, "the CLI started its child");
-      assert.strictEqual(fs.readdirSync(temp).filter((f) => f.startsWith("mod-kit-preview-test-")).length, 1, "the run made its temp copy");
+      assert.strictEqual(fs.readdirSync(temp).filter((f) => f.startsWith("mod-kit-preview-run-")).length, 1, "the run made its temp copy");
       run.kill(sig);
       assert.strictEqual(await exited, 128 + os.constants.signals[sig], `the run ends with 128 plus ${sig}'s number`);
       for (let i = 0; i < 20 && alive(pid); i++) await new Promise((ok) => setTimeout(ok, 100));
@@ -1214,6 +1214,80 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
     } finally {
       if (run.exitCode === null) run.kill("SIGKILL");
       if (pid && alive(pid)) process.kill(pid);
+    }
+  });
+
+  test("a second signal while a test run stops leaves its handlers in place, and the run ends once", async () => {
+    const root = tmp();
+    const temp = path.join(root, "temp");
+    fs.mkdirSync(temp);
+    const mod = path.join(root, "mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hang" }));
+    fs.writeFileSync(path.join(mod, "view.test.ts"), "import { test } from 'claude-code/testing'\n");
+    const started = path.join(root, "started");
+    const cli = path.join(root, "cli.js");
+    fs.writeFileSync(cli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+require("node:fs").writeFileSync(${JSON.stringify(started)}, "1");
+setInterval(() => {}, 1000);
+`);
+    // The signals are emitted in the driver, so the handlers run alike on every platform, and process.exit only records.
+    const driver = path.join(root, "driver.mjs");
+    fs.writeFileSync(driver, `
+import fs from "node:fs";
+const { runTestTrees } = await import(${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)});
+const exit = process.exit.bind(process), exits = [], sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+process.exit = (code) => { exits.push(code); };
+const run = runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}, command: [process.execPath, ${JSON.stringify(cli)}], timeoutMs: 60000 }).catch(() => {});
+for (let i = 0; i < 100 && !fs.existsSync(${JSON.stringify(started)}); i++) await sleep(100);
+process.emit("SIGINT", "SIGINT");
+const listeners = process.listenerCount("SIGINT");
+process.emit("SIGINT", "SIGINT");
+await run;
+for (let i = 0; i < 50 && !exits.length; i++) await sleep(100);
+await sleep(200);
+console.log(JSON.stringify({ listeners, exits }));
+exit(0);
+`);
+    const r = cp.spawnSync(process.execPath, [driver], { encoding: "utf8", timeout: 60000, env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp } });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const { listeners, exits } = JSON.parse(r.stdout.trim().split("\n").pop());
+    assert.ok(listeners > 0, "the SIGINT handler is still registered while the first signal's cleanup runs");
+    assert.deepStrictEqual(exits, [128 + os.constants.signals.SIGINT], "the run ends once, with the first signal's code");
+    assert.deepStrictEqual(fs.readdirSync(temp), [], "the temp copy is removed");
+  });
+
+  test("a test run returns its result when a process it left behind still holds its temp copy, in a mod-kit-preview-run- folder", async () => {
+    const { runTestTrees } = await load("preview.mjs");
+    const root = tmp();
+    const mod = path.join(root, "mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "held" }));
+    fs.writeFileSync(path.join(mod, "view.test.ts"), "import { test } from 'claude-code/testing'\n");
+    const log = path.join(root, "log.json");
+    const cli = path.join(root, "cli.js");
+    // The CLI leaves a process whose working folder is the run's temp folder, which Windows will not delete while it runs.
+    fs.writeFileSync(cli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+child.unref();
+require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: child.pid, work: process.cwd() }));
+`);
+    let seen = null;
+    try {
+      const r = await runTestTrees({ testFile: path.join(mod, "view.test.ts"), command: [process.execPath, cli] });
+      seen = JSON.parse(fs.readFileSync(log, "utf8"));
+      assert.strictEqual(r.exit, 0, "the run's own result comes back, not the failed removal");
+      assert.match(path.basename(seen.work), /^mod-kit-preview-run-/);
+    } finally {
+      seen ??= fs.existsSync(log) ? JSON.parse(fs.readFileSync(log, "utf8")) : null;
+      if (seen) {
+        try { process.kill(seen.pid); } catch {}
+        for (let i = 0; i < 50 && fs.existsSync(seen.work); i++) {
+          try { fs.rmSync(seen.work, { recursive: true, force: true }); } catch { await new Promise((ok) => setTimeout(ok, 100)); }
+        }
+      }
     }
   });
 
@@ -1297,6 +1371,17 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
     assert.deepStrictEqual(slices(4096), [{ y: 0, height: 4096 }]);
     assert.deepStrictEqual(slices(30020), [0, 4096, 8192, 12288, 16384, 20480, 24576, 28672].map((y) => ({ y, height: Math.min(4096, 30020 - y) })));
     assert.deepStrictEqual(slices(0), [{ y: 0, height: 0 }]);
+  });
+
+  test("stopping the browser deletes its profile once a process that outlived it lets go of the folder", async () => {
+    const { stopBrowser } = await load("capture.mjs");
+    const profile = tmp();
+    // The stand-in browser leaves a process whose working folder is the profile, which Windows will not delete while
+    // it runs, and exits at once, so no kill reaches that process.
+    const browser = cp.spawn(process.execPath, ["-e", `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 2000)"], { cwd: ${JSON.stringify(profile)}, stdio: "ignore", detached: true }).unref()`], { stdio: "ignore" });
+    await new Promise((ok) => browser.once("exit", ok));
+    await stopBrowser(browser, profile);
+    assert.strictEqual(fs.existsSync(profile), false, "the profile is deleted");
   });
 
   test("the page asks for its tree by item and saves under tree-<n>-<mode>", () => {

@@ -33,7 +33,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extractAsar } from './asar.mjs'
-import { capture } from './capture.mjs'
+import { capture, removeDir } from './capture.mjs'
 import { LOCATOR_HASH, locate } from './locate.mjs'
 import { settleRows } from './page/answers.mjs'
 import { ROW_COMPONENTS, parseLast, readRows, rowsFromJsonl } from './rows.mjs'
@@ -882,7 +882,8 @@ export function testItems(run) {
  * process gets SIGINT, SIGTERM, SIGHUP or SIGQUIT (on Windows only the ones it delivers to a handler, such as SIGINT), is
  * stopped with every process it started: on Windows through taskkill, on macOS and Linux as its own process group, where
  * a process that left the group keeps running. A signal then removes the copy and ends this process with exit code 128
- * plus the signal's number. A SIGKILL to this process runs no handler, so the run's group keeps running and the copy stays.
+ * plus the signal's number; another signal meanwhile changes nothing. A copy a leftover process still holds stays, and
+ * the run's result or error is returned as it would be. A SIGKILL to this process runs no handler, so the run's group keeps running and the copy stays.
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)
@@ -897,17 +898,21 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   const name = JSON.parse(fs.readFileSync(path.join(mod, '.claude-plugin', 'plugin.json'), 'utf8')).name ?? 'mod'
   const [cmd, ...pre] = command
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-test-'))
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-run-'))
   let p = null
   // A terminal's Ctrl-C or hangup reaches only its foreground process group, which a detached run has left, so each of
-  // these signals stops the run as a timeout does, and removes the copy, before this process exits.
+  // these signals stops the run as a timeout does, and removes the copy, before this process exits. The handlers stay
+  // registered while that cleanup runs, so a second signal waits for it instead of ending this process at once.
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']
+  let stopping = false
   const onSignal = async (sig) => {
+    if (stopping) return
+    stopping = true
     if (p) { killTree(p, true); await waitExit(p, 500) }
-    try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch {}
+    await removeDir(work, 5000)
     process.exit(128 + os.constants.signals[sig])
   }
-  for (const s of signals) process.once(s, onSignal)
+  for (const s of signals) process.on(s, onSignal)
   try {
     const copy = path.join(work, String(name).replace(/[^\w-]/g, '_'))
     fs.cpSync(mod, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
@@ -927,9 +932,10 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     const trees = parseTestTrees(output), steps = parseTestSteps(output, trees.items.length)
     return { cli, exit: r.status, ...trees, steps: steps.steps, stepItems: steps.items, warnings: [...trees.warnings, ...steps.warnings], output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK) && !l.includes(STEP_MARK)).join('\n').trim().slice(-4000) }
   } finally {
-    for (const s of signals) process.off(s, onSignal)
+    if (!stopping) for (const s of signals) process.off(s, onSignal)
     if (p) await waitExit(p, 500)
-    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    // A process the run left behind can still hold the copy on Windows; the run's own result or error matters more.
+    await removeDir(work, 1000)
   }
 }
 

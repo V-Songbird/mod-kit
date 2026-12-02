@@ -50,6 +50,28 @@ export function slices(height, max = 4096) {
 const waitExit = (proc, ms = 500) => proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); proc.once('exit', () => { clearTimeout(t); ok() }) })
 
 /**
+ * Stops the browser with every process it started and deletes its profile. On Windows the browser takes up to about
+ * 1.5 s to exit after taskkill and holds the profile until then, so this waits up to 10 s for the exit and retries the
+ * delete for 5 s more, which also outlasts a process that still holds the profile after the browser is gone.
+ */
+export async function stopBrowser(proc, profile) {
+  try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore' }) : proc.kill('SIGKILL') } catch {}
+  await waitExit(proc, 10000)
+  await removeDir(profile, 5000)
+}
+
+/**
+ * Deletes a folder, trying again every 100 ms for up to `ms` while Windows reports it busy; never throws. Its own
+ * retries, as fs.rmSync's give up at once when the folder itself is busy, such as a process's working folder.
+ */
+export async function removeDir(dir, ms) {
+  for (const end = Date.now() + ms; ;) {
+    try { return fs.rmSync(dir, { recursive: true, force: true }) } catch { if (Date.now() > end) return }
+    await new Promise((ok) => setTimeout(ok, 100))
+  }
+}
+
+/**
  * Saves one PNG per entry of `shots` ({ url, name, svgTime?, hover?, crop?, full? }) into `outDir` at width × height CSS
  * px, scale 1; a shot with `full` takes the whole document, past the window's height too, in bands of `slices`: one `<name>.png`, or
  * `<name>-1.png`, `<name>-2.png`, … listed in the result's `slices` (its `file` and `sha256` are the first band's). prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
@@ -84,7 +106,13 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
       if (j.id && pending.has(j.id)) { pending.get(j.id)(j); pending.delete(j.id) }
       if (j.method === 'Target.attachedToTarget' && children.has(j.sessionId)) children.get(j.sessionId).push(j.params.sessionId)
     })
-    const send = (method, params = {}, sessionId) => new Promise((ok, no) => { const i = ++id; pending.set(i, (j) => (j.error ? no(new Error(`${method}: ${j.error.message}`)) : ok(j.result))); ws.send(JSON.stringify({ id: i, method, params, sessionId })) })
+    // A browser that dies mid-run closes the connection: every call still waiting, and every later one, fails, so the
+    // run reaches its cleanup instead of waiting forever and being killed with its profile left behind.
+    ws.addEventListener('close', () => { for (const answer of pending.values()) answer({ error: { message: 'the browser closed DevTools' } }); pending.clear() })
+    const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
+      if (ws.readyState !== WebSocket.OPEN) return no(new Error(`${method}: the browser closed DevTools`))
+      const i = ++id; pending.set(i, (j) => (j.error ? no(new Error(`${method}: ${j.error.message}`)) : ok(j.result))); ws.send(JSON.stringify({ id: i, method, params, sessionId }))
+    })
     const motion = { features: [{ name: 'prefers-reduced-motion', value: reducedMotion ? 'reduce' : 'no-preference' }] }
     // Runs an expression in an isolated world of one frame: it reaches a frame whose sandbox bars scripts.
     const inFrame = async (s, frameId, expression) => {
@@ -180,9 +208,7 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
     }
   } finally {
     ws?.close()
-    try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore' }) : proc.kill('SIGKILL') } catch {}
-    await waitExit(proc, 500)
-    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch {}
+    await stopBrowser(proc, profile)
   }
   return results
 }

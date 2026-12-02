@@ -882,7 +882,7 @@ export function testItems(run) {
  * process gets SIGINT, SIGTERM, SIGHUP or SIGQUIT (on Windows only the ones it delivers to a handler, such as SIGINT), is
  * stopped with every process it started: on Windows through taskkill, on macOS and Linux as its own process group, where
  * a process that left the group keeps running. A signal then removes the copy and ends this process with exit code 128
- * plus the signal's number; another signal meanwhile changes nothing. A copy a leftover process still holds stays, and
+ * plus the signal's number, without returning or throwing first; another signal meanwhile changes nothing. A copy a leftover process still holds stays, and
  * the run's result or error is returned as it would be. A SIGKILL to this process runs no handler, so the run's group keeps running and the copy stays.
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
@@ -932,7 +932,9 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     const trees = parseTestTrees(output), steps = parseTestSteps(output, trees.items.length)
     return { cli, exit: r.status, ...trees, steps: steps.steps, stepItems: steps.items, warnings: [...trees.warnings, ...steps.warnings], output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK) && !l.includes(STEP_MARK)).join('\n').trim().slice(-4000) }
   } finally {
-    if (!stopping) for (const s of signals) process.off(s, onSignal)
+    // Once a signal stops the run, its handler removes the copy and exits; returning here could let the caller go on first.
+    if (stopping) await new Promise(() => {})
+    for (const s of signals) process.off(s, onSignal)
     if (p) await waitExit(p, 500)
     // A process the run left behind can still hold the copy on Windows; the run's own result or error matters more.
     await removeDir(work, 1000)

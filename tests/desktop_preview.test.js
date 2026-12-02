@@ -1217,7 +1217,7 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
     }
   });
 
-  test("a second signal while a test run stops leaves its handlers in place, and the run ends once", async () => {
+  test("a second signal while a test run stops leaves its handlers in place, and the run ends once without returning", async () => {
     const root = tmp();
     const temp = path.join(root, "temp");
     fs.mkdirSync(temp);
@@ -1239,22 +1239,23 @@ import fs from "node:fs";
 const { runTestTrees } = await import(${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)});
 const exit = process.exit.bind(process), exits = [], sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 process.exit = (code) => { exits.push(code); };
-const run = runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}, command: [process.execPath, ${JSON.stringify(cli)}], timeoutMs: 60000 }).catch(() => {});
+let settled = false;
+runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}, command: [process.execPath, ${JSON.stringify(cli)}], timeoutMs: 60000 }).then(() => { settled = true; }, () => { settled = true; });
 for (let i = 0; i < 100 && !fs.existsSync(${JSON.stringify(started)}); i++) await sleep(100);
 process.emit("SIGINT", "SIGINT");
 const listeners = process.listenerCount("SIGINT");
 process.emit("SIGINT", "SIGINT");
-await run;
-for (let i = 0; i < 50 && !exits.length; i++) await sleep(100);
-await sleep(200);
-console.log(JSON.stringify({ listeners, exits }));
+for (let i = 0; i < 100 && !exits.length; i++) await sleep(100);
+await sleep(1000);
+console.log(JSON.stringify({ listeners, exits, settled }));
 exit(0);
 `);
     const r = cp.spawnSync(process.execPath, [driver], { encoding: "utf8", timeout: 60000, env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp } });
     assert.strictEqual(r.status, 0, r.stderr);
-    const { listeners, exits } = JSON.parse(r.stdout.trim().split("\n").pop());
+    const { listeners, exits, settled } = JSON.parse(r.stdout.trim().split("\n").pop());
     assert.ok(listeners > 0, "the SIGINT handler is still registered while the first signal's cleanup runs");
     assert.deepStrictEqual(exits, [128 + os.constants.signals.SIGINT], "the run ends once, with the first signal's code");
+    assert.strictEqual(settled, false, "a stopped run neither returns nor throws, so its caller does nothing more before the exit");
     assert.deepStrictEqual(fs.readdirSync(temp), [], "the temp copy is removed");
   });
 

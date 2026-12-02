@@ -453,6 +453,7 @@ describe("preview cache and server", () => {
       assert.strictEqual((await get(port, "/index.html")).body, "bundle");
       assert.match((await get(port, "/preview.js")).body, /applyTheme/);
       assert.match((await get(port, "/leaves.mjs")).body, /undrawnLeaves/, "the page's own import is served");
+      assert.match((await get(port, "/answers.mjs")).body, /settleRows/, "the page's own import is served");
       assert.strictEqual(JSON.parse((await get(port, "/__input.json")).body).site, "pane");
       assert.strictEqual((await get(port, "/__input.json", "attacker.example")).status, 403);
       assert.strictEqual((await get(port, "/..%2fbundle-secret.txt")).status, 403);

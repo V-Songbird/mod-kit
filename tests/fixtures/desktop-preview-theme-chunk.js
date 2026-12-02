@@ -1,0 +1,1 @@
+function e(n,r){return n}function y(n,r={}){r.target;let i=r.target??document.documentElement;if(typeof i?.getRootNode!="function")throw e(Error("applyTheme: target has to be an element, the one that will carry data-cds-theme."),"x")}export{y as t};

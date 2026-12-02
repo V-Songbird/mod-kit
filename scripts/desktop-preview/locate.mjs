@@ -72,7 +72,8 @@ export function locate(bundle) {
   const firstJs = (...needles) => jsFiles.find((f) => { const s = readJs(f); return needles.every((n) => s.includes(n)) })
   const engineFile = firstJs('data-engine-row', 'liftsHoverCards', 'surfaceCss')
   const sitesFile = firstJs('ENGINE_MOUNTS', 'data-engine-glass')
-  const themeFile = firstJs('applyTheme needs a document')
+  // Older builds throw "applyTheme needs a document" without a target; 18.19841 defaults the target to the document.
+  const themeFile = firstJs('applyTheme needs a document') ?? firstJs('applyTheme: target has to be an element')
   if (!engineFile || !sitesFile || !themeFile) throw new Error(`chunks not found: engine ${engineFile}, sites ${sitesFile}, theme ${themeFile}`)
   const E = readJs(engineFile), S = readJs(sitesFile), T = readJs(themeFile)
   const n = {
@@ -85,11 +86,11 @@ export function locate(bundle) {
     ...find(engineFile, E, 'band', `e\\.shapeTree\\?\\?(${ID});return.{0,300}?component:"AbovePrompt".{0,200}?className:(${ID}),surfaceCss:(${ID})`, ['bandShaper', 'bandClass', 'bandCss']),
     ...find(engineFile, E, 'paneClass', `component:"Pane",instanceId:[^}]*?className:"([^"]+)"\\}`, ['paneClass']),
     ...find(sitesFile, S, 'glass', `function (${ID})\\(e,t,n\\)\\{let r=${ID}\\(e,"data-engine-glass"\\)`, ['glass']),
-    ...find(sitesFile, S, 'backdropSite', `,(${ID})=\\{surfaceCss:${ID},shapeTree:${ID}\\(${ID}\\)\\};function ${ID}\\(e\\)\\{return\\{matchMedia`, ['backdropSite']),
+    ...find(sitesFile, S, 'backdropSite', `,(${ID})=\\{surfaceCss:${ID},shapeTree:${ID}\\(${ID}\\)\\}(?:,${ID}=\\{type:"Box",children:\\[\\]\\})?;function ${ID}\\(e\\)\\{return\\{matchMedia`, ['backdropSite']),
     ...find(sitesFile, S, 'backdropLayer', `function (${ID})\\(e\\)\\{let t=e\\.createElement\\("div"\\);return t\\.setAttribute\\("aria-hidden","true"\\),t\\.setAttribute\\("inert",""\\)`, ['backdropLayer']),
     ...find(sitesFile, S, 'backdropMark', `function (${ID})\\(e,t\\)\\{e\\.toggleAttribute\\("data-engine-backdrop-unseen"`, ['backdropMark']),
     ...find(sitesFile, S, 'backdropOn', `function (${ID})\\(e\\)\\{let t=${ID}\\(e,"data-engine-backdrop-on"\\)`, ['backdropOn']),
-    ...find(themeFile, T, 'applyTheme', `function (${ID})\\(${ID},${ID}=\\{\\}\\)\\{if\\(${ID}\\.target===void 0&&typeof document>"u"\\)`, ['applyThemeLocal']),
+    ...find(themeFile, T, 'applyTheme', `function (${ID})\\(${ID},${ID}=\\{\\}\\)\\{(?:if\\(${ID}\\.target===void 0&&typeof document>"u"\\)|${ID}\\.target;let ${ID}=${ID}\\.target\\?\\?document\\.documentElement;if\\(typeof ${ID}\\?\\.getRootNode!="function"\\))`, ['applyThemeLocal']),
   }
   delete n._p
   const local = n.applyThemeLocal.value.replace(/\$/g, '\\$')

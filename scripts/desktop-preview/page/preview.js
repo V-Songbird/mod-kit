@@ -137,7 +137,7 @@ const measure = (sr) => {
     svgs: [...sr.querySelectorAll('img[src^="data:image/svg+xml"], iframe[sandbox], svg')].filter((el) => !el.ownerSVGElement).map((el) => ({ tag: el.tagName.toLowerCase(), alt: el.getAttribute('alt') ?? null, ...box(el) })),
     links: [...sr.querySelectorAll('a, [data-engine-link]')].map((a) => ({ text: a.textContent.trim().slice(0, 40), href: a.getAttribute('href') ?? null, ...box(a), color: cs(a).color })),
     hoverCards: [
-      ...[...sr.querySelectorAll('[data-hover-card], [data-hover-box] > [style*="position: absolute"], [data-hover-box] > [style*="position:absolute"]')].map((c) => ({ lifted: c.hasAttribute('popover'), open: c.hasAttribute('popover') ? c.matches(':popover-open') : cs(c).display !== 'none', ...box(c), bg: cs(c).backgroundColor })),
+      ...[...sr.querySelectorAll('[data-hover-card], [data-hover-box] > [data-hover-card-box]')].map((c) => ({ lifted: c.hasAttribute('popover'), open: c.hasAttribute('popover') ? c.matches(':popover-open') : cs(c).display !== 'none', ...box(c), bg: cs(c).backgroundColor })),
       ...openPops.filter((p) => !sr.contains(p)).map((p) => ({ lifted: true, open: true, ...box(p), bg: cs(p).backgroundColor })),
     ],
     texts: [...sr.querySelectorAll('span')].filter((s) => s.children.length === 0 && s.textContent.trim()).slice(0, 40).map((s) => {
@@ -197,12 +197,13 @@ function diagnose(sr, region, liftsHoverCards, baseDiags) {
   for (const hb of sr.querySelectorAll('[data-hover-box]')) {
     for (const child of hb.children) {
       const st = cs(child)
-      const isAbsCard = child.style.position === 'absolute' || st.position === 'absolute'
-      // The engine marks a card (absolute, display none, hover display flex) with data-hover-card-box, at rest and open.
-      if (!liftsHoverCards && child.hasAttribute('data-hover-card-box') && rgbaOf(st.backgroundColor)[3] === 0) {
+      // CODE 18.19841.1: the engine marks a card (absolute, display none, hover display flex) with data-hover-card-box, at rest
+      // and open; an absolute child without it, such as a meter track, is no card.
+      const isCard = child.hasAttribute('data-hover-card-box')
+      if (!liftsHoverCards && isCard && rgbaOf(st.backgroundColor)[3] === 0) {
         add('TRANSPARENT_PANE_HOVER_CARD', 'warn', 'Hover card in a dock pane has a transparent background, so underlying rows bleed through; set backgroundColor="composerSidebarBackground" and key every row')
       }
-      if (liftsHoverCards && isAbsCard && !child.hasAttribute('popover') && !child.hasAttribute('data-hover-card')) {
+      if (liftsHoverCards && isCard && !child.hasAttribute('popover') && !child.hasAttribute('data-hover-card')) {
         add('UNLIFTED_HOVER_CARD', 'warn', `Hover card in ${input.site} was not lifted to a native popover (check for hover.scope, which breaks lifting on band and rail)`)
       }
     }
@@ -643,7 +644,7 @@ window.__cropClip = (pad = 24) => {
   if (!base) return null
   const boxes = [base.getBoundingClientRect()]
   for (const p of document.querySelectorAll('[popover]')) if (p.matches(':popover-open')) boxes.push(p.getBoundingClientRect())
-  if (hostRef?.shadowRoot) for (const c of hostRef.shadowRoot.querySelectorAll('[data-hover-box] > *')) if (cs(c).display !== 'none') boxes.push(c.getBoundingClientRect())
+  if (hostRef?.shadowRoot) for (const c of hostRef.shadowRoot.querySelectorAll('[data-hover-box] > [data-hover-card-box]')) if (cs(c).display !== 'none') boxes.push(c.getBoundingClientRect())
   const left = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.left)) - pad))
   const top = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.top)) - pad))
   const right = Math.min(innerWidth, Math.ceil(Math.max(...boxes.map((b) => b.right)) + pad))

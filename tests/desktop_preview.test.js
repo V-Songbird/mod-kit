@@ -94,7 +94,7 @@ describe("settings reader", () => {
 });
 
 // A bundle whose chunks hold every anchor the locator reads, written for this test.
-function fakeBundle({ drop, shader } = {}) {
+function fakeBundle({ drop, shader, layout } = {}) {
   const bundle = tmp();
   const v1 = path.join(bundle, "assets", "v1");
   fs.mkdirSync(v1, { recursive: true });
@@ -115,12 +115,14 @@ function fakeBundle({ drop, shader } = {}) {
   fs.writeFileSync(path.join(v1, "sites.js"), [
     "ENGINE_MOUNTS;",
     'function Ea(e,t,n){let r=Q(e,"data-engine-glass")}',
-    ",so={surfaceCss:ya,shapeTree:sh(x)};function lz(e){return{matchMedia:1}}",
+    `,so={surfaceCss:ya,shapeTree:sh(x)}${layout === "18.19841" ? ',po={type:"Box",children:[]}' : ""};function lz(e){return{matchMedia:1}}`,
     'function lo(e){let t=e.createElement("div");return t.setAttribute("aria-hidden","true"),t.setAttribute("inert",""),t}',
     'function uo(e,t){e.toggleAttribute("data-engine-backdrop-unseen",!t)}',
     'function Ji(e){let t=Q(e,"data-engine-backdrop-on")}',
   ].join("\n"));
-  fs.writeFileSync(path.join(v1, "theme.js"), 'function at(n,o={}){if(o.target===void 0&&typeof document>"u")throw Error("applyTheme needs a document")}export{at as t};');
+  // Desktop 18.19841 moved the theme into a chunk whose applyTheme defaults its target (older builds throw without a document)
+  // and put an empty-tree constant between the backdrop site and the matchMedia helper in the sites chunk.
+  fs.writeFileSync(path.join(v1, "theme.js"), layout === "18.19841" ? fs.readFileSync(path.join(__dirname, "fixtures", "desktop-preview-theme-chunk.js"), "utf8") : 'function at(n,o={}){if(o.target===void 0&&typeof document>"u")throw Error("applyTheme needs a document")}export{at as t};');
   if (shader) {
     fs.writeFileSync(path.join(v1, "backdrop.js"), 'var D="/assets/shader-worker-Ab_1.js";function U(){}export{U as PointerBackdrop};');
     if (shader === "with worker") fs.writeFileSync(path.join(bundle, "assets", "shader-worker-Ab_1.js"), "");
@@ -143,6 +145,19 @@ describe("locator", () => {
     assert.deepStrictEqual(r.sheets, ["/assets/v1/main.css", "/assets/v1/glass.css"]);
     assert.match(fs.readFileSync(path.join(bundle, "assets", "v1", "__preview-engine.js"), "utf8"), /export\{Ld as __Ld,Vd as __Vd,/);
     assert.ok(fs.existsSync(path.join(bundle, "__preview-names.json")));
+  });
+
+  test("reads the Desktop 18.19841 layout of the theme and sites chunks", async () => {
+    const { locate } = await load("locate.mjs");
+    const r = locate(fakeBundle({ layout: "18.19841" }));
+    assert.deepStrictEqual([r.themeFile, r.names.applyTheme.value, r.names.backdropSite.value], ["theme.js", "t", "so"]);
+  });
+
+  test("a bundle with no theme chunk names the missing chunk", async () => {
+    const { locate } = await load("locate.mjs");
+    const bundle = fakeBundle();
+    fs.rmSync(path.join(bundle, "assets", "v1", "theme.js"));
+    assert.throws(() => locate(bundle), /chunks not found: engine engine\.js, sites sites\.js, theme undefined/);
   });
 
   test("a build without an anchor fails with that anchor's name", async () => {
@@ -427,6 +442,59 @@ describe("hover-card diagnostics", () => {
 
   test("an absolute transparent meter track in a keyed Box is no hover card", () => {
     assert.deepStrictEqual(codes("meterTrack"), []);
+  });
+
+  // The same stand-ins under a band, whose cards the engine lifts to a popover: only a marked card counts as unlifted.
+  const liftedCodes = (name, extra = {}) => {
+    const e = elements[name];
+    const child = { ...e, attributes: { ...e.attributes, ...extra }, hasAttribute: (a) => a in { ...e.attributes, ...extra } };
+    const sr = { querySelectorAll: (s) => (s === "[data-hover-box]" ? [{ children: [child] }] : []) };
+    return diagnose(sr, {}, true, []).map((d) => d.code);
+  };
+
+  test("a marked card that was not lifted fires UNLIFTED_HOVER_CARD; a lifted card and a meter track do not", () => {
+    assert.deepStrictEqual(liftedCodes("cardAtRest"), ["UNLIFTED_HOVER_CARD"]);
+    assert.deepStrictEqual(liftedCodes("cardAtRest", { popover: "manual", "data-hover-card": "b1" }), []);
+    assert.deepStrictEqual(liftedCodes("meterTrack"), []);
+  });
+
+  // A selector matcher for the few shapes the page uses: comma lists, ` > ` children, `*`, [attr] and [attr*="value"].
+  const node = (name, parent) => {
+    const e = elements[name];
+    const attributes = { ...e.attributes, style: Object.entries(e.style).map(([k, v]) => `${k}: ${v};`).join(" ") };
+    return { ...e, name, attributes, parent, hasAttribute: (a) => a in attributes, matchesSeg: (seg) => seg === "*" || seg.startsWith("[") && [...seg.matchAll(/\[([\w-]+)(?:\*="([^"]*)")?\]/g)].every(([, a, v]) => a in attributes && (v === undefined || attributes[a].includes(v))) };
+  };
+  const query = (all, selector) => selector.split(",").flatMap((part) => {
+    const [parentSeg, childSeg] = part.includes(">") ? part.split(">").map((x) => x.trim()) : [null, part.trim()];
+    return all.filter((n) => n.matchesSeg(childSeg) && (parentSeg === null || (n.parent?.matchesSeg(parentSeg) ?? false)));
+  });
+  const page = () => {
+    const holder = node("meterTrack", null);
+    holder.attributes["data-hover-box"] = "";
+    const kids = ["meterTrack", "cardAtRest", "cardHovered"].map((n) => node(n, holder));
+    const sr = { host: { computed: { fontFamily: "" } }, querySelectorAll: (s) => query(kids, s) };
+    return { kids, sr };
+  };
+  const pageSource = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8");
+
+  test("measure lists marked cards only, not a meter track", () => {
+    const { kids, sr } = page();
+    const measure = new Function("box", "cs", "document", "effectiveBgOf", "blendOver", "rgbaOf", "contrastRatio", `${pageSource.match(/^const measure = [\s\S]*?\n\}\n/m)[0]}\nreturn measure`)(
+      () => ({ x: 0, y: 0, w: 1, h: 1 }), (el) => el.computed, { querySelectorAll: () => [] }, () => null, () => null, () => null, () => 1);
+    const cards = measure(sr).hoverCards;
+    assert.deepStrictEqual(cards.length, 2);
+    assert.deepStrictEqual(cards.map((c) => c.open), [false, true]);
+    assert.ok(kids[0].computed.position === "absolute", "the track is absolute and still not counted");
+  });
+
+  test("the crop clip widens to open marked cards only, not to a meter track", () => {
+    const { sr } = page();
+    const left = { meterTrack: 0, cardAtRest: 200, cardHovered: 500 };
+    const win = {};
+    const shadowRoot = { querySelectorAll: (s) => sr.querySelectorAll(s).map((n) => ({ computed: n.computed, getBoundingClientRect: () => ({ left: left[n.name], top: 0, right: left[n.name] + 10, bottom: 10 }) })) };
+    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", pageSource.match(/^window\.__cropClip = [\s\S]*?\n\}\n/m)[0])(
+      win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 0, right: 110, bottom: 10 }) }, { shadowRoot }, (el) => el.computed, 1000, 1000);
+    assert.deepStrictEqual(win.__cropClip(), { x: 76, y: 0, width: 458, height: 34 });
   });
 });
 

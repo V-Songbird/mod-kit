@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // Counts the row kinds in a session JSONL, in total and per turn. It applies no mod rules.
 //   node transcript-rows.mjs <session.jsonl> [--json]
-// A turn starts at a user prompt; rows before the first prompt fall in turn 0.
+// A turn starts at a user prompt; the first prompt opens turn 1, and turn 0 holds only rows before it.
 // Engine-written user records are no prompt and open no turn: a compaction summary (the boundary draws the one
 // compacted row, CODE Desktop 18.19841 chunk c5da7eb42), an interrupt notice, command output, and text sent beside a
 // tool_result. They are listed under skipped records; whether Desktop draws any row for them is UNVERIFIED.
 // A tool group is two or more tool calls in a run. Thinking with no text keeps the run (CODE 18.19841 chunk
 // c5da7eb42: the row builder drops it). Thinking with text ends the run here; on 18.19841 only a narration does, and
 // other thinking text joins the next tool (CODE c5da7eb42, UNVERIFIED on screen), which this script cannot tell apart.
+// Hook rows, compactions and server-tool blocks (server_tool_use, *_tool_result) keep the run: the row builder draws
+// no row for server-tool blocks, and a plain hook notice or a compaction rolls up into the run (CODE 18.19841 chunk
+// c5da7eb42, its roll-up table); a hook notice with a warning or recap stands alone there, which this script cannot
+// tell apart (UNVERIFIED on screen).
 // Read-only: it writes nothing and prints counts, never transcript text.
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -17,7 +21,7 @@ export const NON_MESSAGE = new Set(['api-request', 'api-request-blob', 'api-requ
 
 /** The row kinds this script counts. `thinking:<value>` keys add one count per `thinkingDisplay` value. */
 export const KINDS = [
-  'userPrompt', 'text', 'toolUse', 'toolGroup', 'toolResult', 'serverToolUse',
+  'userPrompt', 'text', 'toolUse', 'toolGroup', 'toolResult', 'serverToolUse', 'serverToolResult',
   'hookRow', 'queuedCommand', 'compaction',
 ]
 
@@ -40,11 +44,12 @@ export function inventory(text) {
   let bad = 0
   let lines = 0
   let turn = null
+  let prompts = 0
   let run = 0 // consecutive tool calls with no text, thinking or prompt between them
-  const open = () => { turn = { turn: turns.length, counts: {} }; turns.push(turn); run = 0 }
-  const count = key => { if (!turn) open(); bump(turn.counts, key); bump(totals, key) }
+  const open = n => { turn = { turn: n, counts: {} }; turns.push(turn); run = 0 }
+  const count = key => { if (!turn) open(0); bump(turn.counts, key); bump(totals, key) }
 
-  for (const raw of text.split('\n')) {
+  for (const raw of text.replace(/^﻿/, '').split('\n')) {
     if (!raw.trim()) continue
     lines++
     let r
@@ -72,7 +77,7 @@ export function inventory(text) {
       const text = blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
       const engine = results.length ? 'user:textBesideToolResult' : blocks.every(b => b?.type === 'text') ? engineText(text) : undefined
       if (engine) { bump(skipped, engine); continue }
-      open()
+      open(++prompts)
       count('userPrompt')
     } else if (r.type === 'assistant') {
       const blocks = Array.isArray(r.message?.content) ? r.message.content : []
@@ -82,11 +87,13 @@ export function inventory(text) {
           if (++run === 2) count('toolGroup')
           continue
         }
-        const hidden = b?.type === 'redacted_thinking' || (b?.type === 'thinking' && !String(b.thinking ?? '').trim())
+        const server = b?.type === 'server_tool_use' || /_tool_result$/.test(String(b?.type ?? ''))
+        const hidden = server || b?.type === 'redacted_thinking' || (b?.type === 'thinking' && !String(b.thinking ?? '').trim())
         if (!hidden) run = 0
         if (b?.type === 'text') count('text')
         else if (b?.type === 'thinking') count(thinkingKey(r))
         else if (b?.type === 'server_tool_use') count('serverToolUse')
+        else if (server) count('serverToolResult')
         else count(`other:${b?.type ?? 'unknown'}`)
       }
     } else {
@@ -114,7 +121,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const args = process.argv.slice(2)
   const json = args.includes('--json')
   const file = args.find(a => !a.startsWith('--'))
-  if (!file) {
+  const unknown = args.find(a => a.startsWith('--') && a !== '--json')
+  if (unknown) console.error(`unknown flag ${unknown}`)
+  if (!file || unknown) {
     console.error('usage: node transcript-rows.mjs <session.jsonl> [--json]')
     process.exit(2)
   }

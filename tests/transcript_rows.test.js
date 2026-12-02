@@ -122,6 +122,55 @@ test("keeps a tool run across invisible thinking and ends it at visible text", a
   assert.strictEqual(out.totals.toolGroup, 1, "a, b and c are one run; text ends it before d");
 });
 
+test("reserves turn 0 for rows before the first prompt", async () => {
+  const bare = await inventoryOf([user("first"), user("second")]);
+  assert.deepStrictEqual(bare.turns.map((t) => t.turn), [1, 2]);
+  const hooked = await inventoryOf([{ type: "attachment", attachment: { type: "hook_success" } }, user("first"), user("second")]);
+  assert.deepStrictEqual(hooked.turns.map((t) => t.turn), [0, 1, 2]);
+});
+
+test("keeps a tool run across hook rows and a compaction", async () => {
+  const out = await inventoryOf([
+    user("prompt"),
+    asst([call("a")]),
+    done("a"),
+    { type: "attachment", attachment: { type: "hook_success" } },
+    { type: "system", subtype: "compact_boundary" },
+    user("summary", { isCompactSummary: true }),
+    asst([call("b")]),
+  ]);
+  assert.strictEqual(out.totals.toolGroup, 1);
+});
+
+test("names server-tool results and keeps the tool run across them", async () => {
+  const out = await inventoryOf([
+    user("prompt"),
+    asst([
+      call("a"),
+      { type: "server_tool_use", id: "s", name: "web_search", input: {} },
+      { type: "web_search_tool_result", tool_use_id: "s", content: [] },
+      call("b"),
+    ]),
+  ]);
+  assert.strictEqual(out.totals.serverToolResult, 1);
+  assert.strictEqual(out.totals.toolGroup, 1);
+  assert.ok(!Object.keys(out.totals).some((k) => k.startsWith("other:")));
+});
+
+test("reads a file that starts with a byte-order mark", () => {
+  const res = run("﻿" + JSON.stringify(user("prompt")) + "\n", "--json");
+  assert.strictEqual(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.strictEqual(out.bad, 0);
+  assert.strictEqual(out.totals.userPrompt, 1);
+});
+
+test("refuses an unknown flag", () => {
+  const res = run(JSON.stringify(user("prompt")), "--jsno");
+  assert.strictEqual(res.status, 2);
+  assert.match(res.stderr, /--jsno/);
+});
+
 test("prints a text table and never transcript text", () => {
   const res = run(RECORDS.map((r) => JSON.stringify(r)).join("\n"));
   assert.strictEqual(res.status, 0, res.stderr);
@@ -132,8 +181,11 @@ test("prints a text table and never transcript text", () => {
 test("exits 2 without a readable file", () => {
   const bare = cp.spawnSync(process.execPath, [SCRIPT], { encoding: "utf8" });
   assert.strictEqual(bare.status, 2);
-  const missing = cp.spawnSync(process.execPath, [SCRIPT, path.join(os.tmpdir(), "mod-kit-rows-none.jsonl")], { encoding: "utf8" });
-  assert.strictEqual(missing.status, 2);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mod-kit-rows-test-"));
+  try {
+    const missing = cp.spawnSync(process.execPath, [SCRIPT, path.join(dir, "none.jsonl")], { encoding: "utf8" });
+    assert.strictEqual(missing.status, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("can be imported without running", async () => {

@@ -985,6 +985,34 @@ setInterval(() => {}, 1000);
     }
   });
 
+  test("stops a test run past its time limit with its whole process group on macOS and Linux", { skip: process.platform === "win32" && "the process-group kill is the macOS and Linux path" }, async () => {
+    const { runTestTrees } = await load("preview.mjs");
+    const root = tmp();
+    const mod = path.join(root, "mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hang" }));
+    fs.writeFileSync(path.join(mod, "view.test.ts"), "import { test } from 'claude-code/testing'\n");
+    const pidFile = path.join(root, "child.pid");
+    const cli = path.join(root, "cli.js");
+    fs.writeFileSync(cli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+// Not detached, so it stays in the CLI's process group, as a real CLI's test workers do.
+const child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+setInterval(() => {}, 1000);
+`);
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let pid = null;
+    try {
+      await assert.rejects(async () => runTestTrees({ testFile: path.join(mod, "view.test.ts"), command: [process.execPath, cli], timeoutMs: 3000 }), /no exit within 3 s/);
+      pid = Number(fs.readFileSync(pidFile, "utf8"));
+      for (let i = 0; i < 20 && alive(pid); i++) await new Promise((ok) => setTimeout(ok, 100));
+      assert.strictEqual(alive(pid), false, "the process the CLI started is stopped with it");
+    } finally {
+      if (pid && alive(pid)) process.kill(pid);
+    }
+  });
+
   test("the server gives each tree its own input and serves only the sheet and PNGs from the save folder", async () => {
     const { startServer } = await load("preview.mjs");
     const saveDir = tmp();
@@ -1130,6 +1158,24 @@ describe("transcript rows", () => {
     assert.deepStrictEqual([rows[3].props.text, rows[4].props.isFirstOfReply, rows[5].text], ["also this", true, "[Request interrupted by user]"]);
   });
 
+  test("a hook notice inside a tool run rolls into the run and takes no row; one outside a run is its own row", async () => {
+    const { rowsFromJsonl } = await rowsModule();
+    const hook = (uuid) => ({ uuid, type: "attachment", attachment: { type: "hook_success", hookName: "PostToolUse" } });
+    const rows = rowsFromJsonl([
+      hook("h0"),
+      user("p1", "go"),
+      asst("a1", [call("t1", "Read")]),
+      hook("h1"),
+      user("r1", [{ type: "tool_result", tool_use_id: "t1", content: "one" }]),
+      hook("h2"),
+      asst("a2", [call("t2", "Read")]),
+      asst("a3", [{ type: "text", text: "Done." }]),
+      hook("h3"),
+    ].map((r) => JSON.stringify(r)).join("\n"));
+    assert.deepStrictEqual(rows.map((r) => [r.component ?? r.native, r.requestId]), [["hookNotice", "h0-hook"], ["UserMessage", "p1-0"], ["ToolUse", "t1"], ["ToolUse", "t2"], ["ToolGroup", "group:t1"], ["AssistantMessage", "a3-0"], ["hookNotice", "h3-hook"]]);
+    assert.strictEqual(rowsFromJsonl([asst("a1", [call("t1", "Read")]), hook("h1")].map((r) => JSON.stringify(r)).join("\n"), { last: 1 })[0].requestId, "t1", "a rolled notice does not count toward --last");
+  });
+
   test("keeps the last rows, not turns, and gives none for an empty or unreadable file", async () => {
     const { rowsFromJsonl } = await rowsModule();
     const last = rowsFromJsonl(SESSION, { last: 3 });
@@ -1159,7 +1205,12 @@ describe("transcript rows", () => {
       ['[{"component":"ToolUse"}]', /row 0: props must be an object/],
       ['[1]', /row 0 is not an object/],
       ['[{"component":"ToolUse","requestId":"a","props":{}},{"component":"ToolUse","requestId":"a","props":{}}]', /row 1: requestId a is used twice/],
+      ['[{"component":"ToolUse","native":"narration","props":{}}]', /row 0: a row names a component or a native kind, not both/],
+      ['[{"component":"ToolGroup","props":{}}]', /row 0: a ToolGroup's props\.calls must be a list of objects/],
+      ['[{"component":"ToolGroup","props":{"calls":[null]}}]', /row 0: a ToolGroup's props\.calls must be a list of objects/],
+      ['[{"component":"ToolGroup","props":{"calls":"x"}}]', /row 0: a ToolGroup's props\.calls must be a list of objects/],
     ];
+    assert.strictEqual(readRows('[{"component":"ToolGroup","props":{"calls":[]}}]')[0].component, "ToolGroup");
     for (const [text, re] of refused) assert.throws(() => readRows(text), re, text);
   });
 
@@ -1167,16 +1218,41 @@ describe("transcript rows", () => {
     const { rowState } = await load("preview.mjs");
     const row = { props: { text: "x" } };
     const ok = (response) => ({ subtype: "success", response });
-    assert.strictEqual(rowState(row, null).state, "withheld");
-    assert.deepStrictEqual(rowState(row, { subtype: "error", error: "no hook" }), { state: "native", props: row.props, hooked: false, rewritten: false, drawnBy: [], refused: "no hook" });
-    assert.strictEqual(rowState(row, ok({ hooked: false, tree: { type: "Box" } })).state, "native");
-    assert.strictEqual(rowState(row, ok({ hooked: true, drawn_by: [] })).state, "native");
-    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: row.props, hooked: true, rewritten: true, drawnBy: ["m"] });
+    // No answer in time, a refused ask and an answer with no tree all reach Desktop's answer store as null: unanswered,
+    // and nothing in them says the session is hooked.
+    const none = (unanswered) => ({ state: "native", props: row.props, answered: false, hooked: false, rewritten: false, drawnBy: [], unanswered });
+    assert.deepStrictEqual(rowState(row, null), none("no answer within 5 s"));
+    assert.deepStrictEqual(rowState(row, { subtype: "error", error: "no hook" }), none("refused: no hook"));
+    assert.deepStrictEqual(rowState(row, ok({ hooked: true, drawn_by: [] })), none("no tree"));
+    assert.deepStrictEqual(rowState(row, ok({ hooked: false, tree: { type: "Box" } })), { state: "native", props: row.props, answered: true, hooked: false, rewritten: false, drawnBy: [] });
+    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: row.props, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] });
     // A string tree, the empty string included, and an engine node with a ref other than 0 count as drawn.
     for (const tree of ["", "folded", { type: "engine", ref: 1 }]) {
-      assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree, drawn_by: ["m"] })), { state: "drawn", props: { text: "y" }, tree, hooked: true, rewritten: true, drawnBy: ["m"] }, JSON.stringify(tree));
+      assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree, drawn_by: ["m"] })), { state: "drawn", props: { text: "y" }, tree, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] }, JSON.stringify(tree));
     }
-    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: false, props: { text: "z" }, tree: { type: "Box", props: {}, children: [] }, drawn_by: ["m"] })), { state: "drawn", props: row.props, tree: { type: "Box", props: {}, children: [] }, hooked: true, rewritten: false, drawnBy: ["m"] });
+    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: false, props: { text: "z" }, tree: { type: "Box", props: {}, children: [] }, drawn_by: ["m"] })), { state: "drawn", props: row.props, tree: { type: "Box", props: {}, children: [] }, answered: true, hooked: true, rewritten: false, drawnBy: ["m"] });
+  });
+
+  test("an unanswered message row is withheld only after an answer of its component said hooked; ToolUse and ToolGroup never are", async () => {
+    const { settleRows } = await load("page/answers.mjs");
+    const ask = (component, answered, hooked = false) => ({ component, state: answered ? "drawn" : "native", answered, hooked });
+    const rows = [
+      ask("AssistantMessage", false),
+      ask("AssistantMessage", true, true),
+      ask("AssistantMessage", false),
+      { native: "narration", state: "not asked" },
+      ask("UserMessage", false),
+      { ...ask("UserMessage", true, true), state: "native" },
+      ask("UserMessage", false),
+      ask("ToolResult", true, false),
+      ask("ToolResult", false),
+      ask("ToolUse", true, true),
+      ask("ToolUse", false),
+      ask("ToolGroup", true, true),
+      ask("ToolGroup", false),
+    ];
+    assert.deepStrictEqual(settleRows(rows).map((r) => r.state), ["native", "drawn", "withheld", "not asked", "native", "native", "withheld", "drawn", "native", "drawn", "native", "drawn", "native"]);
+    assert.strictEqual(rows[2].state, "native", "the rows given are not changed");
   });
 
   test("fetchPlugin asks each row in order, never a native-only row, and withholds a row with no answer in time", async () => {
@@ -1202,7 +1278,7 @@ process.stdin.on("data", (d) => {
     else if (id === "rewritten") ok({ hooked: true, rewritten: true, drawn_by: ["m"], props: { text: "new" }, tree: { type: "engine", ref: 1 } });
     else if (id === "folded") ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: "" });
     else if (id === "refused") send({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error: "no such row" } });
-    else if (id === "late") setTimeout(() => ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Text", props: {}, children: ["late"] } }), 400);
+    else if (id.startsWith("late")) setTimeout(() => ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Text", props: {}, children: ["late"] } }), 400);
     else ok({ hooked: true, rewritten: false, drawn_by: [], props: q.props, tree: { type: "engine", ref: 0 } });
   }
 });
@@ -1215,17 +1291,19 @@ setInterval(() => {}, 1000);`);
       { component: "AssistantMessage", requestId: "late", props: { text: "b" } },
       { component: "ToolUse", requestId: "native", props: { tool: "Read" } },
       { component: "AssistantMessage", requestId: "folded", props: { text: "c" } },
+      { component: "ToolUse", requestId: "late-tool", props: { tool: "Bash" } },
     ]));
     const res = await fetchPlugin({ pluginDir: path.join(__dirname, "fixtures", "desktop-preview-shader"), command: [process.execPath, cliFile], rows, rowTimeoutMs: 200 });
     assert.strictEqual(res.site, "transcript");
-    assert.deepStrictEqual(res.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "drawn"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"], [6, "folded", "drawn"]]);
+    assert.deepStrictEqual(res.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "drawn"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"], [6, "folded", "drawn"], [7, "late-tool", "native"]]);
     assert.deepStrictEqual([res.rows[2].props, res.rows[2].tree], [{ text: "new" }, { type: "engine", ref: 1 }]);
     assert.strictEqual(res.rows[6].tree, "");
-    assert.strictEqual(res.rows[3].refused, "no such row");
+    assert.deepStrictEqual([res.rows[3].unanswered, res.rows[4].unanswered, res.rows[4].hooked], ["refused: no such row", "no answer within 5 s", false]);
+    assert.deepStrictEqual(res.live.rows[4], { n: 4, component: "AssistantMessage", requestId: "late", state: "withheld", unanswered: "no answer within 5 s" });
     assert.deepStrictEqual(res.live.rows[2], { n: 2, component: "UserMessage", requestId: "rewritten", state: "drawn", rewritten: true });
     assert.ok(!JSON.stringify(res.live.rows).includes('"props"'), "the report keeps ids and states, not row text");
     const asked = JSON.parse(fs.readFileSync(path.join(dir, "log.json"), "utf8")).filter((q) => q.subtype === "ui_render" && q.component !== "Theme");
-    assert.deepStrictEqual(asked.map((q) => [q.component, q.instance_id]), [["AssistantMessage", "drawn"], ["UserMessage", "rewritten"], ["ToolResult", "refused"], ["AssistantMessage", "late"], ["ToolUse", "native"], ["AssistantMessage", "folded"]]);
+    assert.deepStrictEqual(asked.map((q) => [q.component, q.instance_id]), [["AssistantMessage", "drawn"], ["UserMessage", "rewritten"], ["ToolResult", "refused"], ["AssistantMessage", "late"], ["ToolUse", "native"], ["AssistantMessage", "folded"], ["ToolUse", "late-tool"]]);
     assert.deepStrictEqual(asked[0], { subtype: "ui_render", surface: "desktop", client_id: "mod-kit-preview", component: "AssistantMessage", instance_id: "drawn", props: { text: "a", isFirstOfReply: true }, viewport: { columns: 80, rows: 30, isFullscreen: true } });
   });
 
@@ -1249,6 +1327,15 @@ setInterval(() => {}, 1000);`);
     assert.deepStrictEqual(run("--from-jsonl", rowsFile, "--plugin", "m"), [1, "--from-jsonl needs --site transcript"]);
   });
 
+  test("a timeline whose site is transcript is refused, as a transcript draws rows asked of a mod", async () => {
+    const { readInput } = await load("preview.mjs");
+    const file = path.join(tmp(), "timeline.json");
+    fs.writeFileSync(file, JSON.stringify({ site: "transcript", frames: [{ t: 0 }] }));
+    assert.throws(() => readInput({ timeline: file }), /--timeline takes no site transcript/);
+    fs.writeFileSync(file, JSON.stringify({ site: "band", frames: [{ t: 0 }] }));
+    assert.strictEqual(readInput({ timeline: file }).site, "band");
+  });
+
   test("the page draws stand-ins by textContent in Desktop's native and withheld wrappers, and a drawn row in its frame", () => {
     const block = pageBlock(/^\s*\} else if \(input\.site === 'transcript'\) \{[\s\S]*?\n {2}\} else \{/m);
     assert.match(block, /rowWrapper\('data-engine-withheld', ''/);
@@ -1256,6 +1343,10 @@ setInterval(() => {}, 1000);`);
     assert.match(block, /setAttribute\('data-engine-row-instance', row\.requestId\)/);
     assert.match(block, /setAttribute\('slot', `engine-\$\{ref\}`\)/);
     assert.match(block, /checkWireTree\(row\.tree, WireMod\?\.__parseRender, true\)/);
+    assert.match(block, /answered: false, unanswered: 'wire refused'/, "a tree the wire refuses reaches Desktop's store as no answer");
+    assert.match(block, /settleRows\(/, "each unanswered row is settled as Desktop's message row does");
+    assert.match(block, /for \(const el of \[frame, ground, panel\]\) el\.style\.minHeight = '100vh'/, "the panel surface reaches the bottom of the window");
+    assert.match(pageSource, /^import \{ settleRows \} from '\.\/answers\.mjs'$/m);
     const stand = pageBlock(/^function standIn\([\s\S]*?\n\}\n/m);
     assert.match(stand, /setAttribute\('data-preview-stand-in', kind\)/);
     assert.doesNotMatch(stand, /innerHTML/, "row text never goes in as HTML");
@@ -1263,12 +1354,32 @@ setInterval(() => {}, 1000);`);
   });
 
   test("a frame that holds the native row and no ink is hidden, as Desktop hides a frameInkOnly row", () => {
-    const { hasInk, engineRef } = new Function(`${["hasInk", "engineRef"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk, engineRef }`)();
+    const { hasInk, engineRef } = new Function(`${["linkInk", "styleInk", "hasInk", "engineRef"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk, engineRef }`)();
     const engine = { type: "engine", ref: 2 };
     assert.strictEqual(engineRef({ type: "Box", children: [{ type: "Text", children: ["a"] }, engine] }), 2);
     assert.strictEqual(engineRef({ type: "Box", children: [] }), null);
     assert.strictEqual(engineRef({ type: "Box", children: [{ type: "Link", children: [engine] }] }), null, "Desktop does not look inside a Link");
     assert.deepStrictEqual([hasInk({ type: "Box", children: [engine, " "] }), hasInk({ type: "Box", children: [{ type: "Text", children: ["a"] }] }), hasInk({ type: "Box", props: { borderStyle: "round" } }), hasInk({ type: "Markdown", props: { text: " " } }), hasInk({ type: "Svg", props: {} })], [false, true, true, false, true]);
+  });
+
+  test("ink follows Desktop 18.19841's $s and Qs: a Box's fill or border, a Text's fill or inverse, another node's kept style", () => {
+    const { hasInk } = new Function(`${["linkInk", "styleInk", "hasInk"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk }`)();
+    const cases = [
+      [{ type: "Box", props: { backgroundColor: "" } }, true, "any string fill on a Box"],
+      [{ type: "Box", props: { borderStyle: "" } }, false, "an empty border style"],
+      [{ type: "Box", props: { style: "color: red" } }, false, "a Box's style is no ink"],
+      [{ type: "Text", props: { inverse: true } }, true, "an inverse Text"],
+      [{ type: "Text", props: { borderStyle: "round" } }, false, "a border style on Text"],
+      [{ type: "Text", props: { backgroundColor: "red" } }, true, "a Text's fill"],
+      [{ type: "section", props: { style: "color: red" } }, true, "another node's style"],
+      [{ type: "section", props: { style: "  /* note */ " } }, false, "a style that is only a comment"],
+      [{ type: "section", props: { style: "background: url(x)" } }, false, "a style the sanitizer drops"],
+      [{ type: "fragment", props: { backgroundColor: "red" }, children: [] }, false, "a fragment draws only its children"],
+      [{ type: "Link", props: { href: "h" }, children: [{ type: "Box", children: ["a"] }] }, false, "a Link reads only text children"],
+      [{ type: "Link", props: { href: "h" }, children: [{ type: "Text", children: [" b "] }] }, true, "a Link with text"],
+      [{ type: "Link", props: { href: "https://x" } }, true, "a Link with no children shows its href"],
+    ];
+    for (const [node, ink, why] of cases) assert.strictEqual(hasInk(node), ink, why);
   });
 });
 

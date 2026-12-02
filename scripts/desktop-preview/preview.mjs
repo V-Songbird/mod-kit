@@ -33,6 +33,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extractAsar } from './asar.mjs'
 import { capture } from './capture.mjs'
 import { LOCATOR_HASH, locate } from './locate.mjs'
+import { settleRows } from './page/answers.mjs'
 import { parseLast, readRows, rowsFromJsonl } from './rows.mjs'
 import { readSettings } from './settings.mjs'
 
@@ -42,7 +43,9 @@ export const SITES = ['pane', 'rail', 'band', 'footer', 'message', 'tool', 'them
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
 const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
 // On Windows a plain kill stops only claude.exe and leaves the processes it started, so taskkill takes the whole tree.
-const killTree = (p) => { try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : p.kill('SIGKILL') } catch {} }
+// Elsewhere `group` kills the process group of a child spawned detached, which holds what it started unless a process
+// left the group; without it only the child is killed.
+const killTree = (p, group = false) => { try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : group ? process.kill(-p.pid, 'SIGKILL') : p.kill('SIGKILL') } catch {} }
 
 /** Fast Windows Store Appx lookup through HKCU AppModel Repository (~25 ms vs ~1 s for PowerShell Get-AppxPackage). */
 function findWindowsStoreAsar() {
@@ -124,6 +127,7 @@ export function readInput({ tree, site, theme, settings, timeline, times }) {
   const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'))
   const tl = timeline ? json(timeline) : null
   site = site ?? tl?.site ?? 'pane'
+  if (tl && site === 'transcript') throw new Error('--timeline takes no site transcript: a transcript draws the rows a mod is asked for, with --plugin and --rows or --from-jsonl')
   if (!SITES.includes(site)) throw new Error(`--site must be one of ${SITES.join(', ')}, not ${site}`)
   const t = tree ? json(tree) : null
   const input = { tree: t ? (t.type ? t : t.tree) : null, site, theme: theme ? json(theme) : null, settings: settings === 'user' ? readSettings() : null }
@@ -261,19 +265,23 @@ const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
 }
 
 /**
- * One transcript row's answer, as Desktop 18.19841's withEngineMessageRow reads it (CODE, chunk c2719cf1b, with its
- * drawn test `Tr` from chunk c5539b346): no answer before the timer is `withheld` (the native row with its text replaced
- * by "…"); a refused ask, an unhooked session, no tree, or a tree that is an `engine` node with ref 0 is `native`, with
- * the row's own props; any other tree, a string included, is `drawn`, with the answer's props when it rewrote them, and
- * the native row then shows only in the tree's `engine` node, when it holds one.
+ * One transcript row's answer, as Desktop 18.19841 reads it (CODE, `withEngineMessageRow` in chunk c2719cf1b, with its
+ * drawn test `Tr` and answer store from chunk c5539b346): no answer before the timer, a refused ask, or an answer with no
+ * tree reaches the store as none, so the row is `answered: false`, says nothing of hooking, and stays `native` until
+ * settleRows (page/answers.mjs) decides whether Desktop withholds it; an unhooked session or a tree that is an `engine`
+ * node with ref 0 is `native`, with the row's own props; any other tree, a string included, is `drawn`, with the answer's
+ * props when it rewrote them, and the native row then shows only in the tree's `engine` node, when it holds one. The page
+ * runs Desktop's wire validator on a drawn tree, and a tree it refuses makes the row unanswered too.
  */
 export function rowState(row, answer) {
-  if (answer === null) return { state: 'withheld', props: row.props, hooked: true, rewritten: false, drawnBy: [] }
-  if (answer.subtype !== 'success') return { state: 'native', props: row.props, hooked: false, rewritten: false, drawnBy: [], refused: String(answer.error ?? 'refused') }
+  const none = (unanswered) => ({ state: 'native', props: row.props, answered: false, hooked: false, rewritten: false, drawnBy: [], unanswered })
+  if (answer === null) return none('no answer within 5 s')
+  if (answer.subtype !== 'success') return none(`refused: ${answer.error ?? 'no reason given'}`)
   const res = answer.response ?? {}, drawnBy = res.drawn_by ?? [], rewritten = res.rewritten === true, tree = res.tree
-  if (res.hooked === false || tree == null || (tree.type === 'engine' && tree.ref === 0)) return { state: 'native', props: row.props, hooked: res.hooked !== false, rewritten, drawnBy }
+  if (tree == null) return none('no tree')
+  if (res.hooked === false || (tree.type === 'engine' && tree.ref === 0)) return { state: 'native', props: row.props, answered: true, hooked: res.hooked !== false, rewritten, drawnBy }
   const props = rewritten && res.props && typeof res.props === 'object' ? res.props : row.props
-  return { state: 'drawn', props, tree, hooked: true, rewritten, drawnBy }
+  return { state: 'drawn', props, tree, answered: true, hooked: true, rewritten, drawnBy }
 }
 
 /**
@@ -422,18 +430,19 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     await ask({ subtype: 'ui_attach', ...client, viewport: { columns: 100, rows: 40, isFullscreen: true }, draws: ['Theme', 'Shader', 'PartCell'], answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_paint', 'ui_prompt_suggest', 'ui_read_selection'] })
     if (rows) {
       const { theme } = await readThemeState()
-      const out = []
+      let out = []
       for (const row of rows) {
         if (row.kind !== 'ask') { out.push({ n: row.n, native: row.native, requestId: row.requestId, state: 'not asked', text: row.text }); continue }
         const answer = await askRow({ subtype: 'ui_render', ...client, component: row.component, instance_id: row.requestId, props: row.props, viewport: { columns: 80, rows: 30, isFullscreen: true } })
         out.push({ n: row.n, component: row.component, requestId: row.requestId, ...rowState(row, answer) })
       }
+      out = settleRows(out)
       const drawnBy = [...new Set(out.flatMap((r) => r.drawnBy ?? []))]
       return {
         cli, plugin: name, site: 'transcript', tree: null, theme, shader: null, frames: null, rows: out,
         live: {
           cli, plugin: name, site: 'transcript', hooked: out.some((r) => r.hooked), drawnBy, panes: [], shownPaneId: null, ...effects,
-          rows: out.map(({ n, component, native, requestId, state, rewritten, refused }) => ({ n, ...(component ? { component } : { native }), requestId, state, ...(rewritten && { rewritten }), ...(refused && { refused }) })),
+          rows: out.map(({ n, component, native, requestId, state, rewritten, unanswered }) => ({ n, ...(component ? { component } : { native }), requestId, state, ...(rewritten && { rewritten }), ...(unanswered && { unanswered }) })),
         },
       }
     }
@@ -679,8 +688,9 @@ export function parseTestTrees(text) {
  * --test: runs one test file under `claude plugin test` on a temporary copy of its mod (the nearest folder above it with
  * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
  * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
- * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs` is stopped: on Windows with
- * every process it started, elsewhere only the CLI process.
+ * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs` is stopped with every process
+ * it started: on Windows through taskkill, on macOS and Linux as its own process group, where a process that left the
+ * group keeps running.
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)
@@ -705,10 +715,10 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     fs.writeFileSync(path.join(copy, rel), source)
     const r = await new Promise((ok, no) => {
       let stdout = '', stderr = ''
-      p = spawn(cmd, [...pre, 'plugin', 'test', copy], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] })
+      p = spawn(cmd, [...pre, 'plugin', 'test', copy], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
       p.stdout.setEncoding('utf8').on('data', (d) => { stdout += d })
       p.stderr.setEncoding('utf8').on('data', (d) => { stderr += d })
-      const timer = setTimeout(() => { killTree(p); no(new Error(`claude plugin test did not finish: no exit within ${timeoutMs / 1000} s`)) }, timeoutMs)
+      const timer = setTimeout(() => { killTree(p, true); no(new Error(`claude plugin test did not finish: no exit within ${timeoutMs / 1000} s`)) }, timeoutMs)
       p.on('error', (e) => { clearTimeout(timer); no(new Error(`claude plugin test did not finish: ${e.message}`)) })
       p.on('close', (status) => { clearTimeout(timer); ok({ status, stdout, stderr }) })
     })
@@ -783,7 +793,7 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
     }
     let rel
     try { rel = decodeURIComponent(url.pathname === '/' ? '/preview.html' : url.pathname) } catch { return res.writeHead(400).end() }
-    const root = ['/preview.html', '/preview.js', '/leaves.mjs','/shader-clock.js'].includes(rel) ? PAGE : bundle
+    const root = ['/preview.html', '/preview.js', '/leaves.mjs', '/answers.mjs', '/shader-clock.js'].includes(rel) ? PAGE : bundle
     const file = path.resolve(root, `.${rel}`)
     if (!file.startsWith(root + path.sep)) return res.writeHead(403).end()
     fs.readFile(file, (err, buf) => {
@@ -872,7 +882,7 @@ async function main(argv) {
     input.site = live.site
     if (rows) {
       input.rows = live.rows
-      for (const r of live.rows) console.log(`row ${r.n} ${r.component ?? r.native} ${r.requestId}: ${r.state}${r.rewritten ? ' (rewritten)' : ''}${r.refused ? ` (refused: ${r.refused})` : ''}`)
+      for (const r of live.rows) console.log(`row ${r.n} ${r.component ?? r.native} ${r.requestId}: ${r.state}${r.rewritten ? ' (rewritten)' : ''}${r.unanswered ? ` (unanswered: ${r.unanswered})` : ''}`)
     }
     input.tree = input.tree ?? live.tree
     input.theme = live.theme ?? input.theme

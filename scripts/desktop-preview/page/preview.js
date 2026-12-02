@@ -6,6 +6,7 @@
 //   backdrop    -> the engine builder with the backdrop site's CSS and shaper, in the layer the app creates
 //   style       -> the ThemeStyle chunk's validator and 3:1 contrast/variable builder on the transcript region
 // Then it measures what was drawn, runs layout/contrast/wire checks, and saves the report.
+import { settleRows } from './answers.mjs'
 import { undrawnLeaves } from './leaves.mjs'
 
 let resolveDone
@@ -134,19 +135,22 @@ function checkWireTree(tree, parseRender, fromCli) {
   return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk, accepted: checked !== null, degraded, parsedTree: checked?.tree ?? null }
 }
 
-/** The report's wire entry and the diagnostics for one check; `missing` is why no validator ran, or null when one did. */
-function wireVerdict(wireInfo, missing) {
+/**
+ * The report's wire entry and the diagnostics for one check; `missing` is why no validator ran, or null when one did,
+ * and `refusedShows` says what the screen shows when Desktop refuses the tree.
+ */
+function wireVerdict(wireInfo, missing, refusedShows = 'the site clears on screen') {
   const { chars, nodes, depth, nesting, limitsOk, accepted, degraded } = wireInfo
   const wire = missing ? { ...wireInfo, unavailable: missing } : wireInfo
   const counts = `${chars}/262144 chars, ${nodes}/2000 nodes, depth ${depth}/32, nesting ${nesting}/66`
   const diags = []
   if (accepted === false && limitsOk) {
-    diags.push({ code: 'WIRE_TREE_REFUSED', severity: 'error', message: `Desktop's wire validator refused the whole tree, though it is within the 6.28899.6 size limits (${counts}); check for a div, span or b node (18.19841 refuses them), a node object used twice, a tree deeper than its own bound, or a node whose type or children are malformed; the site clears on screen` })
+    diags.push({ code: 'WIRE_TREE_REFUSED', severity: 'error', message: `Desktop's wire validator refused the whole tree, though it is within the 6.28899.6 size limits (${counts}); check for a div, span or b node (18.19841 refuses them), a node object used twice, a tree deeper than its own bound, or a node whose type or children are malformed; ${refusedShows}` })
   } else if (!limitsOk) {
     diags.push(accepted === true
       ? { code: 'TREE_LIMIT_EXCEEDED', severity: 'warn', message: `The tree is past the whole-tree limits read in Desktop 6.28899.6 (${counts}); the installed Desktop's validator accepted it` }
       : accepted === false
-        ? { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `Desktop refused the whole wire tree (${counts}); the site clears on screen` }
+        ? { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `Desktop refused the whole wire tree (${counts}); ${refusedShows}` }
         : { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `The tree is past the whole-tree limits read in Desktop 6.28899.6 (${counts}); no validator ran, so only the 6.28899.6 limits were counted, and whether the installed Desktop draws it is unknown` })
   }
   if (accepted === true && degraded?.length) {
@@ -340,7 +344,28 @@ const ROW_FRAME = { contain: 'paint', 'min-width': '0', overflow: 'var(--engine-
 const CODE_TAB_FRAME = { contain: 'paint', 'max-height': '70vh', 'min-width': '0', 'overflow-y': 'auto', 'overflow-x': 'hidden', 'padding-inline': '1px', 'margin-inline': '-1px', '--engine-site-bleed': '1px' }
 const FRAME_INK_ONLY = new Set(['ToolResult', 'ToolGroup'])
 
-/** Whether a tree draws anything, as Desktop 18.19841's `$s` (chunk c2719cf1b); its styled-Box test is not read (INF). */
+/** Whether a Link's child draws text, as Desktop 18.19841's `Ks` (chunk c2719cf1b): a non-blank string, or a Text, span or b holding one. */
+function linkInk(node) {
+  if (typeof node === 'string') return node.trim() !== ''
+  return ['Text', 'span', 'b'].includes(node?.type) && (node.children ?? []).some(linkInk)
+}
+
+/**
+ * Whether a node paints by its own props, as Desktop 18.19841's `Qs` (chunk c2719cf1b): a Box with a string fill or a
+ * non-empty border style, a Text with a string fill or inverse, or another node whose `style` keeps something once
+ * Desktop's sanitizer `Zs` has cut it to 4,000 characters, blanked its comments and refused it for any of its patterns.
+ */
+function styleInk(node) {
+  const p = node.props ?? {}
+  if (node.type === 'Box') return typeof p.backgroundColor === 'string' || (typeof p.borderStyle === 'string' && p.borderStyle !== '')
+  if (node.type === 'Text') return typeof p.backgroundColor === 'string' || p.inverse === true
+  if (typeof p.style !== 'string') return false
+  const refused = new RegExp(['\\\\', '<', 'url\\s*\\(', 'image-set\\s*\\(', 'image\\s*\\(', 'src\\s*\\(', 'element\\s*\\(', 'expression\\s*\\(', '-moz-binding', 'behavior\\s*:', '@(?!(?:-webkit-)?(?:keyframes|media|supports|layer|container)\\b)', '--engine-blur-off'].join('|'), 'i')
+  const cut = p.style.slice(0, 4000), bare = cut.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ')
+  return !refused.test(cut) && !refused.test(bare) && bare.trim() !== ''
+}
+
+/** Whether a tree draws anything, as Desktop 18.19841's `$s` (chunk c2719cf1b), with `Qs` as styleInk and `Ks` as linkInk. */
 function hasInk(node) {
   if (typeof node === 'string') return node.trim() !== ''
   if (!node || typeof node !== 'object') return false
@@ -348,8 +373,9 @@ function hasInk(node) {
     case 'Button': case 'Input': case 'Select': case 'Svg': case 'Client': case 'Code': return true
     case 'Markdown': return String(node.props?.text ?? '').trim() !== ''
     case 'engine': return false
-    case 'Link': return node.children?.length ? node.children.some(hasInk) : String(node.props?.label ?? node.props?.href ?? '').trim() !== ''
-    default: return Boolean(node.props?.backgroundColor || node.props?.borderStyle) || (node.children ?? []).some(hasInk)
+    case 'Link': return node.children?.length ? node.children.some(linkInk) : String(node.props?.label ?? node.props?.href ?? '').trim() !== ''
+    case 'fragment': return (node.children ?? []).some(hasInk)
+    default: return styleInk(node) || (node.children ?? []).some(hasInk)
   }
 }
 
@@ -363,7 +389,9 @@ function engineRef(node) {
 
 /**
  * A plain stand-in for a native row: Desktop's row components need the app's providers, so the preview cannot mount
- * them. Text goes in by textContent. A withheld row shows "…", as Desktop re-renders the row with that text.
+ * them. Text goes in by textContent. A withheld row shows "…", as Desktop re-renders the row with that text; a
+ * ToolGroup is never withheld, as Desktop 18.19841's group footer (`Fw`, chunk c2719cf1b) has no such state, so its
+ * stand-in ignores `withheld`.
  */
 function standIn(kind, props, text, withheld) {
   const el = document.createElement('div')
@@ -604,27 +632,37 @@ try {
   } else if (input.site === 'transcript') {
     // Each row in order: a drawn row in Desktop's frame and the engine's own builder, the others as plain stand-ins in
     // Desktop's display-contents wrappers. The page grows with the rows, so a whole-document shot holds every one.
-    for (const el of [frame, ground, document.getElementById('panel'), column]) { el.style.height = 'auto'; el.style.overflow = 'visible' }
-    frame.style.minHeight = '100vh'
-    document.getElementById('panel').style.position = 'relative'
+    // The panel's surface reaches the window's bottom as the frame's does, so no page ground shows below the last row.
+    const panel = document.getElementById('panel')
+    for (const el of [frame, ground, panel, column]) { el.style.height = 'auto'; el.style.overflow = 'visible' }
+    for (const el of [frame, ground, panel]) el.style.minHeight = '100vh'
+    panel.style.position = 'relative'
     const list = document.createElement('div')
     list.className = 'preview-transcript'
     column.appendChild(list)
     report.tree = 'transcript rows'
     report.rows = []
     if (wireMissing) report.wire = { unavailable: wireMissing }
-    for (const row of input.rows ?? []) {
+    // Desktop's store takes a tree its wire validator refuses as no answer (CODE 18.19841, chunk c5539b346), so each
+    // drawn tree is checked first and the rows are settled again with those answers gone.
+    const rows = settleRows((input.rows ?? []).map((row) => {
+      if (row.state !== 'drawn') return row
+      const checked = checkWireTree(row.tree, WireMod?.__parseRender, true)
+      return treeToDraw(row.tree, checked) === null ? { ...row, checked, answered: false, unanswered: 'wire refused' } : { ...row, checked }
+    }))
+    for (const row of rows) {
       const kind = row.component ?? row.native
-      const entry = { n: row.n, ...(row.component ? { component: row.component } : { native: row.native }), requestId: row.requestId, state: row.state }
+      const entry = { n: row.n, ...(row.component ? { component: row.component } : { native: row.native }), requestId: row.requestId, state: row.state, ...(row.unanswered && { unanswered: row.unanswered }) }
       let shown = null
-      if (row.state === 'drawn') {
-        if (kind === 'ToolGroup') list.appendChild(rowWrapper('data-engine-native', kind, standIn(kind, row.props)))
-        const checked = checkWireTree(row.tree, WireMod?.__parseRender, true)
-        const { parsedTree, ...wireInfo } = checked
-        const verdict = wireVerdict(wireInfo, wireMissing)
+      if (row.checked) {
+        const { parsedTree, ...wireInfo } = row.checked
+        const verdict = wireVerdict(wireInfo, wireMissing, `Desktop gets no answer for the row, which shows ${row.state}`)
         entry.wire = verdict.wire
         baseDiags.push(...verdict.diags.map((d) => ({ ...d, message: `row ${row.n}: ${d.message}` })))
-        const tree = treeToDraw(row.tree, checked)
+      }
+      if (row.state === 'drawn') {
+        if (kind === 'ToolGroup') list.appendChild(rowWrapper('data-engine-native', kind, standIn(kind, row.props)))
+        const tree = treeToDraw(row.tree, row.checked)
         const ref = engineRef(tree), ink = hasInk(tree)
         const hidden = kind === 'ToolGroup' ? !ink : FRAME_INK_ONLY.has(kind) && ref !== null && !ink
         const frameEl = document.createElement('div')
@@ -636,8 +674,7 @@ try {
         frameEl.appendChild(host)
         list.appendChild(frameEl)
         E('attach')(host, '')
-        if (tree !== null) leavesRef.push(...E('build')(host, E('defaultShaper')(tree), { handlers, clients: null, liftsHoverCards: false }))
-        else entry.drawn = 'nothing: Desktop\'s wire validator refused the tree'
+        leavesRef.push(...E('build')(host, E('defaultShaper')(tree), { handlers, clients: null, liftsHoverCards: false }))
         // The native row goes where the tree's engine node sits; with the frame hidden, it stays a native row.
         if (ref !== null && kind !== 'ToolGroup') {
           if (hidden) list.appendChild(rowWrapper('data-engine-native', kind, shown = standIn(kind, row.props)))

@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Counts the row kinds in a session JSONL, in total and per turn. It applies no mod rules.
 //   node transcript-rows.mjs <session.jsonl> [--json]
-// A turn starts at a user prompt; the first prompt opens turn 1, and turn 0 holds only rows before it.
+// A turn starts at a user prompt; the first prompt opens turn 1, and turn 0 holds only rows before it. A queued command
+// in a saved transcript was delivered, and Desktop asks a delivered queued send as a user prompt (CODE 18.19841,
+// skills/mod-native-guide/references/mounts-and-transcript.md section 2a), so one whose text is a prompt opens a turn and
+// ends a tool run too; it still counts as `queuedCommand`. One whose text is no prompt, or that has none, does neither.
 // Engine-written user records are no prompt and open no turn: a compaction summary (the boundary draws the one
 // compacted row, CODE Desktop 18.19841 chunk c5da7eb42), an interrupt notice, command output, and text sent beside a
 // tool_result. They are listed under skipped records; whether Desktop draws any row for them is UNVERIFIED.
@@ -60,6 +63,16 @@ const isOutput = text => {
 
 /** Why a user record with this text is engine-written, or undefined for a prompt. */
 const engineText = text => INTERRUPT.test(text) ? 'user:interrupt' : isOutput(text) ? 'user:commandOutput' : undefined
+
+/**
+ * Whether a queued command's `prompt` (a string or content blocks) is a prompt by the rule for a user record: it holds
+ * a block that is no tool_result, and text-only content is not engine-written. A missing prompt is none.
+ */
+export const isQueuedPrompt = prompt => {
+  const blocks = typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : Array.isArray(prompt) ? prompt : []
+  if (!blocks.some(b => b?.type !== 'tool_result')) return false
+  return !(blocks.every(b => b?.type === 'text') && engineText(blocks.map(b => String(b.text ?? '')).join('')))
+}
 
 /** The bytes of the last length-delimited protobuf field `field`; throws on a malformed message. */
 const protoField = (buf, field) => {
@@ -127,7 +140,10 @@ export function inventory(text) {
 
     if (r.type === 'attachment') {
       const kind = String(r.attachment?.type ?? '')
-      if (kind === 'queued_command') count('queuedCommand')
+      if (kind === 'queued_command') {
+        if (isQueuedPrompt(r.attachment.prompt)) open(++prompts)
+        count('queuedCommand')
+      }
       else if (kind.startsWith('hook_')) count('hookRow')
       else bump(skipped, `attachment:${kind || 'unknown'}`)
     } else if (r.type === 'system') {

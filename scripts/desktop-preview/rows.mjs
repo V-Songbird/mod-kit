@@ -2,7 +2,7 @@
 // ../transcript-rows.mjs. An `ask` row is sent to the mod's ui.render hooks; a `native` row is a kind Desktop never asks
 // a mod for (CODE 18.19841, skills/mod-native-guide/references/mounts-and-transcript.md section 2a), so it always draws
 // natively. No browser, no DOM.
-import { NON_MESSAGE, inventory } from '../transcript-rows.mjs'
+import { NON_MESSAGE, inventory, isQueuedPrompt } from '../transcript-rows.mjs'
 
 /** The transcript components the preview asks, one ui.render each. */
 export const ROW_COMPONENTS = ['UserMessage', 'AssistantMessage', 'ToolUse', 'ToolResult', 'ToolGroup']
@@ -27,6 +27,7 @@ export function readRows(text) {
     if (!isObject(r)) throw new Error(`${at} is not an object`)
     const requestId = r.requestId ?? `row-${n}`
     if (typeof requestId !== 'string' || !requestId) throw new Error(`${at}: requestId must be a non-empty string`)
+    if ('native' in r && 'component' in r) throw new Error(`${at}: a row names a component or a native kind, not both`)
     const own = `${r.component ?? r.native}\n${requestId}`
     if (seen.has(own)) throw new Error(`${at}: requestId ${requestId} is used twice for ${r.component ?? r.native}`)
     seen.add(own)
@@ -36,6 +37,7 @@ export function readRows(text) {
     }
     if (!ROW_COMPONENTS.includes(r.component)) throw new Error(`${at}: component must be one of ${ROW_COMPONENTS.join(', ')}, or the row must name a native kind, not ${r.component}`)
     if (!isObject(r.props)) throw new Error(`${at}: props must be an object`)
+    if (r.component === 'ToolGroup' && !(Array.isArray(r.props.calls) && r.props.calls.every(isObject))) throw new Error(`${at}: a ToolGroup's props.calls must be a list of objects, one per call`)
     return { n, kind: 'ask', component: r.component, requestId, props: r.props }
   })
 }
@@ -59,7 +61,9 @@ const blockText = (content) => typeof content === 'string' ? content : Array.isA
  * one ToolGroup after the run. A queued command in a saved transcript was delivered, so it asks UserMessage like a prompt
  * when its text is one, as mounts-and-transcript.md section 2a gives a delivered queued send; whether Desktop rebuilds a
  * user item from that attachment, and with which origin, is UNVERIFIED. Narrations, hook rows, compactions and queued
- * commands whose text is no prompt are native rows. Text and prompt rows take `<record uuid>-<block index>` as
+ * commands whose text is no prompt are native rows. A hook row inside an open tool run is no row: Desktop rolls a plain
+ * hook notice into the run (CODE 18.19841 chunk c5da7eb42, its roll-up table), so it does not count toward `last`; a
+ * notice with a warning or a recap stands alone there, which a saved record does not tell apart (UNVERIFIED). Text and prompt rows take `<record uuid>-<block index>` as
  * requestId, tool rows the tool_use id, a group `group:<first id>`; Desktop's own item ids differ (UNVERIFIED).
  */
 export function rowsFromJsonl(text, { last = Infinity } = {}) {
@@ -79,7 +83,6 @@ export function rowsFromJsonl(text, { last = Infinity } = {}) {
     firstOfReply = true
     rows.push({ kind: 'ask', component: 'UserMessage', requestId: uniq(id), props: { text: blockText(content), origin: { kind: 'composer' }, isExpanded: true } })
   }
-  const isPrompt = (content) => inventory(JSON.stringify({ type: 'user', message: { content } })).totals.userPrompt > 0
   const lines = text.replace(/^﻿/, '').split('\n')
   for (let line = 0; line < lines.length; line++) {
     if (!lines[line].trim()) continue
@@ -89,9 +92,10 @@ export function rowsFromJsonl(text, { last = Infinity } = {}) {
     const key = typeof r.uuid === 'string' && r.uuid ? r.uuid : `line${line + 1}`
     if (r.type === 'attachment' || r.type === 'system') {
       const t = inventory(JSON.stringify(r)).totals
-      const queued = r.attachment?.prompt ?? ''
-      if (t.queuedCommand && isPrompt(queued)) prompt(`${key}-0`, queued)
+      const queued = r.attachment?.prompt
+      if (t.queuedCommand && isQueuedPrompt(queued)) prompt(`${key}-0`, queued)
       else if (t.queuedCommand) native('queued', `${key}-queued`, blockText(queued))
+      else if (t.hookRow && run.length) continue
       else if (t.hookRow) native('hookNotice', `${key}-hook`, String(r.attachment?.hookName ?? r.attachment?.type ?? r.subtype ?? ''))
       else if (t.compaction) native('compaction', `${key}-compaction`)
     } else if (r.type === 'user') {

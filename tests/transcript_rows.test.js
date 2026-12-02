@@ -213,6 +213,20 @@ test("keeps a tool run across hook rows and a compaction", async () => {
   assert.strictEqual(out.totals.toolGroup, 1);
 });
 
+test("opens a turn and ends a tool run at a delivered queued send, and not at one whose text is no prompt", async () => {
+  const queued = (prompt) => ({ type: "attachment", attachment: { type: "queued_command", ...(prompt !== undefined && { prompt }) } });
+  const delivered = await inventoryOf([user("prompt"), asst([call("a")]), queued([{ type: "text", text: "also this" }]), asst([call("b")])]);
+  assert.strictEqual(delivered.totals.queuedCommand, 1);
+  assert.strictEqual(delivered.totals.toolGroup, undefined, "the queued send ends the run");
+  assert.deepStrictEqual(delivered.turns.map((t) => t.counts), [{ userPrompt: 1, toolUse: 1 }, { queuedCommand: 1, toolUse: 1 }]);
+  for (const prompt of ["[Request interrupted by user]", undefined]) {
+    const out = await inventoryOf([user("prompt"), asst([call("a")]), queued(prompt), asst([call("b")])]);
+    assert.strictEqual(out.turns.length, 1, JSON.stringify(prompt));
+    assert.strictEqual(out.totals.queuedCommand, 1);
+    assert.strictEqual(out.totals.toolGroup, 1, `${JSON.stringify(prompt)} keeps the run`);
+  }
+});
+
 test("names server-tool results and keeps the tool run across them", async () => {
   const out = await inventoryOf([
     user("prompt"),

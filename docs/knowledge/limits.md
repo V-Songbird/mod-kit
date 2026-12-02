@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Every current limit of Mod Kit and what it means for you: Claude Code only, build-pinned measurements, unverified labels, what only screenshots prove, what the Desktop preview omits, and what the source-only audit cannot judge."
+summary: "Every current limit of Mod Kit and what it means for you: Claude Code only, build-pinned measurements, unverified labels, what only screenshots prove, why the terminal look has no preview, what the Desktop preview omits, and what the source-only audit cannot judge."
 related_files:
   - README.md
   - skills/mod-native-guide/SKILL.md
@@ -17,5 +17,6 @@ This page lists every current limit of Mod Kit and what it means for you. The RE
 | Measurements belong to a named build | Every pixel, color and behavior holds for the Claude Desktop and Claude Code build its label names ([evidence labels](how-it-works.md#evidence-labels)). On a newer build, treat a value as likely rather than certain until re-checked. |
 | Unverified rules rest on types or inference | A rule labelled `UNVERIFIED` has never been seen on screen. Do not ship a look that depends on it without a screenshot. |
 | Screenshots settle how a mod looks | Check the desktop app in light and dark, and the terminal, with real screenshots before shipping. |
-| The Desktop preview is not the full app | Running the preview needs Node.js 22.4 or later and an installed Chromium browser, plus `ffmpeg` when exporting video ([how it works](how-it-works.md#what-you-can-do)). It skips the outer window, `Client` frames, sound and display scaling. It shows `Code` and `Markdown` as source text and reports `LEAF_NOT_DRAWN`. |
+| The terminal look has no preview | No script draws a mod in the terminal. The test kit returns the tree a mod built, with step names such as `sm` as written, and never the cells the terminal paints (`DOC` and `OBS`, engine 2.1.332). A headless terminal capture would need a native pseudo-terminal and a signed-in session. Check terminal spacing, such as the rows between messages and the cells between tabs, in a terminal screenshot, and read step names against the [spacing steps table](../../skills/mod-native-guide/SKILL.md#spacing-steps-harness-for-desktop-code-for-the-terminal): `xs` and `sm` add no row down. |
+| The Desktop preview is not the full app | It draws Desktop only. Running the preview needs Node.js 22.4 or later and an installed Chromium browser, plus `ffmpeg` when exporting video ([how it works](how-it-works.md#what-you-can-do)). It skips the outer window, `Client` frames, sound and display scaling. It shows `Code` and `Markdown` as source text and reports `LEAF_NOT_DRAWN`. |
 | The audit reads source files only | `mod-auditor` never runs or renders a mod, so it lists visual checks for screenshots rather than judging how the mod looks. |

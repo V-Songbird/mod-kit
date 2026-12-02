@@ -184,7 +184,7 @@ describe("locator", () => {
     const missing = locate(bundle);
     assert.deepStrictEqual([missing.sizeLimits, missing.sizeLimitsMissing, missing.names.build.value], [null, 'no chunk holds "above:0,nesting:1" and "JSON.parse"', "Vd"]);
     const chunk = path.join(bundle, "assets", "v1", "pre.js");
-    const pre = 'function Qx(e){let s=[{value:e,above:0,nesting:1}],c=0;for(let e=s.pop();e!==void 0;e=s.pop()){let{value:u,above:v,nesting:w}=e;if(typeof u!="object"||!u)continue;let k=+("type"in u);if(c+=k,c>3e4||v+k-1>40||w>120)return!1;for(let e of Object.values(u))s.push({value:e,above:v+k,nesting:w+1})}return!0}';
+    const pre = 'function Qx(e){let s=[{value:e,above:0,nesting:1}],c=0,v=0,w=1,k=1;if(c+=k,c>3e4||v+k-1>40||w>120)return!1;return!0}';
     fs.writeFileSync(chunk, `${pre}function Rx(e,t){if(e.length>100000)return null;let q;try{q=JSON.parse(e)}catch{return null}if(!Qx(q))return null;return q}`);
     const r = locate(bundle);
     assert.deepStrictEqual([r.sizeLimits, r.sizeLimitsMissing], [{ file: "pre.js", chars: 100000, nodes: 30000, depth: 40, nesting: 120 }, null]);

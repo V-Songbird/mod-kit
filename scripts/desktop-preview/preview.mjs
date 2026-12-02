@@ -377,8 +377,8 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     }
     return { theme: Object.keys(merged).length ? merged : null, shader, themePlugin: tp.plugin ?? bd.props?.plugin ?? null }
   }
-  // A listed pane's site: the rail when siteOf says so; any other seat is drawn as Desktop 18.19841 asks a dock tile.
-  const paneSite = (pn) => siteOf({ component: 'Pane', placement: pn?.placement, anchoredEdges: pn?.anchoredEdges }) ?? 'pane'
+  // A listed pane's site: the rail for a `rail` entry; Desktop 18.19841 asks any other entry, a `widget` too, as a dock tile.
+  const paneSite = (pn) => pn?.placement === 'rail' ? 'rail' : 'pane'
   const probeSites = async (chosenSite) => {
     const panesRes = await ask({ subtype: 'ui_panes', client_id: client.client_id })
     const panes = panesRes.panes ?? []
@@ -565,7 +565,7 @@ export function validateCost(pluginDir, command = ['claude']) {
 }
 
 /**
- * The preview site of a mount or a listed pane, by its component and a Pane's placement and anchoredEdges; null when the
+ * --test: the preview site of a mount, by its component and a Pane's placement and anchoredEdges; null when the
  * preview has none. A Pane is `rail` on placement `rail`, which Desktop 18.19841 asks its session-panel seat with (CODE,
  * chunk c95e4d2cf), or on `widget` with anchoredEdges [], the session rail by the 2.1.332 types (DOC). Any other `widget`
  * is the small form, and `inline` the terminal's seat: neither has a site.
@@ -679,8 +679,8 @@ export function parseTestTrees(text) {
  * --test: runs one test file under `claude plugin test` on a temporary copy of its mod (the nearest folder above it with
  * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
  * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
- * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs` is stopped with every
- * process it started.
+ * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs` is stopped: on Windows with
+ * every process it started, elsewhere only the CLI process.
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)

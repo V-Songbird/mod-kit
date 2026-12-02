@@ -361,6 +361,43 @@ setInterval(() => {}, 1000);`);
     assert.strictEqual(res.live.copies[0].text, "copied-id");
     assert.deepStrictEqual(res.live.actions.map((a) => [a.kind, a.key, a.handled]), [["press", "open-btn", true], ["input", "filter", true]]);
   });
+
+  test("fetchPlugin seats a listed pane at the rail only for placement rail, and draws a widget as a dock tile", async () => {
+    const { fetchPlugin } = await load("preview.mjs");
+    const dir = tmp();
+    const cliFile = path.join(dir, "panes-cli.js");
+    fs.writeFileSync(cliFile, `
+const fs = require("node:fs");
+const [panesFile, logFile] = process.argv.slice(2);
+if (process.argv.includes("--version")) { console.log("2.1.332 (stub)"); process.exit(0); }
+let buf = "";
+const send = (o) => console.log(JSON.stringify(o));
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (let i; (i = buf.indexOf("\\n")) >= 0;) {
+    const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+    if (m.type !== "control_request") continue;
+    const q = m.request, ok = (response) => send({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
+    if (q.subtype === "ui_panes") ok(JSON.parse(fs.readFileSync(panesFile, "utf8")));
+    else if (q.subtype === "ui_render" && q.component === "Pane") {
+      fs.appendFileSync(logFile, JSON.stringify(q.props) + "\\n");
+      ok({ hooked: true, rewritten: false, drawn_by: ["preview-shader-fixture"], props: {}, tree: { type: "Box", props: {}, children: [] } });
+    } else ok({ hooked: false, rewritten: false, drawn_by: [], props: {}, tree: { type: "engine", ref: 0 } });
+  }
+});
+setInterval(() => {}, 1000);`);
+    const seat = async (pane) => {
+      const panesFile = path.join(dir, "panes.json"), logFile = path.join(dir, "render.log");
+      fs.writeFileSync(panesFile, JSON.stringify({ panes: [{ id: "p", title: "P", plugin: "preview-shader-fixture", ...pane }], shown_id: "p" }));
+      fs.rmSync(logFile, { force: true });
+      const res = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile, panesFile, logFile] });
+      return [res.site, JSON.parse(fs.readFileSync(logFile, "utf8").trim()).placement];
+    };
+    assert.deepStrictEqual(await seat({ placement: "rail" }), ["rail", "rail"]);
+    // Desktop 18.19841 asks a widget entry as a minimized dock tile and passes no anchoredEdges (CODE).
+    assert.deepStrictEqual(await seat({ placement: "widget", anchoredEdges: [] }), ["pane", "dock"]);
+    assert.deepStrictEqual(await seat({ placement: "widget", anchoredEdges: ["bottom", "right"] }), ["pane", "dock"]);
+  });
 });
 
 describe("preview cache and server", () => {
@@ -920,7 +957,7 @@ process.exit(1);
     await assert.rejects(async () => runTestTrees({ testFile: path.join(mod, ".claude-plugin", "plugin.json"), command: [process.execPath, cli] }), /takes a \*\.test\.ts or \*\.test\.tsx file/);
   });
 
-  test("stops a test run past its time limit with every process it started", { skip: process.platform !== "win32" && "the process-tree kill is the Windows path" }, async () => {
+  test("stops a test run past its time limit with every process it started on Windows", { skip: process.platform !== "win32" && "the process-tree kill is the Windows path" }, async () => {
     const { runTestTrees } = await load("preview.mjs");
     const root = tmp();
     const mod = path.join(root, "mod");

@@ -762,7 +762,7 @@ it('settles after its limit', { timeoutMs: 700 }, async ($) => {
 `));
     const out = cp.execFileSync(process.execPath, [file], { encoding: "utf8" });
     const lines = out.trim().split(/\r?\n/).map((l) => (l.startsWith("MODKIT-TREE ") ? JSON.parse(l.slice(12)) : l));
-    const rec = (id, test, component, surface, rest) => ({ id, test, component, surface, requestId: null, placement: null, ...rest });
+    const rec = (id, test, component, surface, rest) => ({ id, test, component, surface, requestId: null, placement: null, anchoredEdges: null, ...rest });
     assert.deepStrictEqual(lines, [
       "RUN group > two mounts null",
       { ...rec(0, "group > two mounts", "Pane", "desktop", { open: true }), requestId: "r1", placement: "rail" },
@@ -789,12 +789,49 @@ it('settles after its limit', { timeoutMs: 700 }, async ($) => {
     assert.deepStrictEqual(skipped.map((s) => s.reason), ["surface terminal: the preview draws Desktop only", "refused: no Text here", "refused: cannot draw"]);
   });
 
+  test("records the placement a redraw gives, so the tree draws at its last seat", async () => {
+    const { instrumentTest, parseTestTrees } = await load("preview.mjs");
+    const dir = tmp();
+    const pkg = path.join(dir, "node_modules", "claude-code");
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "claude-code", type: "module", exports: { "./testing": "./testing.mjs" } }));
+    fs.writeFileSync(path.join(pkg, "testing.mjs"), `
+const tests = []
+export function test(name, body) { tests.push({ name, body }) }
+setTimeout(async () => {
+  for (const t of tests) {
+    const $ = Object.freeze({ ui: Object.freeze({ mount: async (target) => { let props = target.props; return Object.freeze({ drawn: async () => ({ type: 'Box', props: { seat: props.placement }, children: [] }), redraw: async (next) => { if (next) props = next }, unmount: async () => {} }) } }) })
+    await t.body($)
+  }
+}, 0)
+`);
+    const file = path.join(dir, "seat.test.mjs");
+    fs.writeFileSync(file, instrumentTest(`import { test } from 'claude-code/testing'
+test('moves to the rail', async ($) => {
+  const h = await $.ui.mount({ surface: 'desktop', component: 'Pane', props: { placement: 'dock' } })
+  await h.redraw({ placement: 'widget', anchoredEdges: [] })
+})
+test('redraws with the same props', async ($) => {
+  const h = await $.ui.mount({ surface: 'desktop', component: 'Pane', props: { placement: 'rail' } })
+  await h.redraw()
+})
+`));
+    const { items } = parseTestTrees(cp.execFileSync(process.execPath, [file], { encoding: "utf8" }));
+    assert.deepStrictEqual(items.map((i) => [i.test, i.site, i.tree.props.seat]), [["moves to the rail", "rail", "widget"], ["redraws with the same props", "rail", "rail"]]);
+  });
+
   test("maps each component to its preview site", async () => {
     const { siteOf } = await load("preview.mjs");
     assert.deepStrictEqual(
       [["Pane", "dock"], ["Pane", "rail"], ["Pane", undefined], ["Pane", "widget"], ["Pane", "inline"], ["AbovePrompt"], ["SessionMode"], ["AssistantMessage"], ["ToolUse"], ["UserMessage"], ["Theme"]].map(([component, placement]) => siteOf({ component, placement })),
       ["pane", "rail", "pane", null, null, "band", "footer", "message", "tool", null, null],
     );
+    // A widget with no anchored edge sits in the session rail (2.1.332 types); in a corner it is the small form.
+    assert.deepStrictEqual(
+      [[], ["bottom", "right"], ["right"], null, "bottom"].map((anchoredEdges) => siteOf({ component: "Pane", placement: "widget", anchoredEdges })),
+      ["rail", null, null, null, null],
+    );
+    assert.strictEqual(siteOf({ component: "Pane", placement: "dock", anchoredEdges: [] }), "pane");
   });
 
   test("keeps desktop trees in order and names why every other mount is not drawn", async () => {
@@ -818,7 +855,26 @@ it('settles after its limit', { timeoutMs: 700 }, async ($) => {
     const { items, skipped } = parseTestTrees(text);
     assert.deepStrictEqual(items.map((i) => [i.n, i.test, i.site, i.tree.children[0], i.early ?? false]), [[0, "a", "band", "1", false], [1, "e", "rail", "5", false], [2, "h", "tool", "9", false]]);
     assert.deepStrictEqual(skipped.map((s) => [s.test, s.reason]), [["b", "surface terminal: the preview draws Desktop only"], ["c", "component UserMessage has no preview site"], ["d", "refused: a div is no element"], ["f", "Pane placement widget has no preview site"], ["g", "not read: the test stopped before its tree was read"]]);
-    assert.throws(() => parseTestTrees(`ok\nMODKIT-TREE {"test":`), /line 2 of the test run's output is not a tree record/);
+    assert.deepStrictEqual(parseTestTrees(text).warnings, []);
+  });
+
+  test("skips a marked line that is not a tree record with a warning, and keeps every other tree", async () => {
+    const { parseTestTrees } = await load("preview.mjs");
+    const r = parseTestTrees([mark({ test: "a", component: "AbovePrompt", surface: "desktop", tree: box("1") }), 'log MODKIT-TREE {"test":', mark({ test: "b", component: "Pane", surface: "desktop", placement: "widget", anchoredEdges: [], tree: box("2") })].join("\n"));
+    assert.deepStrictEqual(r.items.map((i) => [i.test, i.site]), [["a", "band"], ["b", "rail"]]);
+    assert.strictEqual(r.warnings.length, 1);
+    assert.match(r.warnings[0], /^line 2 of the test run's output is not a tree record, so it was skipped/);
+  });
+
+  test("clears only the trees, reports and sheet an earlier --test run left", async () => {
+    const { clearTestShots } = await load("preview.mjs");
+    const dir = tmp();
+    const stale = ["tree-0000-light.png", "tree-0000-light.json", "tree-0012-dark.png", "contact-sheet.html", "contact-sheet.png", "contact-sheet-2.png", "trees.json"];
+    const kept = ["preview-light.png", "frame-0000-light.png", "notes.txt", "tree.json"];
+    for (const f of [...stale, ...kept]) fs.writeFileSync(path.join(dir, f), "x");
+    clearTestShots(dir);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), kept.sort());
+    clearTestShots(path.join(dir, "none"));
   });
 
   test("runs claude plugin test on a copy holding only the rewritten test, and removes the copy", async () => {
@@ -846,7 +902,7 @@ console.error("noise");
 console.error(${JSON.stringify(mark({ test: "x", component: "Pane", surface: "mobile", tree: box("2") }))});
 process.exit(1);
 `);
-    const r = runTestTrees({ testFile: path.join(mod, "hooks", "view.test.tsx"), command: [process.execPath, cli] });
+    const r = await runTestTrees({ testFile: path.join(mod, "hooks", "view.test.tsx"), command: [process.execPath, cli] });
     assert.deepStrictEqual([r.cli, r.exit, r.items.map((i) => i.site), r.skipped.map((s) => s.reason)], ["9.9.9 (stub)", 1, ["band"], ["surface mobile: the preview draws Desktop only"]]);
     assert.match(r.output, /\(fail\) x/);
     assert.doesNotMatch(r.output, /MODKIT-TREE/);
@@ -860,8 +916,36 @@ process.exit(1);
     assert.ok(fs.existsSync(path.join(mod, "hooks", "other.test.ts")) && fs.existsSync(path.join(mod, "hooks", "lib", "deep.test.tsx")), "only the copy loses its other tests");
     const loose = path.join(tmp(), "loose.test.ts");
     fs.writeFileSync(loose, original);
-    assert.throws(() => runTestTrees({ testFile: loose, command: [process.execPath, cli] }), /inside a mod folder/);
-    assert.throws(() => runTestTrees({ testFile: path.join(mod, ".claude-plugin", "plugin.json"), command: [process.execPath, cli] }), /takes a \*\.test\.ts or \*\.test\.tsx file/);
+    await assert.rejects(async () => runTestTrees({ testFile: loose, command: [process.execPath, cli] }), /inside a mod folder/);
+    await assert.rejects(async () => runTestTrees({ testFile: path.join(mod, ".claude-plugin", "plugin.json"), command: [process.execPath, cli] }), /takes a \*\.test\.ts or \*\.test\.tsx file/);
+  });
+
+  test("stops a test run past its time limit with every process it started", { skip: process.platform !== "win32" && "the process-tree kill is the Windows path" }, async () => {
+    const { runTestTrees } = await load("preview.mjs");
+    const root = tmp();
+    const mod = path.join(root, "mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hang" }));
+    fs.writeFileSync(path.join(mod, "view.test.ts"), "import { test } from 'claude-code/testing'\n");
+    const pidFile = path.join(root, "child.pid");
+    const cli = path.join(root, "cli.js");
+    fs.writeFileSync(cli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+// Detached, so Node's own job object does not end it with the stub, as nothing ends what a real CLI starts.
+const child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+setInterval(() => {}, 1000);
+`);
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let pid = null;
+    try {
+      await assert.rejects(async () => runTestTrees({ testFile: path.join(mod, "view.test.ts"), command: [process.execPath, cli], timeoutMs: 3000 }), /no exit within 3 s/);
+      pid = Number(fs.readFileSync(pidFile, "utf8"));
+      for (let i = 0; i < 20 && alive(pid); i++) await new Promise((ok) => setTimeout(ok, 100));
+      assert.strictEqual(alive(pid), false, "the process the CLI started is stopped too");
+    } finally {
+      if (pid && alive(pid)) process.kill(pid);
+    }
   });
 
   test("the server gives each tree its own input and serves only the sheet and PNGs from the save folder", async () => {

@@ -55,8 +55,9 @@ const waitExit = (proc, ms = 500) => proc.exitCode !== null || proc.signalCode !
  * `<name>-1.png`, `<name>-2.png`, … listed in the result's `slices` (its `file` and `sha256` are the first band's). prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
  * animation of the page and of each frame it holds paused at that time; the shot fails when a clock reads back another
  * time. Independent shots run up to `concurrency` pages in parallel unless `serial` is true (real-clock GPU `--measure`).
+ * With `retryTimeouts` a shot whose page did not finish within its 30 s is taken once more, as a cold first page can be.
  */
-export async function capture(shots, outDir, width, height, { reducedMotion = false, browserArgs = [], serial = false, concurrency = 4, hover = null, crop = null } = {}) {
+export async function capture(shots, outDir, width, height, { reducedMotion = false, browserArgs = [], serial = false, concurrency = 4, hover = null, crop = null, retryTimeouts = false } = {}) {
   for (const { url } of shots) if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error(`loopback only: ${url}`)
   fs.mkdirSync(outDir, { recursive: true })
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-browser-'))
@@ -167,7 +168,11 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
       const limit = serial ? 1 : Math.max(1, Math.min(shots.length, concurrency))
       let cursor = 0
       await Promise.all(Array.from({ length: limit }, async () => {
-        while (cursor < shots.length) { const i = cursor++; await takeOne(shots[i], i) }
+        while (cursor < shots.length) {
+          const i = cursor++
+          await takeOne(shots[i], i)
+          if (retryTimeouts && results[i].status === 'timeout') await takeOne(shots[i], i)
+        }
       }))
     } finally {
       try { await send('Browser.close') } catch {}

@@ -41,6 +41,8 @@ const PAGE = path.join(here, 'page')
 export const SITES = ['pane', 'rail', 'band', 'footer', 'message', 'tool', 'theme', 'transcript']
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
 const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
+// On Windows a plain kill stops only claude.exe and leaves the processes it started, so taskkill takes the whole tree.
+const killTree = (p) => { try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : p.kill('SIGKILL') } catch {} }
 
 /** Fast Windows Store Appx lookup through HKCU AppModel Repository (~25 ms vs ~1 s for PowerShell Get-AppxPackage). */
 function findWindowsStoreAsar() {
@@ -375,6 +377,8 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     }
     return { theme: Object.keys(merged).length ? merged : null, shader, themePlugin: tp.plugin ?? bd.props?.plugin ?? null }
   }
+  // A listed pane's site: the rail when siteOf says so; any other seat is drawn as Desktop 18.19841 asks a dock tile.
+  const paneSite = (pn) => siteOf({ component: 'Pane', placement: pn?.placement, anchoredEdges: pn?.anchoredEdges }) ?? 'pane'
   const probeSites = async (chosenSite) => {
     const panesRes = await ask({ subtype: 'ui_panes', client_id: client.client_id })
     const panes = panesRes.panes ?? []
@@ -395,14 +399,14 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       if (actions.length) {
         if (chosenSite !== 'footer') await renderSpec('footer')
         if (chosenSite !== 'band') await renderSpec('band')
-        for (const pn of panes) if (pn.id !== pid) await renderSpec(pn.placement === 'rail' ? 'rail' : 'pane', pn.id)
+        for (const pn of panes) if (pn.id !== pid) await renderSpec(paneSite(pn), pn.id)
       }
       const main = await renderSpec(chosenSite, pid)
       return { panes, shownId: panesRes.shown_id ?? null, picked: main, rendered }
     }
     // Auto-detect: open pane first, then band, footer, message, tool; else theme if set, else pane.
     if (openPane || paneId) {
-      const s = openPane?.placement === 'rail' ? 'rail' : 'pane'
+      const s = paneSite(openPane)
       if (actions.length) { await renderSpec('footer'); await renderSpec('band') }
       const main = await renderSpec(s, paneId ?? openPane.id)
       return { panes, shownId: panesRes.shown_id ?? null, picked: main, rendered }
@@ -479,7 +483,7 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     }
   } finally {
     p.stdin.end()
-    try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : p.kill('SIGKILL') } catch {}
+    killTree(p)
     await waitExit(p, 500)
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
@@ -535,7 +539,7 @@ export async function fetchShader({ pluginDir, theme = null, command = ['claude'
     return { ir: tree.props.ir, values: tree.props.values ?? [], svg, cli }
   } finally {
     p.stdin.end()
-    try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : p.kill('SIGKILL') } catch {}
+    killTree(p)
     await waitExit(p, 500)
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
@@ -560,9 +564,14 @@ export function validateCost(pluginDir, command = ['claude']) {
   return { source: 'claude plugin validate, a static estimate', exit: r.status, lines, passes }
 }
 
-/** --test: the preview site of a mount, by its component and a Pane's placement; null when the preview has none. */
-export function siteOf({ component, placement }) {
-  if (component === 'Pane') return placement === 'rail' ? 'rail' : placement === 'widget' || placement === 'inline' ? null : 'pane'
+/**
+ * The preview site of a mount or a listed pane, by its component and a Pane's placement and anchoredEdges; null when the
+ * preview has none. A Pane is `rail` on placement `rail`, which Desktop 18.19841 asks its session-panel seat with (CODE,
+ * chunk c95e4d2cf), or on `widget` with anchoredEdges [], the session rail by the 2.1.332 types (DOC). Any other `widget`
+ * is the small form, and `inline` the terminal's seat: neither has a site.
+ */
+export function siteOf({ component, placement, anchoredEdges }) {
+  if (component === 'Pane') return placement === 'rail' || (placement === 'widget' && Array.isArray(anchoredEdges) && anchoredEdges.length === 0) ? 'rail' : placement === 'widget' || placement === 'inline' ? null : 'pane'
   return { AbovePrompt: 'band', SessionMode: 'footer', AssistantMessage: 'message', ToolUse: 'tool' }[component] ?? null
 }
 
@@ -572,7 +581,8 @@ const TREE_MARK = 'MODKIT-TREE '
 // with only `ui.mount` replaced. Each mount prints an `open` record, then its tree once, at unmount or when the test
 // body ends; 500 ms before the test's time limit each mount still open prints an `early` tree, so a test the kit
 // stops at its limit still leaves one; a later read that fails, as one after the kit ended the test does, leaves the
-// early tree standing. Records share the mount's `id`.
+// early tree standing. Records share the mount's `id`. A `redraw` with props records their placement and anchoredEdges,
+// so the tree draws at the seat it was last drawn for.
 const PRELUDE = (testName, describeName) => `
 function __kitState() { return __kitState.s || (__kitState.s = { stack: [], n: 0 }) }
 function __kitEmit(rec) { console.log(${JSON.stringify(TREE_MARK)} + JSON.stringify(rec)) }
@@ -588,13 +598,19 @@ async function __kitFlush(m, early) {
 }
 function __kitEngine($, title, open) {
   async function mount(target) {
-    const meta = { id: __kitState().n++, test: title, component: target.component, surface: target.surface, requestId: target.requestId ?? null, placement: target.props?.placement ?? null }
+    const meta = { id: __kitState().n++, test: title, component: target.component, surface: target.surface, requestId: target.requestId ?? null, placement: target.props?.placement ?? null, anchoredEdges: target.props?.anchoredEdges ?? null }
     let h
     try { h = await $.ui.mount(target) } catch (e) { __kitEmit({ ...meta, refused: __kitWhy(e) }); throw e }
     __kitEmit({ ...meta, open: true })
     const m = { h, meta, done: false }
     open.push(m)
-    return { ...h, unmount: async () => { await __kitFlush(m); return h.unmount() } }
+    const handle = { ...h, unmount: async () => { await __kitFlush(m); return h.unmount() } }
+    if (typeof h.redraw === 'function') handle.redraw = async (props) => {
+      const r = await h.redraw(props)
+      if (props) { meta.placement = props.placement ?? null; meta.anchoredEdges = props.anchoredEdges ?? null }
+      return r
+    }
+    return handle
   }
   return Object.create($, { ui: { value: Object.create($.ui, { mount: { value: mount } }) } })
 }
@@ -636,36 +652,37 @@ export function instrumentTest(source) {
 /**
  * --test: the trees a test run printed, in mount order. A mount's last record counts, an `open` one only while it has no
  * other. `items` holds each desktop mount the preview has a site for, numbered from 0; `skipped` holds every other
- * mount with the reason. A marked line that is not JSON fails with its line number.
+ * mount with the reason. A marked line that is not JSON is left out, and `warnings` names it by its line number.
  */
 export function parseTestTrees(text) {
-  const recs = new Map()
+  const recs = new Map(), warnings = []
   text.split(/\r?\n/).forEach((line, i) => {
     const at = line.indexOf(TREE_MARK)
     if (at < 0) return
     let rec
-    try { rec = JSON.parse(line.slice(at + TREE_MARK.length)) } catch (e) { throw new Error(`--test: line ${i + 1} of the test run's output is not a tree record: ${e.message}`) }
-    const key = rec.id ?? `line ${i}`
-    if (!rec.open || !recs.has(key)) recs.set(key, rec)
+    try { rec = JSON.parse(line.slice(at + TREE_MARK.length)) } catch (e) { warnings.push(`line ${i + 1} of the test run's output is not a tree record, so it was skipped: ${e.message}`); return }
+    const key = rec?.id ?? `line ${i}`
+    if (!rec?.open || !recs.has(key)) recs.set(key, rec ?? {})
   })
   const items = [], skipped = []
   for (const rec of recs.values()) {
-    const { test = null, component = null, surface = null, requestId = null, placement = null } = rec
-    const site = siteOf({ component, placement })
+    const { test = null, component = null, surface = null, requestId = null, placement = null, anchoredEdges = null } = rec
+    const site = siteOf({ component, placement, anchoredEdges })
     const reason = rec.refused !== undefined ? `refused: ${rec.refused}` : surface !== 'desktop' ? `surface ${surface}: the preview draws Desktop only` : !site ? (component === 'Pane' ? `Pane placement ${placement} has no preview site` : `component ${component} has no preview site`) : rec.open ? 'not read: the test stopped before its tree was read' : !rec.tree?.type ? 'no tree' : null
     if (reason) skipped.push({ test, component, surface, requestId, reason })
     else items.push({ n: items.length, test, component, surface, requestId, placement, site, ...(rec.early && { early: true }), tree: rec.tree })
   }
-  return { items, skipped }
+  return { items, skipped, warnings }
 }
 
 /**
  * --test: runs one test file under `claude plugin test` on a temporary copy of its mod (the nearest folder above it with
  * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
  * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
- * the last 4,000 characters of its output without the tree lines.
+ * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs` is stopped with every
+ * process it started.
  */
-export function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
+export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)
   if (!/\.test\.tsx?$/.test(file) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`--test takes a *.test.ts or *.test.tsx file: ${testFile}`)
   let mod = path.dirname(file)
@@ -679,19 +696,34 @@ export function runTestTrees({ testFile, command = ['claude'], timeoutMs = 30000
   const [cmd, ...pre] = command
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-test-'))
+  let p = null
   try {
     const copy = path.join(work, String(name).replace(/[^\w-]/g, '_'))
     fs.cpSync(mod, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
     const rel = path.relative(mod, file)
     for (const f of fs.readdirSync(copy, { recursive: true })) if (/\.test\.tsx?$/.test(f) && f !== rel) fs.rmSync(path.join(copy, f), { force: true })
     fs.writeFileSync(path.join(copy, rel), source)
-    const r = spawnSync(cmd, [...pre, 'plugin', 'test', copy], { cwd: work, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 512 * 1024 * 1024 })
-    if (r.error) throw new Error(`claude plugin test did not finish: ${r.error.code === 'ETIMEDOUT' ? `no exit within ${timeoutMs / 1000} s` : r.error.message}`)
+    const r = await new Promise((ok, no) => {
+      let stdout = '', stderr = ''
+      p = spawn(cmd, [...pre, 'plugin', 'test', copy], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] })
+      p.stdout.setEncoding('utf8').on('data', (d) => { stdout += d })
+      p.stderr.setEncoding('utf8').on('data', (d) => { stderr += d })
+      const timer = setTimeout(() => { killTree(p); no(new Error(`claude plugin test did not finish: no exit within ${timeoutMs / 1000} s`)) }, timeoutMs)
+      p.on('error', (e) => { clearTimeout(timer); no(new Error(`claude plugin test did not finish: ${e.message}`)) })
+      p.on('close', (status) => { clearTimeout(timer); ok({ status, stdout, stderr }) })
+    })
     const output = `${r.stdout}\n${r.stderr}`
     return { cli, exit: r.status, ...parseTestTrees(output), output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK)).join('\n').trim().slice(-4000) }
   } finally {
+    if (p) await waitExit(p, 500)
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
+}
+
+/** --test: removes the trees, reports and sheet an earlier --test run left in the shots folder, so none shows as this run's. */
+export function clearTestShots(dir) {
+  if (!fs.existsSync(dir)) return
+  for (const f of fs.readdirSync(dir)) if (/^(tree-\d+-[\w-]+\.(png|json)|contact-sheet(-\d+)?\.(png|html)|trees\.json)$/.test(f)) fs.rmSync(path.join(dir, f), { force: true })
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -813,7 +845,8 @@ async function main(argv) {
   if (has('measure') && (has('frames') || has('click'))) throw new Error('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
   let run = null
   if (testFile) {
-    run = runTestTrees({ testFile })
+    run = await runTestTrees({ testFile })
+    for (const w of run.warnings) console.warn(`warning: ${w}`)
     for (const it of run.items) console.log(`tree ${it.n} ${it.site} (${it.component}): ${it.test}${it.early ? ' (read before its time limit)' : ''}`)
     for (const s of run.skipped) console.log(`not drawn: ${s.component} on ${s.surface} in ${s.test}: ${s.reason}`)
     if (!run.items.length) throw new Error(`the test mounted no tree the preview draws (claude plugin test exited ${run.exit}):\n${run.output}`)
@@ -875,6 +908,7 @@ async function main(argv) {
   const cropIdx = argv.indexOf('--crop')
   const crop = cropIdx < 0 ? null : (argv[cropIdx + 1] && /^\d+$/.test(argv[cropIdx + 1]) ? Number(argv[cropIdx + 1]) : 24)
   const out = path.resolve(shots)
+  if (input.items) clearTestShots(out)
   const treeName = (n, m) => `tree-${String(n).padStart(4, '0')}-${m}`
   const list = input.frames
     ? modes.flatMap((m) => input.frames.map((f, i) => ({ url: `${base}/preview.html?mode=${m}&frame=${i}`, name: `frame-${String(i).padStart(4, '0')}-${m}`, mode: m, t: f.t, svgTime: f.svgTime })))
@@ -884,7 +918,7 @@ async function main(argv) {
       : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m, ...(input.rows && { full: true }) }))
   let failed = false
   try {
-    const results = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop })
+    const results = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop, retryTimeouts: Boolean(input.items) })
     for (const r of results) { for (const s of r.slices ?? [r]) console.log(`${s.file}\t${r.status}\t${s.sha256}`); failed ||= r.status !== 'ok' }
     if (run) {
       const status = new Map(results.map((r, i) => [list[i].name, r.status]))

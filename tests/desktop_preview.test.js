@@ -160,7 +160,7 @@ describe("locator", () => {
   // Desktop 18.19841 binds the tree to a local before its checks, then runs the schema's safeParse.
   test("finds the Desktop 18.19841 wire validator, and names why wire validation is unavailable", async () => {
     const { locate } = await load("locate.mjs");
-    const bundle = fakeBundle();
+    const bundle = fakeBundle({ layout: "18.19841" });
     const wire = path.join(bundle, "assets", "v1", "wire.js");
     const head = 'var x="pressableLinks",y="client_modules",z=262144;';
     fs.writeFileSync(wire, `${head}function Pt(e){let t=typeof e=="object"&&e&&"tree"in e?e.tree:void 0;if(!ke(t)||_t(t))return null;let n=Nt.safeParse(e);if(!n.success)return null;return n.data}`);
@@ -168,9 +168,13 @@ describe("locator", () => {
     assert.deepStrictEqual([r.wire, r.wireMissing], [{ wireFile: "wire.js", patched: "/assets/v1/__preview-wire.js", parseRender: "Pt" }, null]);
     assert.match(fs.readFileSync(path.join(bundle, "assets", "v1", "__preview-wire.js"), "utf8"), /\nexport\{Pt as __parseRender\};\n$/);
     fs.writeFileSync(wire, `${head}function Pt(e){return e}`);
-    assert.deepStrictEqual([locate(bundle).wire, locate(bundle).wireMissing], [null, 'anchor "parseRender" not found in wire.js']);
+    const noAnchor = locate(bundle);
+    assert.deepStrictEqual([noAnchor.wire, noAnchor.wireMissing], [null, 'anchor "parseRender" not found in wire.js']);
+    // The page reads the reason from the names file the locator writes.
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(bundle, "__preview-names.json"), "utf8")).wireMissing, 'anchor "parseRender" not found in wire.js');
     fs.rmSync(wire);
-    assert.deepStrictEqual([locate(bundle).wire, locate(bundle).wireMissing], [null, 'no chunk holds "pressableLinks", "client_modules" and "262144"']);
+    const noChunk = locate(bundle);
+    assert.deepStrictEqual([noChunk.wire, noChunk.wireMissing], [null, 'no chunk holds "pressableLinks", "client_modules" and "262144"']);
   });
 
   test("a bundle with no theme chunk names the missing chunk", async () => {
@@ -436,13 +440,15 @@ describe("leaves", () => {
   });
 });
 
+const pageSource = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8");
+const pageBlock = (re) => { const m = pageSource.match(re); assert.ok(m, `page/preview.js holds no block matching ${re}`); return m[0]; };
+
 describe("hover-card diagnostics", () => {
   // The page's diagnose(), run without a browser on stand-in children of a keyed Box in a dock pane. The fixture
   // writes by hand what the engine marks: data-hover-card-box only on a Box with position absolute, display none
   // and hover display flex (CODE 6.28899.6 and 18.19841.1).
   const elements = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "desktop-preview-hover-boxes.json"), "utf8"));
-  const source = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8").match(/^function diagnose\([\s\S]*?\n\}/m)[0];
-  const diagnose = new Function("box", "cs", "rgbaOf", "input", `${source}\nreturn diagnose`)(
+  const diagnose = new Function("box", "cs", "rgbaOf", "input", `${pageBlock(/^function diagnose\([\s\S]*?\n\}/m)}\nreturn diagnose`)(
     () => ({ x: 0, y: 0, w: 0, h: 0 }),
     (el) => el.computed,
     (c) => (c === "rgba(0, 0, 0, 0)" ? [0, 0, 0, 0] : [25, 25, 25, 1]),
@@ -495,9 +501,6 @@ describe("hover-card diagnostics", () => {
     const sr = { host: { computed: { fontFamily: "" } }, querySelectorAll: (s) => query(kids, s) };
     return { kids, sr };
   };
-  const pageSource = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8");
-  const pageBlock = (re) => { const m = pageSource.match(re); assert.ok(m, `page/preview.js holds no block matching ${re}`); return m[0]; };
-
   test("measure lists marked cards only, not a meter track", () => {
     const { kids, sr } = page();
     const measure = new Function("box", "cs", "document", "effectiveBgOf", "blendOver", "rgbaOf", "contrastRatio", `${pageBlock(/^const measure = [\s\S]*?\n\}\n/m)}\nreturn measure`)(
@@ -516,6 +519,54 @@ describe("hover-card diagnostics", () => {
     new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
       win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 0, right: 110, bottom: 10 }) }, { shadowRoot }, (el) => el.computed, 1000, 1000);
     assert.deepStrictEqual(win.__cropClip(), { x: 76, y: 0, width: 458, height: 34 });
+  });
+});
+
+describe("wire verdict", () => {
+  // The page's wire check, run without a browser. The stand-in validator refuses what 18.19841's refuses without a size
+  // problem (a div, span or b node) and hands back the tree; the calls it gets are kept.
+  const calls = [];
+  const refusesTags = (arg) => {
+    calls.push(arg);
+    const bad = (n) => typeof n === "object" && n !== null && (["div", "span", "b"].includes(n.type) || (n.children ?? []).some(bad));
+    return bad(arg.tree) ? null : { tree: arg.tree };
+  };
+  const { checkWireTree, wireVerdict } = new Function(`${["withWireHandles", "collectDegraded", "checkWireTree", "wireVerdict"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { checkWireTree, wireVerdict }`)();
+  const verdict = (tree, validator, missing = null) => { const { parsedTree, ...info } = checkWireTree(tree, validator, true); return wireVerdict(info, missing); };
+  const wide = { type: "Box", props: {}, children: Array.from({ length: 2001 }, () => "x") };
+
+  test("a small tree the validator refuses is WIRE_TREE_REFUSED, not TREE_LIMIT_EXCEEDED", () => {
+    const { wire, diag } = verdict({ type: "Box", props: {}, children: [{ type: "span", props: {}, children: ["x"] }] }, refusesTags);
+    assert.deepStrictEqual([diag.code, diag.severity, wire.limitsOk, wire.accepted, "unavailable" in wire], ["WIRE_TREE_REFUSED", "error", true, false, false]);
+    assert.match(diag.message, /div, span or b node/);
+  });
+
+  test("a tree past the 6.28899.6 limits is TREE_LIMIT_EXCEEDED: an error when refused or unchecked, a warning when the validator accepts it", () => {
+    assert.deepStrictEqual([verdict(wide, () => null).diag.code, verdict(wide, () => null).diag.severity], ["TREE_LIMIT_EXCEEDED", "error"]);
+    assert.deepStrictEqual([verdict(wide, undefined).diag.code, verdict(wide, undefined).diag.severity], ["TREE_LIMIT_EXCEEDED", "error"]);
+    const accepted = verdict(wide, refusesTags).diag;
+    assert.deepStrictEqual([accepted.code, accepted.severity], ["TREE_LIMIT_EXCEEDED", "warn"]);
+    assert.match(accepted.message, /accepted it/);
+  });
+
+  test("an accepted tree within the limits has no diagnostic; a degraded node is WIRE_NODE_DEGRADED", () => {
+    assert.strictEqual(verdict({ type: "Box", props: {}, children: ["x"] }, refusesTags).diag, null);
+    const degrade = (arg) => ({ tree: { type: "Box", children: [{ type: "fragment" }] } });
+    const { diag } = verdict({ type: "Box", props: {}, children: [{ type: "Svg", props: { key: "k" } }] }, degrade);
+    assert.deepStrictEqual([diag.code, diag.degraded], ["WIRE_NODE_DEGRADED", [{ type: "Svg", key: "k" }]]);
+  });
+
+  test("with no validator the report records why, and the check passes a small tree", () => {
+    const why = 'anchor "parseRender" not found in wire.js';
+    const { wire, diag } = verdict({ type: "Box", props: {}, children: ["x"] }, undefined, why);
+    assert.deepStrictEqual([wire.unavailable, diag], [why, null]);
+    assert.strictEqual(JSON.parse(JSON.stringify(wire)).unavailable, why, "the saved report keeps it");
+  });
+
+  test("calls the validator as Desktop does: rewritten and hooked, no props", () => {
+    calls.length = 0;
+    checkWireTree({ type: "Box", props: {}, children: [] }, refusesTags, true);
+    assert.deepStrictEqual([calls[0].rewritten, calls[0].hooked, calls[0].props], [true, true, {}]);
   });
 });
 

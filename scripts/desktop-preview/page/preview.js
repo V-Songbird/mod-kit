@@ -79,7 +79,11 @@ function effectiveBgOf(el) {
   return chain.reduceRight((bg, fg) => blendOver(fg, bg), [0, 0, 0, 1])
 }
 
-/** Desktop's ui_render wire check (wire chunk `At` + `ft`): checks whole-tree bounds and per-node schema degradation. */
+/**
+ * Desktop's ui_render wire check, run on the tree as a mod sends it. The installed Desktop's own validator decides what
+ * it accepts (CODE 18.19841.1: whole-tree bounds, the tags it allows, per-node schema degradation); the size limits
+ * counted here are the ones read in 6.28899.6, kept as figures and as the only check when no validator was found.
+ */
 function withWireHandles(node) {
   if (!node || typeof node !== 'object') return node
   const needsPress = ['Button', 'Input', 'Select'].includes(node.type) && !node.press
@@ -122,9 +126,28 @@ function checkWireTree(tree, parseRender, fromCli) {
   const limitsOk = raw.length < 262144 && nodes < 2000 && maxDepth < 32 && maxNesting <= 66
   if (!parseRender) return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk }
   const candidate = fromCli ? tree : withWireHandles(tree)
-  const checked = parseRender({ tree: candidate, props: {}, rewritten: false, hooked: true })
+  // Desktop calls it with rewritten:true and hooked:true; 18.19841.1 reads neither beyond the schema's two booleans.
+  const checked = parseRender({ tree: candidate, props: {}, rewritten: true, hooked: true })
   const degraded = checked ? collectDegraded(candidate, checked.tree) : []
   return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk, accepted: checked !== null, degraded, parsedTree: checked?.tree ?? null }
+}
+
+/** The report's wire entry and the diagnostic for one check; `missing` is why no validator ran, or null when one did. */
+function wireVerdict(wireInfo, missing) {
+  const { chars, nodes, depth, nesting, limitsOk, accepted, degraded } = wireInfo
+  const wire = missing ? { ...wireInfo, unavailable: missing } : wireInfo
+  const counts = `${chars}/262144 chars, ${nodes}/2000 nodes, depth ${depth}/32, nesting ${nesting}/66`
+  let diag = null
+  if (accepted === false && limitsOk) {
+    diag = { code: 'WIRE_TREE_REFUSED', severity: 'error', message: `Desktop's wire validator refused the whole tree, though it is within the 6.28899.6 size limits (${counts}); check for a div, span or b node (18.19841 refuses them), a node object used twice, a tree deeper than its own bound, or a node whose type or children are malformed; the site clears on screen` }
+  } else if (!limitsOk) {
+    diag = accepted === true
+      ? { code: 'TREE_LIMIT_EXCEEDED', severity: 'warn', message: `The tree is past the whole-tree limits read in Desktop 6.28899.6 (${counts}); the installed Desktop's validator accepted it` }
+      : { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `Desktop refused the whole wire tree (${counts}); the site clears on screen` }
+  } else if (degraded?.length) {
+    diag = { code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check required props such as non-empty Svg alt, key or <=500 Select options)`, degraded }
+  }
+  return { wire, diag }
 }
 
 const measure = (sr) => {
@@ -510,12 +533,9 @@ try {
   } else {
     const rawTree = input.tree ?? sample
     const { parsedTree, ...wireInfo } = checkWireTree(rawTree, WireMod?.__parseRender, input.wireSource === 'cli')
-    report.wire = wireInfo
-    if (!wireInfo.limitsOk || wireInfo.accepted === false) {
-      baseDiags.push({ code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `Desktop refused the whole wire tree (${wireInfo.chars}/262144 chars, ${wireInfo.nodes}/2000 nodes, depth ${wireInfo.depth}/32, nesting ${wireInfo.nesting}/66); the site clears on screen` })
-    } else if (wireInfo.degraded?.length) {
-      baseDiags.push({ code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${wireInfo.degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check required props such as non-empty Svg alt, key or <=500 Select options)`, degraded: wireInfo.degraded })
-    }
+    const verdict = wireVerdict(wireInfo, WireMod ? null : info.wireMissing)
+    report.wire = verdict.wire
+    if (verdict.diag) baseDiags.push(verdict.diag)
     const tree = parsedTree ?? rawTree
 
     const site = input.site

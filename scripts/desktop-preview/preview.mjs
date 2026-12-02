@@ -563,7 +563,7 @@ async function main(argv) {
   const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
   console.log(`Claude Desktop ${version}: engine ${found.engineFile}, sites ${found.sitesFile}, theme ${found.themeFile}`)
   console.log(`cache ${cache}`)
-  if (!found.wire) console.warn(`wire validation unavailable: ${found.wireMissing ?? 'the locator found no wire chunk'}; the preview checks only the tree's size limits, not Desktop's ui_render schema, so a tree Desktop refuses can still draw here`)
+  if (!found.wire) console.warn(`wire validation unavailable: ${found.wireMissing}; the preview checks only the tree's size limits, not Desktop's ui_render schema, so a tree Desktop refuses can still draw here`)
   const [w, h] = arg('size', '1628x1348').split('x').map(Number)
   const explicitSite = arg('site')
   const input = readInput({ tree: arg('tree'), site: explicitSite, theme: arg('theme'), settings: arg('settings'), timeline: arg('timeline'), times: arg('times') })

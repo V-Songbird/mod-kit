@@ -18,7 +18,9 @@
 //                         [--test <test file> --shots <dir>]
 // With --shots it captures each mode and exits; without it, it serves until stopped.
 // With --test it runs `claude plugin test` on a temporary copy of the mod with that one test file, rewritten to print each
-// tree the test mounts, and draws every desktop tree in light and dark in one browser session, with a contact sheet.
+// tree the test mounts and, after each session trigger the test fires, the trees that changed, the mod's theme calls
+// and the transcript rows the test asked, and draws every desktop tree, theme and transcript in light and dark in one
+// browser session, with a contact sheet that lists each step, or "no visible effect".
 // With --plugin it attaches to `claude -p` over stream-json with no user message (no model turn), runs the mod's real
 // hooks, applies any --press/--input/--submit/--select/--pointer actions in order, and draws the resulting tree and theme.
 // With --timeline, --times or --step-frames it captures one PNG per frame, with every animation paused at the frame's time.
@@ -34,7 +36,7 @@ import { extractAsar } from './asar.mjs'
 import { capture } from './capture.mjs'
 import { LOCATOR_HASH, locate } from './locate.mjs'
 import { settleRows } from './page/answers.mjs'
-import { parseLast, readRows, rowsFromJsonl } from './rows.mjs'
+import { ROW_COMPONENTS, parseLast, readRows, rowsFromJsonl } from './rows.mjs'
 import { readSettings } from './settings.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -589,16 +591,28 @@ export function siteOf({ component, placement, anchoredEdges }) {
 }
 
 const TREE_MARK = 'MODKIT-TREE '
+const STEP_MARK = 'MODKIT-STEP '
+// The session triggers a step records, by noun; every function of `$.classic` is one too.
+const STEP_CALLS = { session: ['compact', 'start', 'end', 'measure'], turn: ['start', 'step', 'complete'], tool: ['call'], agent: ['spawn'], ui: ['render'] }
 // Appended to the test file in the temporary copy. Every name is a function declaration, so it holds wherever the file
 // calls `test`. The test's `$` is handed on as an object whose prototype is the engine's own `$` (which is frozen),
-// with only `ui.mount` replaced. Each mount prints an `open` record, then its tree once, at unmount or when the test
-// body ends; 500 ms before the test's time limit each mount still open prints an `early` tree, so a test the kit
-// stops at its limit still leaves one; a later read that fails, as one after the kit ended the test does, leaves the
-// early tree standing. Records share the mount's `id`. A `redraw` with props records their placement and anchoredEdges,
-// so the tree draws at the seat it was last drawn for.
+// with `ui.mount` and the trigger calls of STEP_CALLS and `$.classic` replaced. Each mount prints an `open` record, then
+// its tree once, at unmount or when the test body ends; 500 ms before the test's time limit each mount still open prints
+// an `early` tree, so a test the kit stops at its limit still leaves one; a later read that fails, as one after the kit
+// ended the test does, leaves the early tree standing. Records share the mount's `id`. A `redraw` with props records
+// their placement and anchoredEdges, so the tree draws at the seat it was last drawn for.
+// Each trigger call prints one step record once it settles: every open mount's tree, marked `changed` against the
+// mount's last read, the `$.theme.set` and `$.theme.clear` calls made while it ran, and for a desktop `ui.render` of a
+// transcript row its answer. A streaming call (`turn.step`) is handed back as a stream that relays the engine's and
+// settles when it is read to its end. A call still pending when the body ends prints `unsettled`, never awaited; one
+// pending 500 ms before the limit prints an `early` unsettled record first. The theme calls are heard by two hooks the
+// prelude registers on the test's `on` with an empty matcher before the body runs, so they sit above the test's own
+// hooks (first registered is outermost, OBS 2.1.333); each passes the call on and rethrows what is beneath, so the mod
+// gets what it would without the preview. A theme call made while no trigger runs goes to a step `outside a trigger`.
 const PRELUDE = (testName, describeName) => `
-function __kitState() { return __kitState.s || (__kitState.s = { stack: [], n: 0 }) }
+function __kitState() { return __kitState.s || (__kitState.s = { stack: [], n: 0, steps: 0 }) }
 function __kitEmit(rec) { console.log(${JSON.stringify(TREE_MARK)} + JSON.stringify(rec)) }
+function __kitStep(rec) { console.log(${JSON.stringify(STEP_MARK)} + JSON.stringify(rec)) }
 function __kitWhy(e) { return String((e && e.message) || e) }
 async function __kitFlush(m, early) {
   if (m.done) return
@@ -609,13 +623,75 @@ async function __kitFlush(m, early) {
   if (early) m.early = true
   __kitEmit({ ...m.meta, tree, ...(early && { early: true }) })
 }
-function __kitEngine($, title, open) {
+async function __kitTrees(open) {
+  const out = []
+  for (const m of open) {
+    if (m.done) continue
+    const { id, test, ...where } = m.meta
+    try { const tree = await m.h.drawn(), json = JSON.stringify(tree); out.push({ mount: id, ...where, changed: json !== m.last, tree }); m.last = json } catch (e) { out.push({ mount: id, ...where, refused: __kitWhy(e) }) }
+  }
+  return out
+}
+function __kitHead(st) { return { step: st.id, test: st.ctx.title, trigger: st.trigger, detail: st.detail } }
+function __kitOutside(ctx) {
+  if (ctx.outside.length) __kitStep({ step: __kitState().steps++, test: ctx.title, trigger: 'outside a trigger', detail: null, trees: [], themes: ctx.outside.splice(0) })
+}
+async function __kitSettle(st, out) {
+  const ctx = st.ctx, at = ctx.pending.indexOf(st)
+  if (at >= 0) ctx.pending.splice(at, 1)
+  if (st.done) return
+  const trees = await __kitTrees(ctx.open)
+  if (st.done) return
+  st.done = true
+  __kitOutside(ctx)
+  const v = out.value, e = st.e
+  const row = st.trigger === 'ui.render' && e && e.surface === 'desktop' && ${JSON.stringify(ROW_COMPONENTS)}.includes(e.component)
+  __kitStep({
+    ...__kitHead(st), ...('refused' in out && { refused: out.refused }),
+    ...(st.trigger === 'session.compact' && v && typeof v === 'object' && v.skip !== undefined && { skip: String(v.skip) }),
+    trees, themes: st.themes,
+    ...(row && { rows: [{ component: e.component, requestId: e.requestId ?? null, props: e.props ?? {}, ...('refused' in out ? { refused: out.refused } : { tree: v ?? null }) }] }),
+  })
+}
+function __kitRelay(st, s) {
+  async function* relay() {
+    let out = {}
+    try { out.value = yield* s; return out.value } catch (e) { out = { refused: __kitWhy(e) }; throw e } finally { await __kitSettle(st, out) }
+  }
+  const g = relay()
+  if ('result' in s) Object.defineProperty(g, 'result', { get: () => s.result })
+  return g
+}
+function __kitWrap(ctx, self, trigger, fn) {
+  return function (e, ...rest) {
+    const d = !e || typeof e !== 'object' ? null : trigger === 'ui.render' ? [e.component, e.requestId].filter(Boolean).join(' ') || null : e.trigger ?? e.reason ?? e.source ?? e.tool ?? e.subagentType ?? null
+    const st = { id: __kitState().steps++, ctx, trigger, detail: d == null ? null : String(d), themes: [], e, done: false }
+    ctx.pending.push(st)
+    let r
+    try { r = fn.call(self, e, ...rest) } catch (err) { __kitSettle(st, { refused: __kitWhy(err) }); throw err }
+    if (r && typeof r.then === 'function') return r.then((v) => __kitSettle(st, { value: v }).then(() => v), (err) => __kitSettle(st, { refused: __kitWhy(err) }).then(() => { throw err }))
+    if (r && typeof r[Symbol.asyncIterator] === 'function') return __kitRelay(st, r)
+    __kitSettle(st, { value: r })
+    return r
+  }
+}
+function __kitTheme(ctx, op) {
+  return async function ($, e, next) {
+    const rec = { op, ...(op === 'set' && { args: e }) }
+    const st = ctx.pending[ctx.pending.length - 1]
+    ;(st ? st.themes : ctx.outside).push(rec)
+    try { const r = await next(e); rec.result = r && typeof r === 'object' && 'value' in r ? r.value : r; return r } catch (err) { rec.refused = __kitWhy(err); throw err }
+  }
+}
+function __kitEngine($, ctx) {
+  const { title, open } = ctx
   async function mount(target) {
     const meta = { id: __kitState().n++, test: title, component: target.component, surface: target.surface, requestId: target.requestId ?? null, placement: target.props?.placement ?? null, anchoredEdges: target.props?.anchoredEdges ?? null }
     let h
     try { h = await $.ui.mount(target) } catch (e) { __kitEmit({ ...meta, refused: __kitWhy(e) }); throw e }
     __kitEmit({ ...meta, open: true })
     const m = { h, meta, done: false }
+    try { m.last = JSON.stringify(await h.drawn()) } catch {}
     open.push(m)
     const handle = { ...h, unmount: async () => { await __kitFlush(m); return h.unmount() } }
     if (typeof h.redraw === 'function') handle.redraw = async (props) => {
@@ -625,15 +701,38 @@ function __kitEngine($, title, open) {
     }
     return handle
   }
-  return Object.create($, { ui: { value: Object.create($.ui, { mount: { value: mount } }) } })
+  const over = (obj, names, prefix) => {
+    const props = {}
+    for (const k of names) if (typeof obj[k] === 'function') props[k] = { value: __kitWrap(ctx, obj, prefix + k, obj[k]) }
+    return props
+  }
+  const nouns = {}
+  for (const [noun, verbs] of Object.entries(${JSON.stringify(STEP_CALLS)})) {
+    const obj = $[noun]
+    if (noun !== 'ui' && obj && typeof obj === 'object') nouns[noun] = { value: Object.create(obj, over(obj, verbs, noun + '.')) }
+  }
+  if ($.classic && typeof $.classic === 'object') nouns.classic = { value: Object.create($.classic, over($.classic, Object.getOwnPropertyNames($.classic), 'classic.')) }
+  nouns.ui = { value: Object.create($.ui, { ...over($.ui, ['render'], 'ui.'), mount: { value: mount } }) }
+  return Object.create($, nouns)
 }
 function ${testName}(name, a, b) {
   const body = typeof a === 'function' ? a : b, title = [...__kitState().stack, name].join(' > ')
   const limit = Number(typeof a === 'function' ? 0 : a && a.timeoutMs) || 5000
   async function run($, ...rest) {
-    const open = []
-    const timer = setTimeout(() => { for (const m of open) __kitFlush(m, true) }, Math.max(0, limit - 500))
-    try { return await body(__kitEngine($, title, open), ...rest) } finally { clearTimeout(timer); for (const m of open) await __kitFlush(m) }
+    const open = [], ctx = { title, open, pending: [], outside: [] }, on = rest[0]
+    if (typeof on === 'function') {
+      try { on('theme.set', {}, __kitTheme(ctx, 'set')); on('theme.clear', {}, __kitTheme(ctx, 'clear')) } catch (e) { __kitStep({ test: title, warning: 'its theme calls are not recorded: ' + __kitWhy(e) }) }
+    }
+    const timer = setTimeout(() => {
+      for (const m of open) __kitFlush(m, true)
+      for (const st of ctx.pending) __kitStep({ ...__kitHead(st), unsettled: true, early: true, trees: [], themes: st.themes })
+    }, Math.max(0, limit - 500))
+    try { return await body(__kitEngine($, ctx), ...rest) } finally {
+      clearTimeout(timer)
+      for (const st of ctx.pending.splice(0)) { st.done = true; __kitStep({ ...__kitHead(st), unsettled: true, trees: [], themes: st.themes }) }
+      __kitOutside(ctx)
+      for (const m of open) await __kitFlush(m)
+    }
   }
   return typeof a === 'function' ? __kitTest(name, run) : __kitTest(name, a, run)
 }
@@ -689,10 +788,97 @@ export function parseTestTrees(text) {
 }
 
 /**
+ * --test: the steps a test run printed, in the order they settled (a step's first record holds its place, its last one
+ * counts), and the items each step adds, numbered from `first` on. Per test it carries the theme the mod last set: a
+ * `set` names the whole theme, a `clear` makes it null, and a refused call or an answer with `isDrawn` false changes
+ * nothing. A step adds each open desktop mount with a site whose tree changed, every such mount when the theme changed,
+ * one `theme` item when the theme changed, and one `transcript` item, every row the test asked so far, when it asked a
+ * row. Each row is read as Desktop 18.19841 reads an answer (rowState), and a root `engine` node, which the kit hands
+ * back for a pass and for rewritten props alike (OBS 2.1.333), stands for the native row with its own props. A
+ * `session.compact` that settles without `skip` adds Desktop's own compaction line to that test's transcript. A step that
+ * adds no item has `effect` 'none'. A marked line that is not JSON is left out with a warning, as is a test whose
+ * theme calls could not be heard.
+ */
+export function parseTestSteps(text, first = 0) {
+  const recs = new Map(), warnings = []
+  text.split(/\r?\n/).forEach((line, i) => {
+    const at = line.indexOf(STEP_MARK)
+    if (at < 0) return
+    let rec
+    try { rec = JSON.parse(line.slice(at + STEP_MARK.length)) } catch (e) { warnings.push(`line ${i + 1} of the test run's output is not a step record, so it was skipped: ${e.message}`); return }
+    if (rec?.warning) { warnings.push(`${rec.test}: ${rec.warning}`); return }
+    recs.set(rec?.step ?? `line ${i}`, rec ?? {})
+  })
+  const steps = [], items = [], tests = new Map()
+  for (const rec of recs.values()) {
+    const { test = null, trigger = null, detail = null } = rec
+    const t = tests.get(test) ?? { theme: undefined, rows: [] }
+    tests.set(test, t)
+    const step = { n: steps.length, test, trigger, detail, ...(rec.refused !== undefined && { refused: rec.refused }), ...(rec.unsettled && { unsettled: true }), items: [], unchanged: [], themes: [], rows: [], notes: [] }
+    steps.push(step)
+    const add = (item) => { const n = first + items.length; items.push({ n, step: step.n, test, ...item }); step.items.push(n) }
+    const themed = () => (t.theme !== undefined ? { theme: t.theme } : {})
+    const before = JSON.stringify(t.theme)
+    for (const th of rec.themes ?? []) {
+      step.themes.push({ op: th.op, ...(th.op === 'set' && { keys: Object.keys(th.args ?? {}) }), ...(th.refused !== undefined ? { refused: th.refused } : { result: th.result ?? null }) })
+      if (th.refused === undefined && th.result?.isDrawn !== false) t.theme = th.op === 'set' ? th.args ?? {} : null
+    }
+    const themeChanged = JSON.stringify(t.theme) !== before
+    for (const tr of rec.trees ?? []) {
+      const site = tr.surface === 'desktop' ? siteOf(tr) : null
+      if (!site) continue
+      const where = `${site} (${tr.component})`
+      if (tr.refused !== undefined) step.notes.push(`${where} refused: ${tr.refused}`)
+      else if (!tr.changed && !themeChanged) step.unchanged.push(where)
+      else if (tr.tree?.type) add({ component: tr.component, surface: 'desktop', requestId: tr.requestId ?? null, placement: tr.placement ?? null, site, tree: tr.tree, ...themed() })
+    }
+    if (themeChanged) {
+      add({ component: 'Theme', surface: 'desktop', requestId: null, placement: null, site: 'theme', tree: null, theme: t.theme })
+      if (t.theme?.backdrop?.scene) step.notes.push(`scene ${t.theme.backdrop.scene}: the Backdrop tree is not asked under --test; draw it with --plugin`)
+    }
+    const asked = []
+    for (const row of rec.rows ?? []) {
+      const own = { n: t.rows.length, component: row.component, requestId: row.requestId ?? `row-${t.rows.length}`, props: row.props ?? {} }
+      const root = row.tree?.type === 'engine'
+      const answer = row.refused !== undefined ? { subtype: 'error', error: row.refused } : { subtype: 'success', response: { tree: root ? { type: 'engine', ref: 0 } : row.tree, hooked: true, drawn_by: [] } }
+      if (root) step.notes.push(`${own.component} ${own.requestId}: the kit hands back only the engine node, so the row shows the props the test asked`)
+      const r = { ...own, ...rowState(own, answer) }
+      t.rows.push(r)
+      asked.push(r)
+    }
+    if (trigger === 'session.compact' && rec.refused === undefined && !rec.unsettled && rec.skip === undefined) {
+      t.rows.push({ n: t.rows.length, native: 'compaction', requestId: `compaction-${step.n}`, state: 'not asked', text: '' })
+      step.notes.push('Desktop draws its own compaction line, never asked of a mod; it joins the transcript of this test\'s next row step')
+    }
+    if (asked.length) {
+      const settled = settleRows(t.rows)
+      for (const r of asked) { const s = settled[r.n]; step.rows.push({ component: r.component, requestId: r.requestId, state: s.state, ...(s.unanswered && { unanswered: s.unanswered }) }) }
+      add({ component: 'transcript', surface: 'desktop', requestId: null, placement: null, site: 'transcript', tree: null, rows: t.rows.map((r) => ({ ...r })), ...themed() })
+    }
+    if (rec.unsettled) step.notes.push('the call had not settled when the test ended')
+    step.effect = step.items.length ? [...new Set(step.items.map((n) => items[n - first].site))] : 'none'
+  }
+  return { steps, items, warnings }
+}
+
+/** --test: one console line per step, naming its trigger and the sites it changed, or 'no visible effect'. */
+export function stepLine(s) {
+  const what = s.effect === 'none' ? 'no visible effect' : s.effect.join(', ')
+  return `step ${s.n} ${s.trigger}${s.detail ? ` (${s.detail})` : ''} in ${s.test}: ${what}${s.refused !== undefined ? `; refused: ${s.refused}` : ''}${s.unsettled ? '; unsettled' : ''}`
+}
+
+/** --test: the items to draw, mounts then steps; throws when the test mounted no tree and fired no trigger. */
+export function testItems(run) {
+  if (!run.items.length && !run.steps.length) throw new Error(`the test mounted no tree the preview draws and fired no trigger (claude plugin test exited ${run.exit}):\n${run.output}`)
+  return [...run.items, ...run.stepItems]
+}
+
+/**
  * --test: runs one test file under `claude plugin test` on a temporary copy of its mod (the nearest folder above it with
  * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
- * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
- * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs`, or one under way when this
+ * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees, the
+ * parsed steps with their items (`steps`, `stepItems`) and the last 4,000 characters of its output without the tree and
+ * step lines. A run past `timeoutMs`, or one under way when this
  * process gets SIGINT, SIGTERM, SIGHUP or SIGQUIT (on Windows only the ones it delivers to a handler, such as SIGINT), is
  * stopped with every process it started: on Windows through taskkill, on macOS and Linux as its own process group, where
  * a process that left the group keeps running. A signal then removes the copy and ends this process with exit code 128
@@ -738,7 +924,8 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
       p.on('close', (status) => { clearTimeout(timer); ok({ status, stdout, stderr }) })
     })
     const output = `${r.stdout}\n${r.stderr}`
-    return { cli, exit: r.status, ...parseTestTrees(output), output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK)).join('\n').trim().slice(-4000) }
+    const trees = parseTestTrees(output), steps = parseTestSteps(output, trees.items.length)
+    return { cli, exit: r.status, ...trees, steps: steps.steps, stepItems: steps.items, warnings: [...trees.warnings, ...steps.warnings], output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK) && !l.includes(STEP_MARK)).join('\n').trim().slice(-4000) }
   } finally {
     for (const s of signals) process.off(s, onSignal)
     if (p) await waitExit(p, 500)
@@ -754,18 +941,39 @@ export function clearTestShots(dir) {
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
-/** --test: the contact sheet, one row per drawn tree with its PNG in each mode, then the skipped mounts. */
-export function contactSheet({ test, desktop, cli, modes, items, skipped }) {
-  const rows = items.map((it) => `<section><h2>${it.n} · ${escapeHtml(it.site)} (${escapeHtml(it.component)}) · ${escapeHtml(it.test ?? '')}${it.early ? ' · read before its time limit' : ''}</h2><div class="row">${modes.map((m) => `<figure><figcaption>${escapeHtml(m)}${it.status?.[m] && it.status[m] !== 'ok' ? ` · ${escapeHtml(it.status[m])}` : ''}${it.diagnostics?.[m]?.length ? ` · ${escapeHtml(it.diagnostics[m].join(', '))}` : ''}</figcaption><img src="${escapeHtml(it.files[m])}" alt="tree ${it.n} in ${escapeHtml(m)}"></figure>`).join('')}</div></section>`)
+/**
+ * --test: the contact sheet, one row per drawn mount with its PNG in each mode, then the skipped mounts, then each step
+ * in order: its trigger, its theme calls, its rows, the mounts it left unchanged, its notes and the PNGs of its items,
+ * or "no visible effect".
+ */
+export function contactSheet({ test, desktop, cli, modes, items, skipped, steps = [] }) {
+  const figs = (it) => `<div class="row">${modes.map((m) => `<figure><figcaption>${escapeHtml(m)}${it.status?.[m] && it.status[m] !== 'ok' ? ` · ${escapeHtml(it.status[m])}` : ''}${it.diagnostics?.[m]?.length ? ` · ${escapeHtml(it.diagnostics[m].join(', '))}` : ''}</figcaption><img src="${escapeHtml(it.files[m])}" alt="tree ${it.n} in ${escapeHtml(m)}"></figure>`).join('')}</div>`
+  const rows = items.filter((it) => it.step === undefined).map((it) => `<section><h2>${it.n} · ${escapeHtml(it.site)} (${escapeHtml(it.component)}) · ${escapeHtml(it.test ?? '')}${it.early ? ' · read before its time limit' : ''}</h2>${figs(it)}</section>`)
   const skip = skipped.length ? `<h2>Not drawn</h2><ul>${skipped.map((s) => `<li>${escapeHtml(s.component ?? '?')} on ${escapeHtml(s.surface ?? '?')} · ${escapeHtml(s.test ?? '')}: ${escapeHtml(s.reason)}</li>`).join('')}</ul>` : ''
+  const byN = new Map(items.map((it) => [it.n, it]))
+  const theme = (th) => `${th.op}${th.keys ? ` ${th.keys.join(', ') || '(empty)'}` : ''}: ${th.refused !== undefined ? `refused: ${th.refused}` : `answered ${JSON.stringify(th.result)}`}`
+  const stepHtml = steps.map((s) => {
+    const lines = [
+      ...(s.refused !== undefined ? [`refused: ${s.refused}`] : []),
+      ...s.themes.map((th) => `theme.${theme(th)}`),
+      ...s.rows.map((r) => `row ${r.component} ${r.requestId}: ${r.state}${r.unanswered ? ` (${r.unanswered})` : ''}`),
+      ...(s.unchanged.length ? [`unchanged: ${s.unchanged.join(', ')}`] : []),
+      ...s.notes,
+      ...(s.effect === 'none' ? ['no visible effect'] : []),
+    ]
+    const shots = s.items.map((n) => byN.get(n)).filter(Boolean).map((it) => `<h3>${it.n} · ${escapeHtml(it.site)}${it.site === 'theme' || it.site === 'transcript' ? '' : ` (${escapeHtml(it.component)})`}</h3>${figs(it)}`)
+    return `<section><h2>${s.n} · ${escapeHtml(s.trigger)}${s.detail ? ` (${escapeHtml(s.detail)})` : ''} · ${escapeHtml(s.test ?? '')}</h2>${lines.length ? `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : ''}${shots.join('')}</section>`
+  })
+  const stepPart = steps.length ? `<h2 class="part">Steps</h2>\n${stepHtml.join('\n')}` : ''
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(test)}</title><style>
 body{margin:0;padding:16px;font:13px/1.4 system-ui,sans-serif;background:#f5f5f3;color:#1f1f1e}
-h1{font-size:16px;margin:0 0 12px}h2{font-size:13px;margin:0 0 6px}section{margin:0 0 20px}
+h1{font-size:16px;margin:0 0 12px}h2{font-size:13px;margin:0 0 6px}h2.part{font-size:15px;margin:24px 0 10px}h3{font-size:12px;margin:8px 0 4px}section{margin:0 0 20px}ul{margin:0 0 6px;padding-left:18px}
 .row{display:grid;grid-template-columns:repeat(${modes.length},minmax(0,1fr));gap:12px;align-items:start}
 figure{margin:0}figcaption{color:#5f5f5b;margin:0 0 4px}img{display:block;max-width:100%;border:1px solid #d6d6d1}
 </style></head><body><h1>${escapeHtml(test)} · Desktop ${escapeHtml(desktop)} · ${escapeHtml(cli)}</h1>
 ${rows.join('\n')}
 ${skip}
+${stepPart}
 <script>addEventListener('load', () => { window.__done = true })</script></body></html>
 `
 }
@@ -791,7 +999,8 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
       const { frames, items, ...rest } = input
       const it = url.searchParams.has('item') ? items?.[Number(url.searchParams.get('item'))] : null
       const f = frames?.[Number(url.searchParams.get('frame'))]
-      return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(it ? { ...rest, site: it.site, tree: it.tree } : f ? { ...rest, ...f } : rest))
+      const one = it && { ...rest, site: it.site, tree: it.tree ?? null, ...('theme' in it && { theme: it.theme }), ...(it.rows && { rows: it.rows }) }
+      return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(one || (f ? { ...rest, ...f } : rest)))
     }
     // --test's contact sheet and the PNGs it shows: only those names, straight inside the save folder.
     if (url.pathname.startsWith('/__out/')) {
@@ -875,9 +1084,9 @@ async function main(argv) {
     for (const w of run.warnings) console.warn(`warning: ${w}`)
     for (const it of run.items) console.log(`tree ${it.n} ${it.site} (${it.component}): ${it.test}${it.early ? ' (read before its time limit)' : ''}`)
     for (const s of run.skipped) console.log(`not drawn: ${s.component} on ${s.surface} in ${s.test}: ${s.reason}`)
-    if (!run.items.length) throw new Error(`the test mounted no tree the preview draws (claude plugin test exited ${run.exit}):\n${run.output}`)
-    input.items = run.items
-    input.site = run.items[0].site
+    for (const s of run.steps) console.log(stepLine(s))
+    input.items = testItems(run)
+    input.site = input.items[0]?.site ?? 'pane'
   }
 
   if (pluginDir) {
@@ -939,7 +1148,8 @@ async function main(argv) {
   const list = input.frames
     ? modes.flatMap((m) => input.frames.map((f, i) => ({ url: `${base}/preview.html?mode=${m}&frame=${i}`, name: `frame-${String(i).padStart(4, '0')}-${m}`, mode: m, t: f.t, svgTime: f.svgTime })))
     : input.items
-      ? modes.flatMap((m) => input.items.map((it) => ({ url: `${base}/preview.html?mode=${m}&item=${it.n}`, name: treeName(it.n, m), mode: m })))
+      // A step's transcript takes the whole document, uncropped, as --site transcript does.
+      ? modes.flatMap((m) => input.items.map((it) => ({ url: `${base}/preview.html?mode=${m}&item=${it.n}`, name: treeName(it.n, m), mode: m, ...(it.rows && { full: true, crop: false }) })))
       // A transcript takes the whole document, in bands of at most 4,096 px, so every row is in a PNG.
       : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m, ...(input.rows && { full: true }) }))
   let failed = false
@@ -947,20 +1157,21 @@ async function main(argv) {
     const results = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop, retryTimeouts: Boolean(input.items) })
     for (const r of results) { for (const s of r.slices ?? [r]) console.log(`${s.file}\t${r.status}\t${s.sha256}`); failed ||= r.status !== 'ok' }
     if (run) {
-      const status = new Map(results.map((r, i) => [list[i].name, r.status]))
-      const items = run.items.map(({ tree, ...it }) => {
+      const shot = new Map(results.map((r, i) => [list[i].name, r]))
+      const items = input.items.map(({ tree, rows, theme, ...it }) => {
         const files = {}, st = {}, diagnostics = {}
         for (const m of modes) {
           const name = treeName(it.n, m), repFile = path.join(out, `${name}.json`)
-          files[m] = `${name}.png`
-          st[m] = status.get(name)
+          // A whole-document shot taller than one band is saved as <name>-1.png and on; the sheet shows the first band.
+          files[m] = shot.get(name)?.file ? path.basename(shot.get(name).file) : `${name}.png`
+          st[m] = shot.get(name)?.status
           const rep = fs.existsSync(repFile) ? JSON.parse(fs.readFileSync(repFile, 'utf8')) : null
           diagnostics[m] = (rep?.diagnostics ?? []).map((d) => d.code)
           if (rep?.diagnostics?.length) console.log(`diagnostics ${name}: ${rep.diagnostics.map((d) => `${d.code} (${d.message})`).join('; ')}`)
         }
         return { ...it, files, status: st, diagnostics }
       })
-      const manifest = { test: path.basename(testFile), cli: run.cli, desktop: version, exit: run.exit, modes, items, skipped: run.skipped }
+      const manifest = { test: path.basename(testFile), cli: run.cli, desktop: version, exit: run.exit, modes, items, skipped: run.skipped, steps: run.steps }
       fs.writeFileSync(path.join(out, 'trees.json'), JSON.stringify(manifest, null, 1))
       fs.writeFileSync(path.join(out, 'contact-sheet.html'), contactSheet(manifest))
       const [sheet] = await capture([{ url: `${base}/__out/contact-sheet.html`, name: 'contact-sheet', mode: 'light', full: true }], out, w, h)

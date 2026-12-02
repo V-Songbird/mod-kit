@@ -35,6 +35,7 @@ Mod Kit ships one skill and one agent that the assistant reads, plus scripts the
 | Learn what the docs leave out | "What do the mods pages say that `plugin-authoring` does not?" |
 | See an animation frame by frame | "Show my band after 0, 2 and 5 turns, with its drawing at 0, 0.5 and 1 second" |
 | See what a fold leaves in the chat | "Preview my mod on the last 30 rows of this session transcript" |
+| See what a compaction or a turn changes | "Fire a compaction in my mod's test and show me every effect" |
 
 Mod Kit has no settings.
 
@@ -53,7 +54,7 @@ Why you would want it:
 
 The preview can load a mod folder directly through `claude -p` with no model turn, press its controls, check hover cards, play a `Shader` in the app's worker, and report wire or layout traps such as touching buttons, overflow or low contrast.
 
-It can also save one picture per moment of an animation, and a video when `ffmpeg` is installed. For states that depend on turns or token counts, the preview runs a test of the mod and draws every tree the test mounts on the desktop app, in light and dark, with a contact sheet of all of them. For a mod that rewrites or folds chat rows, it asks the mod for each row of a list, or of a real session transcript, in order, and draws the whole column: the rows the mod drew, the rows it left alone, the rows it did not answer in time, and the rows the desktop app never asks a mod for, which it shows as plain stand-ins. Some things still need the real app: the window around the chat, `Client` frames, sound and display scaling. A picture's look is settled only by a screenshot of the app.
+It can also save one picture per moment of an animation, and a video when `ffmpeg` is installed. For states that depend on turns or token counts, the preview runs a test of the mod and draws every tree the test mounts on the desktop app, in light and dark, with a contact sheet of all of them. When the test fires a trigger, such as a compaction, a turn or a tool call, the sheet shows what each one changed, in order: the trees the test mounted, the look the mod set, and the chat rows the test asked for. A trigger that changed nothing is listed as such. The preview adds no conversation of its own: each trigger carries only what the test writes. For a mod that rewrites or folds chat rows, it asks the mod for each row of a list, or of a real session transcript, in order, and draws the whole column: the rows the mod drew, the rows it left alone, the rows it did not answer in time, and the rows the desktop app never asks a mod for, which it shows as plain stand-ins. Some things still need the real app: the window around the chat, `Client` frames, sound and display scaling. A picture's look is settled only by a screenshot of the app.
 
 A mod is a plugin that draws inside Claude Code: a band above the prompt, a pane beside the chat, a toast, a theme. The types say what each element accepts, but not how the Claude desktop app draws it. With Mod Kit the assistant starts from rules measured on the desktop app and the terminal, and paints with theme keys, the named colors that follow light and dark.
 

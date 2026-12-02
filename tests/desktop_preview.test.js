@@ -801,14 +801,17 @@ it('settles after its limit', { timeoutMs: 700 }, async ($) => {
 })
 `));
     const out = cp.execFileSync(process.execPath, [file], { encoding: "utf8" });
-    const lines = out.trim().split(/\r?\n/).map((l) => (l.startsWith("MODKIT-TREE ") ? JSON.parse(l.slice(12)) : l));
+    const lines = out.trim().split(/\r?\n/).map((l) => (l.startsWith("MODKIT-TREE ") ? JSON.parse(l.slice(12)) : l.startsWith("MODKIT-STEP ") ? { step: JSON.parse(l.slice(12)) } : l));
     const rec = (id, test, component, surface, rest) => ({ id, test, component, surface, requestId: null, placement: null, anchoredEdges: null, ...rest });
+    const band = { type: "Box", props: { k: 1 }, children: ["AbovePrompt"] };
     assert.deepStrictEqual(lines, [
       "RUN group > two mounts null",
       { ...rec(0, "group > two mounts", "Pane", "desktop", { open: true }), requestId: "r1", placement: "rail" },
       { ...rec(0, "group > two mounts", "Pane", "desktop", { tree: { type: "Box", props: { k: 0 }, children: ["Pane"] } }), requestId: "r1", placement: "rail" },
       rec(1, "group > two mounts", "AbovePrompt", "terminal", { open: true }),
-      rec(1, "group > two mounts", "AbovePrompt", "terminal", { tree: { type: "Box", props: { k: 1 }, children: ["AbovePrompt"] } }),
+      // The stand-in's `on` is no function, so no theme hook is registered; the turn.start call is a step.
+      { step: { step: 0, test: "group > two mounts", trigger: "turn.start", detail: null, trees: [{ mount: 1, component: "AbovePrompt", surface: "terminal", requestId: null, placement: null, anchoredEdges: null, changed: false, tree: band }], themes: [] } },
+      rec(1, "group > two mounts", "AbovePrompt", "terminal", { tree: band }),
       "PASS group > two mounts",
       'RUN fails after a mount {"timeoutMs":60000}',
       rec(2, "fails after a mount", "ToolUse", "desktop", { open: true }),
@@ -827,6 +830,158 @@ it('settles after its limit', { timeoutMs: 700 }, async ($) => {
     const { items, skipped } = parseTestTrees(out);
     assert.deepStrictEqual(items.map((i) => [i.n, i.site, i.test, i.early ?? false]), [[0, "rail", "group > two mounts", false], [1, "band", "hangs past its limit", true], [2, "footer", "settles after its limit", true]]);
     assert.deepStrictEqual(skipped.map((s) => s.reason), ["surface terminal: the preview draws Desktop only", "refused: no Text here", "refused: cannot draw"]);
+  });
+
+  test("the rewritten test emits one step per trigger call with the open trees, the theme calls and the asked rows", async () => {
+    const { instrumentTest, parseTestSteps } = await load("preview.mjs");
+    const dir = tmp();
+    const pkg = path.join(dir, "node_modules", "claude-code");
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "claude-code", type: "module", exports: { "./testing": "./testing.mjs" } }));
+    // A stand-in kit shaped as the 2.1.333 one was seen: a frozen `$`, an `on` whose first-registered hook of an event
+    // is outermost, a bottom that throws "no implementation", a turn.step stream with no `result`, and a stand-in mod
+    // whose hooks call $.theme.set and $.theme.clear and catch what they throw.
+    fs.writeFileSync(path.join(pkg, "testing.mjs"), `
+const tests = []
+export function test(name, body) { tests.push({ name, body }) }
+setTimeout(async () => {
+  for (const t of tests) {
+    const hooks = {}
+    const on = (ev, a, b) => { (hooks[ev] ??= []).push(typeof a === 'function' ? a : b) }
+    const chain = (ev, e) => { const list = hooks[ev] ?? []; const run = (i, x) => i < list.length ? Promise.resolve(list[i]({}, x, (y) => run(i + 1, y))) : Promise.reject(new Error('no implementation for ' + ev)); return run(0, e) }
+    let note = 'idle'
+    const theme = async (op, args) => { try { await chain('theme.' + op, args) } catch {} }
+    const $ = Object.freeze({
+      session: Object.freeze({ compact: async (e) => { note = 'compact'; await theme('set', { colors: { dark: { 'surface-0': '#000000' } } }); return e.skip ? { skip: 'off' } : { messages: e.messages } }, end: async () => { await theme('clear', {}); return { sessionId: 's' } } }),
+      turn: Object.freeze({ start: async (e) => { note = 'turn ' + e.text; return { turnId: e.turnId } }, step: () => (async function* () { note = 'step'; yield { kind: 'text', index: 0, text: 'hi' } })() }),
+      tool: Object.freeze({ call: async () => { throw new Error('tool refused') } }),
+      classic: Object.freeze({ SessionStart: async () => ({}) }),
+      ui: Object.freeze({
+        mount: async (target) => { if (target.props.themed) await theme('set', { colors: {} }); return Object.freeze({ drawn: async () => ({ type: 'Box', props: {}, children: [note] }), unmount: async () => {} }) },
+        render: async (e) => { if (e.requestId === 'bad') throw new Error('no Text here'); return e.requestId === 'r1' ? { type: 'Box', props: {}, children: ['folded'] } : { type: 'engine', ref: 1 } },
+      }),
+    })
+    try { await t.body($, on); console.log('PASS ' + t.name) } catch (e) { console.log('FAIL ' + t.name + ': ' + e.message) }
+  }
+}, 0)
+`);
+    const file = path.join(dir, "fire.test.mjs");
+    fs.writeFileSync(file, instrumentTest(`import { test } from 'claude-code/testing'
+test('fires', async ($, on) => {
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'theme' } }))
+  await $.ui.mount({ surface: 'desktop', component: 'AbovePrompt', props: {} })
+  if ((await $.turn.start({ text: 'hello', turnId: 't1' })).turnId !== 't1') throw new Error('the result was not handed on')
+  await $.classic.SessionStart({ source: 'clear' })
+  await $.session.compact({ trigger: 'manual', messages: [] })
+  await $.session.end({ reason: 'clear' })
+  await $.tool.call({ tool: 'Bash' }).then(() => { throw new Error('the refusal was not handed on') }, () => {})
+  await $.ui.render({ surface: 'desktop', component: 'AssistantMessage', requestId: 'r1', props: { text: 'Done.' } })
+  await $.ui.render({ surface: 'desktop', component: 'AssistantMessage', requestId: 'r2', props: { text: 'Next.' } })
+  await $.ui.render({ surface: 'desktop', component: 'ToolUse', requestId: 'bad', props: {} }).catch(() => {})
+  const chunks = []
+  for await (const c of $.turn.step({ turnId: 't1', index: 0 })) chunks.push(c.text)
+  if (chunks.join() !== 'hi') throw new Error('the stream was not relayed')
+  $.turn.step({ turnId: 't2', index: 1 })
+})
+test('outside', async ($) => {
+  await $.ui.mount({ surface: 'desktop', component: 'AbovePrompt', props: { themed: true } })
+  await $.session.compact({ trigger: 'auto', messages: [], skip: true })
+})
+`));
+    const out = cp.execFileSync(process.execPath, [file], { encoding: "utf8" });
+    assert.match(out, /PASS fires/);
+    assert.match(out, /PASS outside/);
+    const recs = out.split(/\r?\n/).filter((l) => l.startsWith("MODKIT-STEP ")).map((l) => JSON.parse(l.slice(12)));
+    const brief = (r) => [r.trigger, r.detail, r.refused ?? null, r.unsettled ?? false, r.skip ?? null, r.trees.map((t) => [t.changed, t.tree.children[0]]), r.themes.map((th) => [th.op, th.refused ?? th.result]), (r.rows ?? []).map((w) => [w.requestId, w.refused ?? w.tree.type])];
+    assert.deepStrictEqual(recs.map(brief), [
+      ["turn.start", null, null, false, null, [[true, "turn hello"]], [], []],
+      ["classic.SessionStart", "clear", null, false, null, [[false, "turn hello"]], [], []],
+      ["session.compact", "manual", null, false, null, [[true, "compact"]], [["set", { isDrawn: true, requestId: "theme" }]], []],
+      ["session.end", "clear", null, false, null, [[false, "compact"]], [["clear", "no implementation for theme.clear"]], []],
+      ["tool.call", "Bash", "tool refused", false, null, [[false, "compact"]], [], []],
+      ["ui.render", "AssistantMessage r1", null, false, null, [[false, "compact"]], [], [["r1", "Box"]]],
+      ["ui.render", "AssistantMessage r2", null, false, null, [[false, "compact"]], [], [["r2", "engine"]]],
+      ["ui.render", "ToolUse bad", "no Text here", false, null, [[false, "compact"]], [], [["bad", "no Text here"]]],
+      ["turn.step", null, null, false, null, [[true, "step"]], [], []],
+      ["turn.step", null, null, true, null, [], [], []],
+      ["outside a trigger", null, null, false, null, [], [["set", "no implementation for theme.set"]], []],
+      ["session.compact", "auto", null, false, "off", [[true, "compact"]], [["set", "no implementation for theme.set"]], []],
+    ]);
+    assert.deepStrictEqual(recs[2].themes[0].args, { colors: { dark: { "surface-0": "#000000" } } });
+    const { steps, items, warnings } = parseTestSteps(out, 3);
+    assert.deepStrictEqual(warnings, []);
+    assert.deepStrictEqual(steps.map((s) => [s.n, s.trigger, s.effect]), [
+      [0, "turn.start", ["band"]], [1, "classic.SessionStart", "none"], [2, "session.compact", ["band", "theme"]], [3, "session.end", "none"],
+      [4, "tool.call", "none"], [5, "ui.render", ["transcript"]], [6, "ui.render", ["transcript"]], [7, "ui.render", ["transcript"]],
+      [8, "turn.step", ["band"]], [9, "turn.step", "none"], [10, "outside a trigger", "none"], [11, "session.compact", ["band"]],
+    ]);
+    assert.deepStrictEqual(items.map((i) => [i.n, i.step, i.site]), [[3, 0, "band"], [4, 2, "band"], [5, 2, "theme"], [6, 5, "transcript"], [7, 6, "transcript"], [8, 7, "transcript"], [9, 8, "band"], [10, 11, "band"]]);
+    assert.deepStrictEqual(steps[1].unchanged, ["band (AbovePrompt)"]);
+    assert.strictEqual(items[0].theme, undefined, "no theme before the mod set one");
+    assert.deepStrictEqual([items[1].theme, items[2].theme, items[6].theme], Array(3).fill({ colors: { dark: { "surface-0": "#000000" } } }));
+    assert.deepStrictEqual(items[5].rows.map((r) => [r.native ?? r.component, r.requestId, r.state]), [["compaction", "compaction-2", "not asked"], ["AssistantMessage", "r1", "drawn"], ["AssistantMessage", "r2", "native"], ["ToolUse", "bad", "native"]]);
+    assert.deepStrictEqual(steps[7].rows, [{ component: "ToolUse", requestId: "bad", state: "native", unanswered: "refused: no Text here" }]);
+    assert.match(steps[6].notes.join("\n"), /hands back only the engine node/);
+    assert.match(steps[9].notes.join("\n"), /had not settled/);
+    assert.ok(steps[9].unsettled);
+    assert.ok(!items.some((i) => i.step === 11 && i.rows), "a compaction that was skipped adds no row");
+  });
+
+  test("reads step records into steps and the items each adds", async () => {
+    const { parseTestSteps, stepLine } = await load("preview.mjs");
+    const step = (rec) => `MODKIT-STEP ${JSON.stringify({ trees: [], themes: [], ...rec })}`;
+    const band = (changed, s) => ({ mount: 0, component: "AbovePrompt", surface: "desktop", requestId: null, placement: null, anchoredEdges: null, changed, tree: box(s) });
+    const term = { mount: 1, component: "AbovePrompt", surface: "terminal", changed: true, tree: box("t") };
+    const set = (args, result = { isDrawn: true, requestId: "theme" }) => ({ op: "set", args, result });
+    const row = (requestId, tree, component = "AssistantMessage") => ({ component, requestId, props: { text: requestId }, ...(typeof tree === "string" ? { refused: tree } : { tree }) });
+    const text = [
+      step({ step: 0, test: "a", trigger: "turn.start", detail: null, trees: [band(true, "1"), term] }),
+      step({ step: 1, test: "a", trigger: "session.compact", detail: "manual", trees: [band(false, "1")], themes: [set({ colors: { dark: {} } })] }),
+      step({ step: 2, test: "a", trigger: "session.end", detail: "clear", trees: [band(false, "1")], themes: [{ op: "clear", result: { isDrawn: true, requestId: "theme" } }] }),
+      step({ step: 3, test: "a", trigger: "classic.PostCompact", detail: "auto", themes: [{ op: "set", args: { colors: {} }, refused: "no implementation for theme.set" }, set({ colors: { light: {} } }, { isDrawn: false, reason: "off" })] }),
+      step({ step: 4, test: "a", trigger: "session.compact", detail: "auto", skip: "kept" }),
+      'noise MODKIT-STEP {"step":',
+      step({ step: 5, test: "a", trigger: "ui.render", detail: "AssistantMessage x", rows: [row("x", "no Text here")] }),
+      step({ step: 6, test: "a", trigger: "ui.render", detail: "AssistantMessage y", rows: [row("y", "no Text here")] }),
+      step({ step: 7, test: "a", trigger: "ui.render", detail: "AssistantMessage z", rows: [row("z", box("z"))] }),
+      step({ step: 8, test: "b", trigger: "session.compact", detail: "plugin", themes: [set({ backdrop: { scene: "rain" } })] }),
+      step({ step: 9, test: "b", trigger: "ui.render", detail: "ToolUse w", rows: [row("w", { type: "engine", ref: 1 }, "ToolUse")] }),
+      step({ step: 10, test: "b", trigger: "turn.step", detail: null, unsettled: true, early: true }),
+      step({ step: 10, test: "b", trigger: "turn.step", detail: null, trees: [band(true, "2")] }),
+      "MODKIT-STEP " + JSON.stringify({ test: "c", warning: "its theme calls are not recorded: no on" }),
+    ].join("\r\n");
+    const { steps, items, warnings } = parseTestSteps(text, 5);
+    assert.strictEqual(warnings.length, 2);
+    assert.match(warnings[0], /^line 6 of the test run's output is not a step record, so it was skipped/);
+    assert.strictEqual(warnings[1], "c: its theme calls are not recorded: no on");
+    assert.deepStrictEqual(steps.map((s) => [s.n, s.trigger, s.effect]), [
+      [0, "turn.start", ["band"]], [1, "session.compact", ["band", "theme"]], [2, "session.end", ["band", "theme"]], [3, "classic.PostCompact", "none"],
+      [4, "session.compact", "none"], [5, "ui.render", ["transcript"]], [6, "ui.render", ["transcript"]], [7, "ui.render", ["transcript"]],
+      [8, "session.compact", ["theme"]], [9, "ui.render", ["transcript"]], [10, "turn.step", ["band"]],
+    ]);
+    assert.deepStrictEqual(items.map((i) => i.n), [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    const theme = (s) => items.find((i) => i.step === s && i.site === "theme").theme;
+    assert.deepStrictEqual([theme(1), theme(2)], [{ colors: { dark: {} } }, null]);
+    assert.ok(items.filter((i) => i.step === 2).every((i) => "theme" in i && i.theme === null), "a cleared theme reaches each item of its step as null");
+    assert.deepStrictEqual(steps[3].themes, [{ op: "set", keys: ["colors"], refused: "no implementation for theme.set" }, { op: "set", keys: ["colors"], result: { isDrawn: false, reason: "off" } }]);
+    // Two rows with no answer before any accepted one: Desktop asks that component no more, so the third is native too.
+    assert.deepStrictEqual(items.find((i) => i.step === 7).rows.map((r) => [r.requestId, r.state]), [["compaction-1", "not asked"], ["x", "native"], ["y", "native"], ["z", "drawn"]]);
+    assert.deepStrictEqual(steps[7].rows, [{ component: "AssistantMessage", requestId: "z", state: "native", unanswered: "not asked: two rows of its component had no answer before any answer was accepted" }]);
+    assert.match(steps[8].notes.join("\n"), /scene rain: the Backdrop tree is not asked under --test/);
+    const w = items.find((i) => i.step === 9).rows.at(-1);
+    assert.deepStrictEqual([w.state, w.tree, w.props], ["native", { type: "engine", ref: 0 }, { text: "w" }]);
+    assert.ok(!items.some((i) => i.step === 4), "a skipped compaction adds no row and no item");
+    assert.ok(!steps[10].unsettled, "the settled record replaces the early one, in its place");
+    assert.strictEqual(stepLine(steps[3]), "step 3 classic.PostCompact (auto) in a: no visible effect");
+    assert.strictEqual(stepLine({ ...steps[1], refused: "x", unsettled: true }), "step 1 session.compact (manual) in a: band, theme; refused: x; unsettled");
+  });
+
+  test("draws a run that mounts nothing but fires a trigger, and refuses one that does neither", async () => {
+    const { testItems } = await load("preview.mjs");
+    const step = { n: 0, test: "t", trigger: "session.compact", effect: ["theme"] };
+    assert.deepStrictEqual(testItems({ items: [], steps: [step], stepItems: [{ n: 0, site: "theme" }], exit: 0, output: "" }), [{ n: 0, site: "theme" }]);
+    assert.deepStrictEqual(testItems({ items: [], steps: [{ ...step, effect: "none" }], stepItems: [], exit: 0, output: "" }), []);
+    assert.throws(() => testItems({ items: [], steps: [], stepItems: [], exit: 1, output: "(fail) t" }), /mounted no tree the preview draws and fired no trigger \(claude plugin test exited 1\):\n\(fail\) t/);
   });
 
   test("records the placement a redraw gives, so the tree draws at its last seat", async () => {
@@ -940,12 +1095,16 @@ console.log("hooks/view.test.tsx:\\n(fail) x");
 console.error(${JSON.stringify(mark({ test: "x", component: "AbovePrompt", surface: "desktop", tree: box("1") }))});
 console.error("noise");
 console.error(${JSON.stringify(mark({ test: "x", component: "Pane", surface: "mobile", tree: box("2") }))});
+console.log(${JSON.stringify(`MODKIT-STEP ${JSON.stringify({ step: 0, test: "x", trigger: "session.compact", detail: "manual", trees: [], themes: [{ op: "set", args: { colors: {} }, result: { isDrawn: true, requestId: "theme" } }] })}`)});
+console.log("MODKIT-STEP {");
 process.exit(1);
 `);
     const r = await runTestTrees({ testFile: path.join(mod, "hooks", "view.test.tsx"), command: [process.execPath, cli] });
     assert.deepStrictEqual([r.cli, r.exit, r.items.map((i) => i.site), r.skipped.map((s) => s.reason)], ["9.9.9 (stub)", 1, ["band"], ["surface mobile: the preview draws Desktop only"]]);
+    assert.deepStrictEqual([r.steps.map((s) => [s.trigger, s.effect]), r.stepItems.map((i) => [i.n, i.site])], [[["session.compact", ["theme"]]], [[1, "theme"]]]);
+    assert.match(r.warnings.join("\n"), /not a step record/);
     assert.match(r.output, /\(fail\) x/);
-    assert.doesNotMatch(r.output, /MODKIT-TREE/);
+    assert.doesNotMatch(r.output, /MODKIT-TREE|MODKIT-STEP/);
     const seen = JSON.parse(fs.readFileSync(log, "utf8"));
     assert.deepStrictEqual(seen.argv.slice(0, 2), ["plugin", "test"]);
     assert.deepStrictEqual(seen.files, ["hooks/view.test.tsx"]);
@@ -1066,11 +1225,18 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
     fs.writeFileSync(path.join(saveDir, "trees.json"), "{}");
     fs.mkdirSync(path.join(saveDir, "sub"));
     fs.writeFileSync(path.join(saveDir, "sub", "a.png"), "PNG");
-    const server = await startServer({ bundle: tmp(), input: { site: "band", tree: null, items: [{ n: 0, site: "band", tree: box("0") }, { n: 1, site: "rail", tree: box("1") }] }, saveDir });
+    const rows = [{ n: 0, component: "AssistantMessage", requestId: "r1", props: { text: "a" }, state: "drawn", tree: box("r") }];
+    const items = [{ n: 0, site: "band", tree: box("0") }, { n: 1, site: "rail", tree: box("1") }, { n: 2, step: 0, site: "transcript", tree: null, rows }, { n: 3, step: 1, site: "theme", tree: null, theme: null }, { n: 4, step: 1, site: "band", tree: box("4"), theme: { colors: { dark: {} } } }];
+    const server = await startServer({ bundle: tmp(), input: { site: "band", tree: null, theme: { colors: { light: {} } }, items }, saveDir });
     const { port } = server.address();
     try {
       const one = JSON.parse((await get(port, "/__input.json?item=1")).body);
-      assert.deepStrictEqual([one.site, one.tree.children[0], one.items], ["rail", "1", undefined]);
+      assert.deepStrictEqual([one.site, one.tree.children[0], one.items, one.theme], ["rail", "1", undefined, { colors: { light: {} } }]);
+      const transcript = JSON.parse((await get(port, "/__input.json?item=2")).body);
+      assert.deepStrictEqual([transcript.site, transcript.tree, transcript.rows, transcript.theme], ["transcript", null, rows, { colors: { light: {} } }]);
+      const cleared = JSON.parse((await get(port, "/__input.json?item=3")).body);
+      assert.deepStrictEqual([cleared.site, cleared.tree, cleared.theme, "rows" in cleared], ["theme", null, null, false]);
+      assert.deepStrictEqual(JSON.parse((await get(port, "/__input.json?item=4")).body).theme, { colors: { dark: {} } });
       const plain = JSON.parse((await get(port, "/__input.json")).body);
       assert.deepStrictEqual([plain.site, plain.tree, plain.items], ["band", null, undefined]);
       assert.strictEqual((await get(port, "/__out/contact-sheet.html")).body, "SHEET");
@@ -1093,6 +1259,36 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
     assert.match(html, /dark · timeout/);
     assert.match(html, /<li>Pane on terminal · z: surface terminal: the preview draws Desktop only<\/li>/);
     assert.match(html, /window\.__done = true/, "the capture waits for the sheet's load");
+    assert.doesNotMatch(html, /Steps/, "a run without steps has no Steps section");
+  });
+
+  test("the contact sheet lists each step in order, with its theme calls, rows, PNGs or no visible effect", async () => {
+    const { contactSheet } = await load("preview.mjs");
+    const files = (n) => ({ light: `tree-000${n}-light.png`, dark: `tree-000${n}-dark.png` });
+    const items = [
+      { n: 0, site: "band", component: "AbovePrompt", test: "t", files: files(0) },
+      { n: 1, step: 0, site: "theme", component: "Theme", test: "t", files: files(1) },
+      { n: 2, step: 1, site: "transcript", component: "transcript", test: "t", files: files(2) },
+    ];
+    const steps = [
+      { n: 0, test: "t", trigger: "session.compact", detail: "<auto> & co", items: [1], unchanged: ["band (AbovePrompt)"], themes: [{ op: "set", keys: ["colors"], result: { isDrawn: true, requestId: "theme" } }, { op: "clear", refused: "no implementation for theme.clear" }], rows: [], notes: [], effect: ["theme"] },
+      { n: 1, test: "t", trigger: "ui.render", detail: "AssistantMessage r1", items: [2], unchanged: [], themes: [], rows: [{ component: "AssistantMessage", requestId: "r1", state: "drawn" }], notes: [], effect: ["transcript"] },
+      { n: 2, test: "x & <y>", trigger: "turn.start", detail: null, items: [], unchanged: [], themes: [], rows: [], notes: ["the call had not settled when the test ended"], effect: "none", unsettled: true },
+    ];
+    const html = contactSheet({ test: "a.test.ts", desktop: "1.0", cli: "2.0", modes: ["light", "dark"], items, skipped: [], steps });
+    const at = (s) => html.indexOf(s);
+    assert.ok(at("0 · band (AbovePrompt)") < at(">Steps<") && at(">Steps<") < at("0 · session.compact") && at("0 · session.compact") < at("1 · ui.render") && at("1 · ui.render") < at("2 · turn.start"), "mounts first, then the steps in order");
+    assert.match(html, /0 · session\.compact \(&lt;auto&gt; &amp; co\) · t/);
+    assert.match(html, /2 · turn\.start · x &amp; &lt;y&gt;/);
+    assert.doesNotMatch(html, /<auto>|<y>/);
+    assert.match(html, /<li>theme\.set colors: answered \{&quot;isDrawn&quot;:true,&quot;requestId&quot;:&quot;theme&quot;\}<\/li>/);
+    assert.match(html, /<li>theme\.clear: refused: no implementation for theme\.clear<\/li>/);
+    assert.match(html, /<li>unchanged: band \(AbovePrompt\)<\/li>/);
+    assert.match(html, /<li>row AssistantMessage r1: drawn<\/li>/);
+    assert.match(html, /<h3>1 · theme<\/h3><div class="row"><figure><figcaption>light<\/figcaption><img src="tree-0001-light\.png"/);
+    assert.match(html, /<h3>2 · transcript<\/h3>/);
+    assert.match(html, /<li>the call had not settled when the test ended<\/li><li>no visible effect<\/li>/);
+    assert.strictEqual(html.match(/tree-0001-light\.png/g).length, 1, "a step's item is drawn under its step only");
   });
 
   test("a whole-document shot is taken in bands no taller than 4,096 px", async () => {

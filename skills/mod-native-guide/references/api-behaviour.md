@@ -75,9 +75,120 @@ Coverage: read in full D:1-99, 140-705, 760-890, 1230-1440, 1830-2395, 2900-3145
 - It mounts a component on a named surface (`terminal`, `desktop`, `vscode`, `mobile`) and acts by key. It exercises hooks and the returned description, "never a surface's paint" (D:49, 21723).
 - `press`, `input` and `select` resolve when the chain settles; work asleep on the mocked clock waits for the test to advance it (D:17385).
 - `FoundElement.text` is string children plus the prop a leaf draws as text; `ElementQuery` takes type, key, text (string means inclusion) and `in` (D:17494).
-- Mocks: clock, store, env, session. **None** for settings, theme, surfaces, viewport or pointer (D:17725-17779). So a test cannot exercise a theme, a width, a hover or the interface language.
+- Mocks: clock, store, env, session. **None** for settings, theme, surfaces, viewport or pointer (D:17725-17779). So a test cannot exercise a width, a hover or the interface language, nor see a theme painted. It does hear a mod's `$.theme.set` and `$.theme.clear` through its own `on('theme.set')` and `on('theme.clear')`, and must answer them, or the mod's call throws `no implementation for theme.set` (OBS 2.1.333).
 - Only `$.state`, `ui.render`, `$.ui.invalidate` and `session.append` exist beneath the plugin (D:18229).
 - The bundled example (`pane.test.tsx`): a pane mounted on all four surfaces, found by `{ type: 'Text', text: /Bash/ }` because a Text takes no `key`; a state of an old shape gives "No tool calls yet."
+
+### Firing a session trigger
+
+What the kit does, seen in `claude plugin test` runs on CLI 2.1.333 (OBS 2.1.333):
+
+- Nothing sits beneath the plugins. Each trigger the test raises needs a hook of the test's own that answers as the engine would, or the call fails with `no implementation for <event>`. `session.compact` needs at least one message, each with `toolUses`; `agent.spawn` needs `{ model }` or `{ deny }`.
+- The test registers its hooks before its first `$` call; `on` after it throws. One plain hook per event, or the load fails with `registered twice`; matcher hooks may join it, and the first registered runs outermost.
+- Loading the mod raises no trigger, not even `session.start`.
+- `$.turn.step(e)` returns a stream with no `result`, and its hooks run only as the test reads it.
+- `$.ui.render` returns the mod's tree. A row the mod passed on and a row whose props it rewrote both come back as the same `{ type: 'engine', ref: 1 }`, so a test cannot see a rewrite of props.
+- A mod's own `console.log` does not reach the test's output.
+
+The three tests below go with this mod, which shows the turn's state on the band, counts tool calls above each reply, and sets a cooler look after a compaction:
+
+```tsx
+export const register: Register = on => {
+  on('turn.start', async ($, e, next) => { await update($, status, () => 'Working'); return next(e) })
+  on('turn.complete', async ($, e, next) => {
+    await update($, status, () => `Done in ${Math.round(e.durationMs / 1000)} s`)
+    return next(e)
+  })
+  on('tool.call', async ($, e, next) => { await update($, tools, n => n + 1); return next(e) })
+  on('session.compact', async ($, e, next) => { await $.theme.set({ colors: theme }); return next(e) })
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e) => {
+    const { Box, Text } = $.ui.resolve(e)
+    return <Box><Text>{await read($, status)}</Text></Box>
+  })
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    const n = await read($, tools)
+    if (n === 0) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        <Text dimColor>{`${n} tool call${n === 1 ? '' : 's'}`}</Text>
+        {await next(e)}
+      </Box>
+    )
+  })
+}
+```
+
+`status` and `tools` are `atom`s, and `theme` comes from `makeColors`. Each test passed in `claude plugin test`, and each drew with `preview.mjs --test <file> --shots <dir>` (HARNESS 18.19841.1.0 with CLI 2.1.333).
+
+A mount: the band follows a turn. The preview draws the band after `turn.start` ("Working") and after `turn.complete` ("Done in 4 s").
+
+```tsx
+import { expect, test } from 'claude-code/testing'
+
+const BAND = {
+  plugin: 'my-mod',
+  surface: 'desktop',
+  component: 'AbovePrompt',
+  requestId: 'band',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 80, scroll: { offset: 0, bodyRows: 4 }, view: {} },
+} as const
+
+test('the band follows a turn', async ($, on) => {
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+
+  const band = await $.ui.mount(BAND)
+  await $.turn.start({ text: 'Rename the helper', turnId: 't1' })
+  expect((await band.find({ type: 'Text' }))?.text).toBe('Working')
+  await $.turn.complete({ answer: 'Renamed it.', durationMs: 4000, isAborted: false, turnId: 't1', reason: 'answer' })
+  expect((await band.find({ type: 'Text' }))?.text).toBe('Done in 4 s')
+  await band.unmount()
+})
+```
+
+A theme: a compaction changes the look. The preview draws the conversation specimen in the theme the mod set, with a note that Desktop draws its own compaction line.
+
+```tsx
+import { expect, test } from 'claude-code/testing'
+
+test('a compaction changes the look', async ($, on) => {
+  const looks: unknown[] = []
+  on('session.compact', (_, e) => ({ messages: e.messages }))
+  on('theme.set', (_, e) => {
+    looks.push(e)
+    return { value: { isDrawn: true, requestId: 'theme' } }
+  })
+
+  await $.session.compact({
+    trigger: 'manual',
+    instructions: 'keep the plan',
+    messages: [{ role: 'user', text: 'Plan the release', toolUses: [] }],
+  })
+  expect(looks).toEqual([expect.objectContaining({ colors: expect.any(Object) })])
+})
+```
+
+A transcript row: a reply after a tool call shows the count. The preview lists the `tool.call` step as `no visible effect`, and draws the `ui.render` step as a transcript column with the reply under "1 tool call".
+
+```tsx
+import { expect, test } from 'claude-code/testing'
+
+test('a reply after a tool call shows the count', async ($, on) => {
+  on('tool.call', () => ({ result: {} }))
+
+  await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  const tree = await $.ui.render({
+    surface: 'desktop',
+    component: 'AssistantMessage',
+    requestId: 'r1',
+    props: { text: 'All tests pass.', isFirstOfReply: true },
+  })
+  expect(JSON.stringify(tree)).toContain('1 tool call')
+})
+```
+
+The trigger table, with what Desktop delivers for each, is in `SKILL.md`, Triggers a test can fire.
 
 ## Promises worth a look on Desktop (none tested)
 

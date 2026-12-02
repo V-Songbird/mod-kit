@@ -79,11 +79,6 @@ function effectiveBgOf(el) {
   return chain.reduceRight((bg, fg) => blendOver(fg, bg), [0, 0, 0, 1])
 }
 
-/**
- * Desktop's ui_render wire check, run on the tree as a mod sends it. The installed Desktop's own validator decides what
- * it accepts (CODE 18.19841.1: whole-tree bounds, the tags it allows, per-node schema degradation); the size limits
- * counted here are the ones read in 6.28899.6, kept as figures and as the only check when no validator was found.
- */
 function withWireHandles(node) {
   if (!node || typeof node !== 'object') return node
   const needsPress = ['Button', 'Input', 'Select'].includes(node.type) && !node.press
@@ -108,6 +103,11 @@ function collectDegraded(orig, parsed, out = []) {
   return out
 }
 
+/**
+ * Desktop's ui_render wire check, run on the tree as a mod sends it. The installed Desktop's own validator decides what
+ * it accepts (CODE 18.19841.1: whole-tree bounds, the tags it allows, per-node schema degradation); the size limits
+ * counted here are the ones read in 6.28899.6, kept as figures and as the only check when no validator was found.
+ */
 function checkWireTree(tree, parseRender, fromCli) {
   const raw = JSON.stringify(tree)
   const stack = [{ value: tree, depth: 0, nesting: 0, isChild: true }]
@@ -126,28 +126,38 @@ function checkWireTree(tree, parseRender, fromCli) {
   const limitsOk = raw.length < 262144 && nodes < 2000 && maxDepth < 32 && maxNesting <= 66
   if (!parseRender) return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk }
   const candidate = fromCli ? tree : withWireHandles(tree)
-  // Desktop calls it with rewritten:true and hooked:true; 18.19841.1 reads neither beyond the schema's two booleans.
+  // Desktop calls it with rewritten:true and hooked:true. Confirmed only on 18.19841.1: it reads neither beyond the
+  // schema's two booleans; another build may.
   const checked = parseRender({ tree: candidate, props: {}, rewritten: true, hooked: true })
   const degraded = checked ? collectDegraded(candidate, checked.tree) : []
   return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk, accepted: checked !== null, degraded, parsedTree: checked?.tree ?? null }
 }
 
-/** The report's wire entry and the diagnostic for one check; `missing` is why no validator ran, or null when one did. */
+/** The report's wire entry and the diagnostics for one check; `missing` is why no validator ran, or null when one did. */
 function wireVerdict(wireInfo, missing) {
   const { chars, nodes, depth, nesting, limitsOk, accepted, degraded } = wireInfo
   const wire = missing ? { ...wireInfo, unavailable: missing } : wireInfo
   const counts = `${chars}/262144 chars, ${nodes}/2000 nodes, depth ${depth}/32, nesting ${nesting}/66`
-  let diag = null
+  const diags = []
   if (accepted === false && limitsOk) {
-    diag = { code: 'WIRE_TREE_REFUSED', severity: 'error', message: `Desktop's wire validator refused the whole tree, though it is within the 6.28899.6 size limits (${counts}); check for a div, span or b node (18.19841 refuses them), a node object used twice, a tree deeper than its own bound, or a node whose type or children are malformed; the site clears on screen` }
+    diags.push({ code: 'WIRE_TREE_REFUSED', severity: 'error', message: `Desktop's wire validator refused the whole tree, though it is within the 6.28899.6 size limits (${counts}); check for a div, span or b node (18.19841 refuses them), a node object used twice, a tree deeper than its own bound, or a node whose type or children are malformed; the site clears on screen` })
   } else if (!limitsOk) {
-    diag = accepted === true
+    diags.push(accepted === true
       ? { code: 'TREE_LIMIT_EXCEEDED', severity: 'warn', message: `The tree is past the whole-tree limits read in Desktop 6.28899.6 (${counts}); the installed Desktop's validator accepted it` }
-      : { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `Desktop refused the whole wire tree (${counts}); the site clears on screen` }
-  } else if (degraded?.length) {
-    diag = { code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check required props such as non-empty Svg alt, key or <=500 Select options)`, degraded }
+      : accepted === false
+        ? { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `Desktop refused the whole wire tree (${counts}); the site clears on screen` }
+        : { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `The tree is past the whole-tree limits read in Desktop 6.28899.6 (${counts}); no validator ran, so only the 6.28899.6 limits were counted, and whether the installed Desktop draws it is unknown` })
   }
-  return { wire, diag }
+  if (accepted === true && degraded?.length) {
+    diags.push({ code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check required props such as non-empty Svg alt, key or <=500 Select options)`, degraded })
+  }
+  return { wire, diags }
+}
+
+/** The tree the site draws: none when the validator refused it, as Desktop clears the site; else what it handed back. */
+function treeToDraw(rawTree, checked) {
+  if (checked.accepted === false) return null
+  return checked.parsedTree ?? rawTree
 }
 
 const measure = (sr) => {
@@ -527,16 +537,19 @@ try {
   }
 
   // Site mounting: theme specimen when --site theme has no mod tree; otherwise Pane, rail, band, footer or transcript row.
+  const wireMissing = WireMod?.__parseRender ? null : (info.wireMissing ?? 'the wire copy exports no __parseRender')
   if (input.site === 'theme' && !input.tree) {
+    if (wireMissing) report.wire = { unavailable: wireMissing }
     const specimen = buildThemeSpecimen(column)
     regionRef = specimen
   } else {
     const rawTree = input.tree ?? sample
-    const { parsedTree, ...wireInfo } = checkWireTree(rawTree, WireMod?.__parseRender, input.wireSource === 'cli')
-    const verdict = wireVerdict(wireInfo, WireMod ? null : info.wireMissing)
+    const checked = checkWireTree(rawTree, WireMod?.__parseRender, input.wireSource === 'cli')
+    const { parsedTree, ...wireInfo } = checked
+    const verdict = wireVerdict(wireInfo, wireMissing)
     report.wire = verdict.wire
-    if (verdict.diag) baseDiags.push(verdict.diag)
-    const tree = parsedTree ?? rawTree
+    baseDiags.push(...verdict.diags)
+    const tree = treeToDraw(rawTree, checked)
 
     const site = input.site
     const isBand = site === 'band', isRail = site === 'rail', isFooter = site === 'footer', isRow = site === 'message' || site === 'tool'
@@ -566,7 +579,8 @@ try {
     const surfaceCss = isBand ? E('bandCss') : isFooter ? (E('footerCss') ?? '') : ''
     const shaper = isBand ? E('bandShaper') : isFooter ? (E('footerShaper') ?? E('defaultShaper')) : E('defaultShaper')
     E('attach')(host, surfaceCss)
-    leavesRef = E('build')(host, shaper(tree), { handlers, clients: null, liftsHoverCards: liftsRef })
+    leavesRef = tree ? E('build')(host, shaper(tree), { handlers, clients: null, liftsHoverCards: liftsRef }) : []
+    if (!tree) report.drawn = 'nothing: Desktop\'s wire validator refused the tree, so the site is empty'
     hostRef = host; regionRef = region
   }
 

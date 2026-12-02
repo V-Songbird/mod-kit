@@ -531,36 +531,64 @@ describe("wire verdict", () => {
     const bad = (n) => typeof n === "object" && n !== null && (["div", "span", "b"].includes(n.type) || (n.children ?? []).some(bad));
     return bad(arg.tree) ? null : { tree: arg.tree };
   };
-  const { checkWireTree, wireVerdict } = new Function(`${["withWireHandles", "collectDegraded", "checkWireTree", "wireVerdict"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { checkWireTree, wireVerdict }`)();
+  const { checkWireTree, wireVerdict, treeToDraw } = new Function(`${["withWireHandles", "collectDegraded", "checkWireTree", "wireVerdict", "treeToDraw"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { checkWireTree, wireVerdict, treeToDraw }`)();
   const verdict = (tree, validator, missing = null) => { const { parsedTree, ...info } = checkWireTree(tree, validator, true); return wireVerdict(info, missing); };
   const wide = { type: "Box", props: {}, children: Array.from({ length: 2001 }, () => "x") };
+  // Hands the tree back with each Svg whose alt is empty degraded to a fragment, as the 18.19841 schema does.
+  const degradesBareSvg = (arg) => ({ tree: { ...arg.tree, children: arg.tree.children.map((c) => (c?.type === "Svg" && !c.props?.alt?.trim() ? { type: "fragment" } : c)) } });
 
   test("a small tree the validator refuses is WIRE_TREE_REFUSED, not TREE_LIMIT_EXCEEDED", () => {
-    const { wire, diag } = verdict({ type: "Box", props: {}, children: [{ type: "span", props: {}, children: ["x"] }] }, refusesTags);
-    assert.deepStrictEqual([diag.code, diag.severity, wire.limitsOk, wire.accepted, "unavailable" in wire], ["WIRE_TREE_REFUSED", "error", true, false, false]);
-    assert.match(diag.message, /div, span or b node/);
+    const { wire, diags } = verdict({ type: "Box", props: {}, children: [{ type: "span", props: {}, children: ["x"] }] }, refusesTags);
+    assert.deepStrictEqual([diags.map((d) => d.code), diags[0].severity, wire.limitsOk, wire.accepted, "unavailable" in wire], [["WIRE_TREE_REFUSED"], "error", true, false, false]);
+    assert.match(diags[0].message, /div, span or b node/);
   });
 
   test("a tree past the 6.28899.6 limits is TREE_LIMIT_EXCEEDED: an error when refused or unchecked, a warning when the validator accepts it", () => {
-    assert.deepStrictEqual([verdict(wide, () => null).diag.code, verdict(wide, () => null).diag.severity], ["TREE_LIMIT_EXCEEDED", "error"]);
-    assert.deepStrictEqual([verdict(wide, undefined).diag.code, verdict(wide, undefined).diag.severity], ["TREE_LIMIT_EXCEEDED", "error"]);
-    const accepted = verdict(wide, refusesTags).diag;
-    assert.deepStrictEqual([accepted.code, accepted.severity], ["TREE_LIMIT_EXCEEDED", "warn"]);
-    assert.match(accepted.message, /accepted it/);
+    const refused = verdict(wide, () => null).diags;
+    assert.deepStrictEqual(refused.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "error"]]);
+    assert.match(refused[0].message, /Desktop refused the whole wire tree/);
+    const unchecked = verdict(wide, undefined, "no validator").diags;
+    assert.deepStrictEqual(unchecked.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "error"]]);
+    assert.match(unchecked[0].message, /only the 6\.28899\.6 limits were counted/);
+    assert.doesNotMatch(unchecked[0].message, /Desktop refused|site clears/);
+    const accepted = verdict(wide, refusesTags).diags;
+    assert.deepStrictEqual(accepted.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "warn"]]);
+    assert.match(accepted[0].message, /accepted it/);
+  });
+
+  test("an oversized tree the validator accepts also reports the node it degraded", () => {
+    const tree = { type: "Box", props: {}, children: [...wide.children, { type: "Svg", props: { key: "s", source: "<svg/>", alt: "" } }] };
+    const { diags } = verdict(tree, degradesBareSvg);
+    assert.deepStrictEqual(diags.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "warn"], ["WIRE_NODE_DEGRADED", "warn"]]);
+    assert.deepStrictEqual(diags[1].degraded, [{ type: "Svg", key: "s" }]);
   });
 
   test("an accepted tree within the limits has no diagnostic; a degraded node is WIRE_NODE_DEGRADED", () => {
-    assert.strictEqual(verdict({ type: "Box", props: {}, children: ["x"] }, refusesTags).diag, null);
+    assert.deepStrictEqual(verdict({ type: "Box", props: {}, children: ["x"] }, refusesTags).diags, []);
     const degrade = (arg) => ({ tree: { type: "Box", children: [{ type: "fragment" }] } });
-    const { diag } = verdict({ type: "Box", props: {}, children: [{ type: "Svg", props: { key: "k" } }] }, degrade);
-    assert.deepStrictEqual([diag.code, diag.degraded], ["WIRE_NODE_DEGRADED", [{ type: "Svg", key: "k" }]]);
+    const { diags } = verdict({ type: "Box", props: {}, children: [{ type: "Svg", props: { key: "k" } }] }, degrade);
+    assert.deepStrictEqual(diags.map((d) => [d.code, d.degraded]), [["WIRE_NODE_DEGRADED", [{ type: "Svg", key: "k" }]]]);
   });
 
   test("with no validator the report records why, and the check passes a small tree", () => {
     const why = 'anchor "parseRender" not found in wire.js';
-    const { wire, diag } = verdict({ type: "Box", props: {}, children: ["x"] }, undefined, why);
-    assert.deepStrictEqual([wire.unavailable, diag], [why, null]);
+    const { wire, diags } = verdict({ type: "Box", props: {}, children: ["x"] }, undefined, why);
+    assert.deepStrictEqual([wire.unavailable, diags], [why, []]);
     assert.strictEqual(JSON.parse(JSON.stringify(wire)).unavailable, why, "the saved report keeps it");
+  });
+
+  test("draws nothing for a tree the validator refused, the parsed tree when it accepted, and the input with no validator", () => {
+    const small = { type: "Box", props: {}, children: [{ type: "span", props: {}, children: ["x"] }] };
+    assert.strictEqual(treeToDraw(small, checkWireTree(small, refusesTags, true)), null);
+    assert.strictEqual(treeToDraw(wide, checkWireTree(wide, () => null, true)), null);
+    assert.strictEqual(treeToDraw(wide, checkWireTree(wide, undefined, true)), wide);
+    const ok = { type: "Box", props: {}, children: [{ type: "Svg", props: { key: "s", alt: "" } }] };
+    assert.deepStrictEqual(treeToDraw(ok, checkWireTree(ok, degradesBareSvg, true)), { type: "Box", props: {}, children: [{ type: "fragment" }] });
+  });
+
+  test("the page reads the validator's absence from the wire copy's export, and says so on the theme-only path", () => {
+    assert.match(pageSource, /const wireMissing = WireMod\?\.__parseRender \? null : /);
+    assert.match(pageSource, /if \(wireMissing\) report\.wire = \{ unavailable: wireMissing \}/);
   });
 
   test("calls the validator as Desktop does: rewritten and hooked, no props", () => {

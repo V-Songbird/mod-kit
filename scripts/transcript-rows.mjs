@@ -2,6 +2,11 @@
 // Counts the row kinds in a session JSONL, in total and per turn. It applies no mod rules.
 //   node transcript-rows.mjs <session.jsonl> [--json]
 // A turn starts at a user prompt; rows before the first prompt fall in turn 0.
+// Engine-written user records are no prompt: a compaction summary (its boundary draws the one compaction row),
+// an interrupt notice, command output, and text sent beside a tool_result.
+// A tool group is two or more tool calls in a run. Thinking with no text keeps the run (CODE Desktop 18.19841: the
+// row builder drops it). Thinking with text ends the run here; on 18.19841 only a narration does, and other
+// thinking text joins the next tool (CODE, UNVERIFIED on screen), which this script cannot tell apart.
 // Read-only: it writes nothing and prints counts, never transcript text.
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -19,6 +24,12 @@ const bump = (table, key) => { table[key] = (table[key] || 0) + 1 }
 
 /** The thinking key of a record: the value of its top-level `thinkingDisplay`, or "unset" when absent. */
 const thinkingKey = r => `thinking:${typeof r.thinkingDisplay === 'string' ? r.thinkingDisplay : 'unset'}`
+
+const INTERRUPT = /^\s*\[Request interrupted by user/
+const OUTPUT = /^\s*(?:<(local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>[\s\S]*?<\/\1>\s*)+$/
+
+/** Why a user record with this text is engine-written, or undefined for a prompt. */
+const engineText = text => INTERRUPT.test(text) ? 'user:interrupt' : OUTPUT.test(text) ? 'user:commandOutput' : undefined
 
 /** Counts the rows of a transcript given as JSONL text. */
 export function inventory(text) {
@@ -52,14 +63,16 @@ export function inventory(text) {
       else bump(skipped, `system:${sub || 'unknown'}`)
     } else if (r.type === 'user') {
       const content = r.message?.content
-      if (r.isCompactSummary === true) { count('compaction'); continue }
-      const blocks = typeof content === 'string' ? [{ type: 'text' }] : Array.isArray(content) ? content : []
+      if (r.isCompactSummary === true) { bump(skipped, 'user:compactSummary'); continue }
+      const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
       const results = blocks.filter(b => b?.type === 'tool_result')
       for (let i = 0; i < results.length; i++) count('toolResult')
-      if (r.isMeta !== true && blocks.some(b => b?.type !== 'tool_result')) {
-        open()
-        count('userPrompt')
-      }
+      if (r.isMeta === true || !blocks.some(b => b?.type !== 'tool_result')) continue
+      const text = blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
+      const engine = results.length ? 'user:textBesideToolResult' : blocks.every(b => b?.type === 'text') ? engineText(text) : undefined
+      if (engine) { bump(skipped, engine); continue }
+      open()
+      count('userPrompt')
     } else if (r.type === 'assistant') {
       const blocks = Array.isArray(r.message?.content) ? r.message.content : []
       for (const b of blocks) {
@@ -68,7 +81,8 @@ export function inventory(text) {
           if (++run === 2) count('toolGroup')
           continue
         }
-        run = 0
+        const hidden = b?.type === 'redacted_thinking' || (b?.type === 'thinking' && !String(b.thinking ?? '').trim())
+        if (!hidden) run = 0
         if (b?.type === 'text') count('text')
         else if (b?.type === 'thinking') count(thinkingKey(r))
         else if (b?.type === 'server_tool_use') count('serverToolUse')

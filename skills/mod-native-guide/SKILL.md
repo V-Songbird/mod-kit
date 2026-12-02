@@ -267,6 +267,49 @@ Then check by hand what no check reads:
 
 A look is verified only by a screenshot of the real surface: Desktop light, Desktop dark, terminal. The test kit never draws a `Client`, drops Svg and Text keys, and cannot see spacing. Say plainly which of the three was not seen. The `mod-auditor` agent of this plugin runs this list over a mod's source and reports; it never edits.
 
+### Live check in the app
+
+Only the person can run this, since computer use cannot drive Claude's window. Give them these steps whole, and ask for each shot by its surface.
+
+1. **Load the mod from its folder.** In a terminal: `claude --plugin-dir <mod folder>`. In a session Desktop starts, put the folder's absolute path in `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`, then start a new session (DOC, `reference.md` 2.1.332). To record payloads in the same run, add the probe mod's folder the same way (Probe mod, above).
+2. **Reload after each edit.** Run `/reload-plugins` in the session (OBS 2.1.330 for a mod loaded from a folder; Desktop 18.19841 lists the command, CODE; that it re-reads a `CLAUDE_CODE_PLUGIN_DIRS` folder in a Desktop session is UNVERIFIED). A Desktop session watches a `CLAUDE_CODE_PLUGIN_DIRS` folder only when `CLAUDE_CODE_PLUGIN_DIR_WATCH=1` is set the same way (DOC 2.1.332), so reload by hand unless that is set.
+3. **Make the rows come.** A transcript row draws only when its event happens. Paste the prompt below that raises it.
+4. **Capture the surface the mod draws on, and nothing else.** A shot of the terminal, the wrong pane or the whole window proves nothing about a site (INF, from records of live checks whose first captures showed the terminal or a pane instead of the chat).
+
+| Site | Capture |
+|---|---|
+| Transcript row (`AssistantMessage`, `ToolUse`) | The chat column, scrolled so the row and the reply or tool call it sits under both show |
+| `Pane`, dock seat | The pane's tile beside the chat, its title row included |
+| `Pane`, rail seat | The pane's section in the session panel on the right |
+| `AbovePrompt` band | The band above the composer, with the composer's top edge |
+| `SessionMode` footer chip | The composer's footer with the chip and the model name beside it, the chip on and off |
+| Hover card | The same surface with the pointer on the anchor and the card open |
+
+5. **Take each shot twice**, once with Desktop's appearance in light and once in dark, and once more in the terminal when the mod draws there.
+6. **Record what was not seen**: a site, a mode or a surface with no shot stays UNVERIFIED.
+
+Paste-ready prompts. Each names its tool, because a prompt that only asked for "a workflow" ran three Agent calls and no Workflow (INF, from records of a live check). That these three prompts raise their tool on every build is UNVERIFIED: check the `ToolUse` row each one should draw before reading the capture.
+
+A subagent (`agent.spawn`, the Agent tool's `ToolUse` row; Agent tool input, DOC 2.1.332 types):
+
+```text
+Use the Agent tool once to start one Explore subagent. Its task: list the top-level files of this folder and stop. Wait for it, then reply with its answer in one line. Do not use any other tool.
+```
+
+A Workflow run (`agent.spawn` with `workflow`, the "Running workflow" row; Workflow tool input, DOC 2.1.332 types; row label CODE 18.19841):
+
+```text
+Call the Workflow tool now, not the Agent tool. Pass it a script whose meta names the workflow "live-check" with one phase, "Check", and whose body runs two agent() calls in that phase, each told to reply with one word and stop. When the run ends, reply with its run id and both answers.
+```
+
+A child session (`start_session`, Desktop's Code tab only; CODE 18.19841, `references/agents-and-sessions.md`):
+
+```text
+Call the start_session tool once to start a child session titled "Live check child" with the prompt "Reply with one word and stop." Then reply with the tool's text exactly.
+```
+
+Without a press on a mod's button just before, `start_session` shows a card instead of starting the session (CODE 18.19841): ask the person to start it from the card. What each payload holds, and the probe's reader for it: Probe mod, above, and `references/agents-and-sessions.md`.
+
 ## Reference files
 
 | File | Read it when |

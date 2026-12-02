@@ -63,7 +63,7 @@ For a new control, layout or theme look nobody has approved, show three mockups 
 | One word that opens or toggles the mod | `SessionMode` footer chip | One plain Button after the engine's tree |
 | A fact that outlives a turn, no interaction | `$.ui.status` | Host prefixes the plugin name |
 | Outcome of an action | `$.ui.toast` | Host prefixes the plugin name; never the only place a result lands |
-| Content attached to a reply or tool call | transcript row (`AssistantMessage`, `ToolUse`) | Compose with `next(e)`; quiet until there is a result |
+| Content attached to a reply or tool call | transcript row (`AssistantMessage`, `ToolUse`) | Compose with `next(e)`; quiet until there is a result. Not every row is asked (narrations, hook notices, queued and compaction rows never are): `references/mounts-and-transcript.md` section 2a |
 | Suggest text for the composer | Buttons that call `$.prompt.fill` | `$.prompt.suggest` answered "shown" and drew nothing on 4.16336; 5.11492 paints it, unseen |
 | The whole session's colors, backdrop, sound, message style | `$.theme.set` | See Themes below; one theme per session, whichever mod set it |
 
@@ -261,7 +261,7 @@ A look is verified only by a screenshot of the real surface: Desktop light, Desk
 | `references/composer-and-pr.md` | attachment chips, queued messages, the slash popup, PR chips and rows, key caps |
 | `references/engine-behaviour.md` | when a site is re-asked, tree limits, hover-card and focus behaviour, `hotkey`, the Select popup, `prompt.suggest` and `prompt.fill` |
 | `references/api-behaviour.md` | what the types promise about events, state and reload, meter data, limits, language, and what the test kit cannot prove |
-| `references/mounts-and-transcript.md` | where the engine is mounted, how transcript rows are framed, withheld and refused |
+| `references/mounts-and-transcript.md` | where the engine is mounted, how transcript rows are framed, withheld and refused, which transcript rows reach a mod (section 2a) and what an empty answer does to a tool header and a tool group |
 | `references/terminal.md` | the terminal side: elements, themes, framing, the CLI's own glyph and hint conventions |
 | `references/recipes.md` | you build a meter, tooltip, section, row, card, toggle, field, footer chip, empty state |
 | `references/traps.md` | something does not draw as the types promise, or before choosing an approach |

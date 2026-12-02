@@ -83,6 +83,54 @@ CODE: transcript text hooks `coworkShownText.prompt/reply` and `epitaxy ... prom
 
 NOT SETTLED: how often a drawn row redraws beyond "when the ask key changes" (the cache/redraw policy is inside the row drawing component, engine unit ~1295+, which I did not read in full); wrapper margins relative to native blocks other than the `-my-pad-xs` rule above; the "budget numbers" (rows/height budget) for transcript rows besides `70vh` and the 5 s withhold timer. A helper (engine) converts a pixel size to cells as max(1, floor(size/cell)); the viewport probe uses it (Cowork unit 99).
 
+## 2a. Which transcript rows reach a mod (Desktop 18.19841.1.0)
+
+Every claim in this section is CODE: read in the renderer bundle of Desktop 18.19841.1.0 and in the 2.1.332 engine types (DOC where it says so), and not seen on screen. The Code tab is meant unless a line names Cowork. It replaces nothing above; where section 2 differs, this section holds for 18.19841.
+
+"Asked" means the host sends a `ui.render` event for the row, so a hook can answer. The closed set of components the 18.19841 mounts ask on a transcript or its edges is: `AssistantMessage`, `UserMessage`, `CommandOutput`, `ToolUse`, `ToolResult`, `ToolGroup`, `AskUserQuestion`, `Placed` and `AgentRow`, with `Spinner`, `Pane`, `AbovePrompt`, `BesidePrompt`, `SessionMode`, `PromptHint`, `ContextMenu` and `Theme` outside the transcript. The bundle also asks a `CommandRow` that the 2.1.332 types do not list in `RenderComponent`; it was not traced.
+
+| Row kind | Asked as | Rewrite on 18.19841 |
+|---|---|---|
+| Assistant text | `AssistantMessage`, props `text` and `isFirstOfReply` only | text rewrite or own tree, since the spec has no `onlyRewrites` |
+| Slash-command output (a text row with a command run) | `CommandOutput` | `onlyRewrites` |
+| Tool header | `ToolUse`; a coalesced run is asked once per call | `name`, `input` (when valid) and string `output`, or own tree |
+| Tool result under a standalone header | `ToolResult`, only once the call is not running and has output | `onlyRewrites` |
+| Tool group | `ToolGroup`, as a footer after the native group line | own tree only |
+| User prompt | `UserMessage` | text rewrite or own tree; the spec has no `onlyRewrites` here |
+| Hook notice row (item kind `hook_notice`) | never asked | none |
+| Queued command (a send whose delivery state is "queued") | never asked while queued; asked as `UserMessage` once delivered | none while queued |
+| Narration (item kind `narration_summary`) | never asked | none |
+| Compaction line (item kind `compacted`) | never asked | none |
+
+NOT FOUND: any ask for the hook notice, queued, narration or compaction rows. Searched: every bundle chunk that builds a `surface: "desktop"` input (the Code-tab mounts, the Cowork mounts, the engine chunk and the shared answer store, the only ones that do), where the component literals are the list above; the transcript row switch, which turns `hook_notice` into a notice row, `compacted` into a compaction row and `narration_summary` into a plain text row, none of them through an engine mount; and `RenderComponent` in the 2.1.332 types, which has no component for any of the four. Thinking rows are not asked either.
+
+### Assistant text
+
+CODE: asked for a text item with non-empty text that is not channel-backed, not a client-sent id, not a spoken-aloud id and has no host stamp. Desktop sends `text` and `isFirstOfReply` and never sets the engine type's `isSummary`, so a hook cannot tell a summary row from a reply (the type says it is set where the surface says; Desktop does not, DOC against CODE).
+
+### Narration
+
+CODE: a thinking block counts as narration when its signature, a protobuf field, decodes to the word `narration`; both the finished-message builder and the streaming builder use that test and build a `narration_summary` item from it. The row model turns that item into a markdown text row flagged `narrationSummary`. The text row component asks the engine only for a row that is a text item, outside the detail placement and not flagged `narrationSummary`, so a narration row is drawn natively and no hook sees it. The Code tab's default grouping policy has `foldNarration: "never"`, so no narration is folded into a step that the `NarrationRowFrame` slot would ask as `AssistantMessage`; a registered policy can replace the default (not traced). Cowork asks only blocks whose type is `text` and not hook-notice text, and a thinking block is neither; whether Cowork draws a narration from a thinking block was not traced.
+
+On 6.28899 the same result came from a code read (2026-11-30); on 18.19841 it holds again by the checks above. Any fold rule built on what a mod receives must count text rows only and must not expect narrations; a replay that counts only text blocks does not see them either, so check the screen for loose rows that no hook answered.
+
+### What an empty answer does
+
+An empty answer here means a tree with no `engine` node (no `next(e)` inside it) and no ink: a `Box` with no children, or an empty string. It is not a pass: an answer that is exactly `next(e)` unchanged is an `engine` node with reference 0, which Desktop counts as not answered, so the native row stays.
+
+- **ToolUse.** CODE: any answer that is not a pass counts as drawn. Once a drawn answer exists and every call of the row is answered, the native row is no longer rendered. Its only way back is the engine slot: the host renders the native row (with rewritten props) into the slot where the tree places an `engine` node, and a tree with none gives the slot null, so nothing draws it. An empty `Box` therefore removes the native tool header. It leaves the cell's `section` and an unhidden empty frame in the layout; its pixel height was not measured (UNVERIFIED). A coalesced run keeps its native rows until at least one call has drawn and every call has answered, then stays hidden. A row that is running, awaiting approval or a question is not asked.
+- **ToolUse and the result.** CODE: when the answer holds no `engine` node and the call is finished, the host also mounts a hosted slot for the call's `ToolResult` ask under it, hidden unless that answer has ink. Whether the native result block is part of the removed native row was not traced.
+- **ToolGroup.** CODE: the drawing is a footer, rendered after the group's own line, which is drawn whatever the answer is. The footer's frame is hidden unless the tree has ink (a `Button`, `Input`, `Select`, `Svg`, `Client`, `Code`, non-empty `Markdown` or text, or a styled `Box`); an `engine` node counts as no ink. An empty answer draws nothing and leaves the native group line in place. The footer returns nothing for an expanded group or one whose calls cannot be converted. NOT SETTLED: which group shapes reach the branch that asks `ToolGroup`; the footer has separate branches by the mix of steps, and a group of calls of one kind with other steps asks a framed `ToolUse` row instead. The group props are built with `isExpanded: false`, and Desktop applies no rewritten prop, so only the tree matters.
+- **AssistantMessage.** CODE: an empty tree with no `engine` node is drawn instead of the native row (the native row is not rendered), in a frame with no content. The frame is hidden only when a tree that does hold an `engine` node has no ink (`frameInkOnly`, set on folded text and on `ToolResult`).
+
+### Switch for narrations
+
+NOT FOUND: the setting that makes the engine write a narration signature. The name `CLAUDE_CODE_THINKING_DISPLAY_UPDATES` appears in neither the 18.19841 bundle nor the 2.1.332 types, and no engine source was read, so this page does not name a switch. UNVERIFIED: which engine setting turns a thinking block into a narration.
+
+### Live probe (not run)
+
+UNVERIFIED, for the owner on 18.19841 with a mod that answers `ToolUse` with an empty `Box` and `ToolGroup` with an empty `Box`: run any tool and look for a header; run a mixed set of tool calls and look for the native group line; run a turn that produces narrations and look whether a hook for `AssistantMessage` logs their ids (the ids of narration rows end in `-ns` and a number). Record the screenshot and the build.
+
 ## 3. PromptHint, prompt.suggest, prompt.edit, ui.ask, ui.notify, ui.selection, ui.view
 
 NOT FOUND: the literal strings `prompt.suggest`, `ui.ask`, `ui.notify`, `ui.selection`, `ui.view` anywhere in v1/*.js (grep -l, zero hits). That is about the literal API names only: the Desktop side uses component and host names instead, listed below. How the suggestion is painted, left "not settled" in the table, was read later and is in `engine-behaviour.md` section 1, which wins where the two differ.

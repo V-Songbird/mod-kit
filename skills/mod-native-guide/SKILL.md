@@ -262,6 +262,7 @@ A look is verified only by a screenshot of the real surface: Desktop light, Desk
 | `references/engine-behaviour.md` | when a site is re-asked, tree limits, hover-card and focus behaviour, `hotkey`, the Select popup, `prompt.suggest` and `prompt.fill` |
 | `references/api-behaviour.md` | what the types promise about events, state and reload, meter data, limits, language, and what the test kit cannot prove |
 | `references/mounts-and-transcript.md` | where the engine is mounted, how transcript rows are framed, withheld and refused, which transcript rows reach a mod (section 2a) and what an empty answer does to a tool header and a tool group |
+| `references/agents-and-sessions.md` | you track subagents, Workflow runs or other sessions: trimmed payloads of `agent.spawn`, `$.agent.list()`, a peer's `session.receive`, the Workflow result and its `journal.jsonl`, an agent that answers only through StructuredOutput, and the `start_session` result text |
 | `references/terminal.md` | the terminal side: elements, themes, framing, the CLI's own glyph and hint conventions |
 | `references/recipes.md` | you build a meter, tooltip, section, row, card, toggle, field, footer chip, empty state |
 | `references/traps.md` | something does not draw as the types promise, or before choosing an approach |

@@ -727,13 +727,13 @@ export function test(name, a, b) { tests.push({ title: [...prefix, name].join(' 
 export const expect = () => {}
 setTimeout(async () => {
   for (const t of tests) {
-    let n = 0
-    const handle = (target) => { const k = n++; return Object.freeze({ surface: target.surface, drawn: async () => { if (target.props.refuse) throw new Error('no Text here'); return { type: 'Box', props: { k }, children: [target.component] } }, unmount: async () => {} }) }
+    let n = 0, ended = false
+    const handle = (target) => { const k = n++; return Object.freeze({ surface: target.surface, drawn: async () => { if (ended) throw new Error('this test has ended'); if (target.props.refuse) throw new Error('no Text here'); return { type: 'Box', props: { k }, children: [target.component] } }, unmount: async () => {} }) }
     const $ = Object.freeze({ ui: Object.freeze({ mount: async (target) => { if (target.props.reject) throw new Error('cannot draw'); return handle(target) }, press: async () => 'pressed' }), turn: Object.freeze({ start: async () => 'started' }) })
     console.log('RUN ' + t.title + ' ' + JSON.stringify(t.opts))
     const ms = t.opts?.timeoutMs ?? 5000
     let timer
-    try { await Promise.race([t.body($, 'on'), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timed out after ' + ms + ' ms')), ms) })]); console.log('PASS ' + t.title) } catch (e) { console.log('FAIL ' + t.title + ': ' + e.message) } finally { clearTimeout(timer) }
+    try { await Promise.race([t.body($, 'on'), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timed out after ' + ms + ' ms')), ms) })]); console.log('PASS ' + t.title) } catch (e) { console.log('FAIL ' + t.title + ': ' + e.message) } finally { clearTimeout(timer); ended = true }
   }
 }, 0)
 `);
@@ -755,6 +755,10 @@ it('hangs past its limit', { timeoutMs: 700 }, async ($) => {
   await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'AbovePrompt', props: {} })
   await new Promise(() => {})
 })
+it('settles after its limit', { timeoutMs: 700 }, async ($) => {
+  await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'SessionMode', props: {} })
+  await new Promise((ok) => setTimeout(ok, 1000))
+})
 `));
     const out = cp.execFileSync(process.execPath, [file], { encoding: "utf8" });
     const lines = out.trim().split(/\r?\n/).map((l) => (l.startsWith("MODKIT-TREE ") ? JSON.parse(l.slice(12)) : l));
@@ -775,9 +779,13 @@ it('hangs past its limit', { timeoutMs: 700 }, async ($) => {
       rec(4, "hangs past its limit", "AbovePrompt", "desktop", { open: true }),
       rec(4, "hangs past its limit", "AbovePrompt", "desktop", { tree: { type: "Box", props: { k: 0 }, children: ["AbovePrompt"] }, early: true }),
       "FAIL hangs past its limit: timed out after 700 ms",
+      'RUN settles after its limit {"timeoutMs":700}',
+      rec(5, "settles after its limit", "SessionMode", "desktop", { open: true }),
+      rec(5, "settles after its limit", "SessionMode", "desktop", { tree: { type: "Box", props: { k: 0 }, children: ["SessionMode"] }, early: true }),
+      "FAIL settles after its limit: timed out after 700 ms",
     ]);
     const { items, skipped } = parseTestTrees(out);
-    assert.deepStrictEqual(items.map((i) => [i.n, i.site, i.test, i.early ?? false]), [[0, "rail", "group > two mounts", false], [1, "band", "hangs past its limit", true]]);
+    assert.deepStrictEqual(items.map((i) => [i.n, i.site, i.test, i.early ?? false]), [[0, "rail", "group > two mounts", false], [1, "band", "hangs past its limit", true], [2, "footer", "settles after its limit", true]]);
     assert.deepStrictEqual(skipped.map((s) => s.reason), ["surface terminal: the preview draws Desktop only", "refused: no Text here", "refused: cannot draw"]);
   });
 

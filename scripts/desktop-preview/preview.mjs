@@ -525,7 +525,8 @@ const TREE_MARK = 'MODKIT-TREE '
 // calls `test`. The test's `$` is handed on as an object whose prototype is the engine's own `$` (which is frozen),
 // with only `ui.mount` replaced. Each mount prints an `open` record, then its tree once, at unmount or when the test
 // body ends; 500 ms before the test's time limit each mount still open prints an `early` tree, so a test the kit
-// stops at its limit still leaves one. Records share the mount's `id`.
+// stops at its limit still leaves one; a later read that fails, as one after the kit ended the test does, leaves the
+// early tree standing. Records share the mount's `id`.
 const PRELUDE = (testName, describeName) => `
 function __kitState() { return __kitState.s || (__kitState.s = { stack: [], n: 0 }) }
 function __kitEmit(rec) { console.log(${JSON.stringify(TREE_MARK)} + JSON.stringify(rec)) }
@@ -534,8 +535,9 @@ async function __kitFlush(m, early) {
   if (m.done) return
   if (!early) m.done = true
   let tree
-  try { tree = await m.h.drawn() } catch (e) { if (!early) __kitEmit({ ...m.meta, refused: __kitWhy(e) }); return }
+  try { tree = await m.h.drawn() } catch (e) { if (!early && !m.early) __kitEmit({ ...m.meta, refused: __kitWhy(e) }); return }
   if (early && m.done) return
+  if (early) m.early = true
   __kitEmit({ ...m.meta, tree, ...(early && { early: true }) })
 }
 function __kitEngine($, title, open) {

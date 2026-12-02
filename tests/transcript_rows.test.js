@@ -219,7 +219,8 @@ test("opens a turn and ends a tool run at a delivered queued send, and not at on
   assert.strictEqual(delivered.totals.queuedCommand, 1);
   assert.strictEqual(delivered.totals.toolGroup, undefined, "the queued send ends the run");
   assert.deepStrictEqual(delivered.turns.map((t) => t.counts), [{ userPrompt: 1, toolUse: 1 }, { queuedCommand: 1, toolUse: 1 }]);
-  for (const prompt of ["[Request interrupted by user]", undefined]) {
+  const beside = [{ type: "tool_result", tool_use_id: "a", content: "ok" }, { type: "text", text: "also this" }];
+  for (const prompt of ["[Request interrupted by user]", undefined, beside]) {
     const out = await inventoryOf([user("prompt"), asst([call("a")]), queued(prompt), asst([call("b")])]);
     assert.strictEqual(out.turns.length, 1, JSON.stringify(prompt));
     assert.strictEqual(out.totals.queuedCommand, 1);

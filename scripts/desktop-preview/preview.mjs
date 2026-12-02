@@ -270,8 +270,9 @@ const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
  * tree reaches the store as none, so the row is `answered: false`, says nothing of hooking, and stays `native` until
  * settleRows (page/answers.mjs) decides whether Desktop withholds it; an unhooked session or a tree that is an `engine`
  * node with ref 0 is `native`, with the row's own props; any other tree, a string included, is `drawn`, with the answer's
- * props when it rewrote them, and the native row then shows only in the tree's `engine` node, when it holds one. The page
- * runs Desktop's wire validator on a drawn tree, and a tree it refuses makes the row unanswered too.
+ * props when it rewrote them (the row's own then kept as `ownProps`), and the native row then shows only in the tree's
+ * `engine` node, when it holds one. The page runs Desktop's wire validator on a drawn tree, and a tree it refuses makes
+ * the row unanswered too, with its own props back (`unanswered` in page/answers.mjs).
  */
 export function rowState(row, answer) {
   const none = (unanswered) => ({ state: 'native', props: row.props, answered: false, hooked: false, rewritten: false, drawnBy: [], unanswered })
@@ -281,7 +282,7 @@ export function rowState(row, answer) {
   if (tree == null) return none('no tree')
   if (res.hooked === false || (tree.type === 'engine' && tree.ref === 0)) return { state: 'native', props: row.props, answered: true, hooked: res.hooked !== false, rewritten, drawnBy }
   const props = rewritten && res.props && typeof res.props === 'object' ? res.props : row.props
-  return { state: 'drawn', props, tree, answered: true, hooked: true, rewritten, drawnBy }
+  return { state: 'drawn', props, ...(props !== row.props && { ownProps: row.props }), tree, answered: true, hooked: true, rewritten, drawnBy }
 }
 
 /**
@@ -688,9 +689,10 @@ export function parseTestTrees(text) {
  * --test: runs one test file under `claude plugin test` on a temporary copy of its mod (the nearest folder above it with
  * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
  * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
- * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs` is stopped with every process
- * it started: on Windows through taskkill, on macOS and Linux as its own process group, where a process that left the
- * group keeps running.
+ * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs`, or one under way when this
+ * process gets SIGINT or SIGTERM, is stopped with every process it started: on Windows through taskkill, on macOS and
+ * Linux as its own process group, where a process that left the group keeps running. A signal then ends this process
+ * with exit code 128 plus the signal's number.
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)
@@ -707,6 +709,14 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-test-'))
   let p = null
+  // A terminal's Ctrl-C reaches only its foreground process group, which a detached run has left, so SIGINT or SIGTERM
+  // stops the run as a timeout does before this process exits.
+  const onSignal = (sig) => {
+    if (p) killTree(p, true)
+    try { fs.rmSync(work, { recursive: true, force: true }) } catch {}
+    process.exit(128 + os.constants.signals[sig])
+  }
+  for (const s of ['SIGINT', 'SIGTERM']) process.once(s, onSignal)
   try {
     const copy = path.join(work, String(name).replace(/[^\w-]/g, '_'))
     fs.cpSync(mod, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
@@ -725,6 +735,7 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     const output = `${r.stdout}\n${r.stderr}`
     return { cli, exit: r.status, ...parseTestTrees(output), output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK)).join('\n').trim().slice(-4000) }
   } finally {
+    for (const s of ['SIGINT', 'SIGTERM']) process.off(s, onSignal)
     if (p) await waitExit(p, 500)
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }

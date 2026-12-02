@@ -66,11 +66,12 @@ const engineText = text => INTERRUPT.test(text) ? 'user:interrupt' : isOutput(te
 
 /**
  * Whether a queued command's `prompt` (a string or content blocks) is a prompt by the rule for a user record: it holds
- * a block that is no tool_result, and text-only content is not engine-written. A missing prompt is none.
+ * no tool_result block (text beside one is engine-written, and tool results alone are no prompt), at least one block,
+ * and text-only content that is not engine-written. A missing prompt is none.
  */
 export const isQueuedPrompt = prompt => {
   const blocks = typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : Array.isArray(prompt) ? prompt : []
-  if (!blocks.some(b => b?.type !== 'tool_result')) return false
+  if (!blocks.length || blocks.some(b => b?.type === 'tool_result')) return false
   return !(blocks.every(b => b?.type === 'text') && engineText(blocks.map(b => String(b.text ?? '')).join('')))
 }
 

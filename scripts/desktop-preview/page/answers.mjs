@@ -15,6 +15,12 @@
 export const WITHHOLDS = new Set(['AssistantMessage', 'UserMessage', 'ToolResult'])
 
 /**
+ * A row whose answer Desktop drops, for the reason `why`: its store keeps no answer, so the row has its own props again,
+ * not the ones the answer rewrote, and nothing in it says the session is hooked.
+ */
+export const unanswered = (row, why) => ({ ...row, props: row.ownProps ?? row.props, answered: false, hooked: false, unanswered: why })
+
+/**
  * Each row's state once every answer is in: an asked row with `answered` false becomes `withheld` when an earlier
  * answered row of its component said `hooked`, else `native`. Other rows are returned as given; no row is changed.
  */

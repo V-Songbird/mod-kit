@@ -1014,6 +1014,44 @@ setInterval(() => {}, 1000);
     }
   });
 
+  test("a SIGTERM during a test run stops its whole process group on macOS and Linux", { skip: process.platform === "win32" && "Windows delivers no SIGTERM a handler can catch" }, async () => {
+    const root = tmp();
+    const mod = path.join(root, "mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hang" }));
+    fs.writeFileSync(path.join(mod, "view.test.ts"), "import { test } from 'claude-code/testing'\n");
+    const pidFile = path.join(root, "child.pid");
+    const cli = path.join(root, "cli.js");
+    fs.writeFileSync(cli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+const child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+setInterval(() => {}, 1000);
+`);
+    const driver = path.join(root, "driver.mjs");
+    fs.writeFileSync(driver, `
+const { runTestTrees } = await import(${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)});
+await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}, command: [process.execPath, ${JSON.stringify(cli)}], timeoutMs: 60000 }).catch(() => {});
+`);
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const run = cp.spawn(process.execPath, [driver], { stdio: "ignore" });
+    const exited = new Promise((ok) => run.on("exit", (code) => ok(code)));
+    let pid = null;
+    try {
+      const read = () => Number(fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8")) || null;
+      for (let i = 0; i < 100 && !read(); i++) await new Promise((ok) => setTimeout(ok, 100));
+      pid = read();
+      assert.ok(pid, "the CLI started its child");
+      run.kill("SIGTERM");
+      assert.strictEqual(await exited, 143, "the run ends with 128 plus SIGTERM's number");
+      for (let i = 0; i < 20 && alive(pid); i++) await new Promise((ok) => setTimeout(ok, 100));
+      assert.strictEqual(alive(pid), false, "the process the CLI started is stopped with it");
+    } finally {
+      if (run.exitCode === null) run.kill("SIGKILL");
+      if (pid && alive(pid)) process.kill(pid);
+    }
+  });
+
   test("the server gives each tree its own input and serves only the sheet and PNGs from the save folder", async () => {
     const { startServer } = await load("preview.mjs");
     const saveDir = tmp();
@@ -1229,7 +1267,7 @@ describe("transcript rows", () => {
     assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: row.props, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] });
     // A string tree, the empty string included, and an engine node with a ref other than 0 count as drawn.
     for (const tree of ["", "folded", { type: "engine", ref: 1 }]) {
-      assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree, drawn_by: ["m"] })), { state: "drawn", props: { text: "y" }, tree, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] }, JSON.stringify(tree));
+      assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree, drawn_by: ["m"] })), { state: "drawn", props: { text: "y" }, ownProps: row.props, tree, answered: true, hooked: true, rewritten: true, drawnBy: ["m"] }, JSON.stringify(tree));
     }
     assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: false, props: { text: "z" }, tree: { type: "Box", props: {}, children: [] }, drawn_by: ["m"] })), { state: "drawn", props: row.props, tree: { type: "Box", props: {}, children: [] }, answered: true, hooked: true, rewritten: false, drawnBy: ["m"] });
   });
@@ -1254,6 +1292,17 @@ describe("transcript rows", () => {
     ];
     assert.deepStrictEqual(settleRows(rows).map((r) => r.state), ["native", "drawn", "withheld", "not asked", "native", "native", "withheld", "drawn", "native", "drawn", "native", "drawn", "native"]);
     assert.strictEqual(rows[2].state, "native", "the rows given are not changed");
+  });
+
+  test("a drawn row the wire refuses is unanswered with its own props, not the ones its answer rewrote", async () => {
+    const { rowState } = await load("preview.mjs");
+    const { settleRows, unanswered } = await load("page/answers.mjs");
+    const ok = (props) => ({ subtype: "success", response: { hooked: true, rewritten: true, props, tree: { type: "div", props: {}, children: [] }, drawn_by: ["m"] } });
+    const row = (text) => ({ component: "UserMessage", ...rowState({ props: { text } }, ok({ text: text.toUpperCase() })) });
+    const [a, b, c] = settleRows([unanswered(row("first"), "wire refused"), row("second"), unanswered(row("third"), "wire refused")]);
+    assert.deepStrictEqual([a.state, a.props, a.hooked, a.unanswered], ["native", { text: "first" }, false, "wire refused"], "no accepted answer said hooked yet, so the row is native");
+    assert.deepStrictEqual([b.state, b.props], ["drawn", { text: "SECOND" }]);
+    assert.deepStrictEqual([c.state, c.props], ["withheld", { text: "third" }], "an accepted answer said hooked, so the row is withheld, with its own props");
   });
 
   test("fetchPlugin asks each row in order, never a native-only row, and withholds a row with no answer in time", async () => {
@@ -1344,10 +1393,10 @@ setInterval(() => {}, 1000);`);
     assert.match(block, /setAttribute\('data-engine-row-instance', row\.requestId\)/);
     assert.match(block, /setAttribute\('slot', `engine-\$\{ref\}`\)/);
     assert.match(block, /checkWireTree\(row\.tree, WireMod\?\.__parseRender, true\)/);
-    assert.match(block, /answered: false, unanswered: 'wire refused'/, "a tree the wire refuses reaches Desktop's store as no answer");
+    assert.match(block, /unanswered\(row, 'wire refused'\)/, "a tree the wire refuses reaches Desktop's store as no answer");
     assert.match(block, /settleRows\(/, "each unanswered row is settled as Desktop's message row does");
     assert.match(block, /for \(const el of \[frame, ground, panel\]\) el\.style\.minHeight = '100vh'/, "the panel surface reaches the bottom of the window");
-    assert.match(pageSource, /^import \{ settleRows \} from '\.\/answers\.mjs'$/m);
+    assert.match(pageSource, /^import \{ settleRows, unanswered \} from '\.\/answers\.mjs'$/m);
     const stand = pageBlock(/^function standIn\([\s\S]*?\n\}\n/m);
     assert.match(stand, /setAttribute\('data-preview-stand-in', kind\)/);
     assert.doesNotMatch(stand, /innerHTML/, "row text never goes in as HTML");

@@ -6,7 +6,7 @@
 //   backdrop    -> the engine builder with the backdrop site's CSS and shaper, in the layer the app creates
 //   style       -> the ThemeStyle chunk's validator and 3:1 contrast/variable builder on the transcript region
 // Then it measures what was drawn, runs layout/contrast/wire checks, and saves the report.
-import { settleRows } from './answers.mjs'
+import { settleRows, unanswered } from './answers.mjs'
 import { undrawnLeaves } from './leaves.mjs'
 
 let resolveDone
@@ -648,7 +648,7 @@ try {
     const rows = settleRows((input.rows ?? []).map((row) => {
       if (row.state !== 'drawn') return row
       const checked = checkWireTree(row.tree, WireMod?.__parseRender, true)
-      return treeToDraw(row.tree, checked) === null ? { ...row, checked, answered: false, unanswered: 'wire refused' } : { ...row, checked }
+      return treeToDraw(row.tree, checked) === null ? { ...unanswered(row, 'wire refused'), checked } : { ...row, checked }
     }))
     for (const row of rows) {
       const kind = row.component ?? row.native

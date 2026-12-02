@@ -441,11 +441,11 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       }
       // `rows` keeps the answers as read, which the page settles after its wire check; `live.rows` settles them now.
       const settled = settleRows(out)
-      const drawnBy = [...new Set(out.flatMap((r) => r.drawnBy ?? []))]
+      const drawnBy = [...new Set(settled.flatMap((r) => r.drawnBy ?? []))]
       return {
         cli, plugin: name, site: 'transcript', tree: null, theme, shader: null, frames: null, rows: out,
         live: {
-          cli, plugin: name, site: 'transcript', hooked: out.some((r) => r.hooked), drawnBy, panes: [], shownPaneId: null, ...effects,
+          cli, plugin: name, site: 'transcript', hooked: settled.some((r) => r.hooked), drawnBy, panes: [], shownPaneId: null, ...effects,
           rows: settled.map(({ n, component, native, requestId, state, rewritten, unanswered }) => ({ n, ...(component ? { component } : { native }), requestId, state, ...(rewritten && { rewritten }), ...(unanswered && { unanswered }) })),
         },
       }

@@ -4,9 +4,10 @@
 // null). The store keeps such a row unanswered once an accepted answer has confirmed its component, and otherwise counts
 // it: at the second one it sets the component not hooked (`ci`, same chunk: `e.guessed.add(o),si(e,t,{hooked:!1})`).
 // An accepted answer that says not hooked does the same. From then on Desktop asks no row of that component (`xi`:
-// `d===!1` returns null without asking), so each later row shows its native row. Desktop clears that only when its
-// store resets the session, on a mod reload or a new epoch (`ki` and the epoch bump, same chunk); a preview run has no
-// such event. The preview still asks those rows of the mod, and drops their answers.
+// `d===!1` returns null without asking), so each later row shows its native row. Desktop clears the mark when the mod
+// invalidates a row of that component (`Ri` on `ui_render:invalidate`) and when its store drops the session's marks
+// (`ki`, `Mi`, same chunk); the preview models neither, and the events that reach `ki` and `Mi` were not traced. The
+// preview still asks those rows of the mod, and drops their answers.
 // A message row (`withEngineMessageRow`, `cS` in chunk c2719cf1b: AssistantMessage, UserMessage, ToolResult) that mounts
 // while the session is hooked for its component and has no answer is hidden, then shown after 5 s with "…" as its text;
 // one that mounts while the component is not known to be hooked shows its native row. A ToolUse row (`Ow` and `xw`) and
@@ -22,7 +23,7 @@ export const WITHHOLDS = new Set(['AssistantMessage', 'UserMessage', 'ToolResult
  * A row whose answer Desktop drops, for the reason `why`: its store keeps no answer, so the row has its own props again,
  * not the ones the answer rewrote, and nothing in it says the session is hooked.
  */
-export const unanswered = (row, why) => ({ ...row, props: row.ownProps ?? row.props, answered: false, hooked: false, unanswered: why })
+export const unanswered = (row, why) => ({ ...row, props: row.ownProps ?? row.props, answered: false, hooked: false, drawnBy: [], unanswered: why })
 
 /**
  * Each row's state once every answer is in, from the rows' answers as read (never from rows settled before): an asked

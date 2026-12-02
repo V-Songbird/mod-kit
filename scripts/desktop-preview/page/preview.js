@@ -121,7 +121,8 @@ function checkWireTree(tree, parseRender, fromCli) {
     }
     if (depth > maxDepth) maxDepth = depth
     if (nesting > maxNesting) maxNesting = nesting
-    if (isObj) { const arr = Array.isArray(r); for (const v of Object.values(r)) stack.push({ value: v, depth, nesting, isChild: arr }) }
+    // A string counts as a node only in a `children` array; a Select's options and a Markdown's links are counted above.
+    if (isObj) { const arr = Array.isArray(r); for (const [k, v] of Object.entries(r)) stack.push({ value: v, depth, nesting, isChild: arr && cur.inChildren, inChildren: !arr && k === 'children' }) }
   }
   const limitsOk = raw.length < 262144 && nodes < 2000 && maxDepth < 32 && maxNesting <= 66
   if (!parseRender) return { chars: raw.length, nodes, depth: maxDepth, nesting: maxNesting, limitsOk }
@@ -149,7 +150,7 @@ function wireVerdict(wireInfo, missing) {
         : { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `The tree is past the whole-tree limits read in Desktop 6.28899.6 (${counts}); no validator ran, so only the 6.28899.6 limits were counted, and whether the installed Desktop draws it is unknown` })
   }
   if (accepted === true && degraded?.length) {
-    diags.push({ code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check required props such as non-empty Svg alt, key or <=500 Select options)`, degraded })
+    diags.push({ code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check its props against the element's schema: on 18.19841 an Svg or Client takes no unlisted prop and no children, and a Select at most 500 options)`, degraded })
   }
   return { wire, diags }
 }

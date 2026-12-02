@@ -534,7 +534,8 @@ describe("wire verdict", () => {
   const { checkWireTree, wireVerdict, treeToDraw } = new Function(`${["withWireHandles", "collectDegraded", "checkWireTree", "wireVerdict", "treeToDraw"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { checkWireTree, wireVerdict, treeToDraw }`)();
   const verdict = (tree, validator, missing = null) => { const { parsedTree, ...info } = checkWireTree(tree, validator, true); return wireVerdict(info, missing); };
   const wide = { type: "Box", props: {}, children: Array.from({ length: 2001 }, () => "x") };
-  // Hands the tree back with each Svg whose alt is empty degraded to a fragment, as the 18.19841 schema does.
+  // Hands the tree back with each Svg whose alt is empty degraded to a fragment: a stand-in rule, not 18.19841's schema,
+  // which takes an empty or whitespace alt and degrades an Svg with no alt.
   const degradesBareSvg = (arg) => ({ tree: { ...arg.tree, children: arg.tree.children.map((c) => (c?.type === "Svg" && !c.props?.alt?.trim() ? { type: "fragment" } : c)) } });
 
   test("a small tree the validator refuses is WIRE_TREE_REFUSED, not TREE_LIMIT_EXCEEDED", () => {
@@ -595,6 +596,14 @@ describe("wire verdict", () => {
     assert.deepStrictEqual([checked.limitsOk, checked.accepted], [false, true]);
     assert.deepStrictEqual(verdict(deep, refusesTags).diags.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "warn"]]);
     assert.strictEqual(treeToDraw(deep, checked), deep);
+  });
+
+  test("counts each Markdown pressable link and each Select option once", () => {
+    const links = Array.from({ length: 1000 }, (_, i) => `https://example.com/${i}`);
+    const md = { type: "Box", props: {}, children: [{ type: "Markdown", props: { text: "x", pressableLinks: links } }] };
+    assert.strictEqual(checkWireTree(md).nodes, 1002);
+    const options = Array.from({ length: 10 }, (_, i) => ({ value: String(i) }));
+    assert.strictEqual(checkWireTree({ type: "Box", props: {}, children: [{ type: "Select", props: { key: "s", options } }] }).nodes, 12);
   });
 
   test("the page reads the validator's absence from the wire copy's export, and says so on the theme-only path", () => {

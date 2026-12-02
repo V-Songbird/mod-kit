@@ -9,7 +9,7 @@ CODE unless marked: read in the mod engine chunk a Desktop bundle file (248 KB).
 - Schema accepts only (6.28899.6; 18.19841 refuses `div`, `span` and `b`, CODE 18.19841, `SKILL.md` Desktop preview): `Box`, `Text` (and `div`, `span`, `b`), `Button`, `Input`, `Select`, `Link`, `Code`, `Markdown`, `Svg`, `Client`. **`Progress` is not in it**, and does not need to be: the CLI lowers a `Progress` to Box and Text before the tree reaches Desktop (CODE, engine). What that draws is a square bar that matches no native meter: `harness-measurements.md`, Progress.
 
 Sizes in this file were read from the CSS at the compact density, which 6.28899 removed. Desktop runs comfortable with the second color layer; the measured boxes, inks and gaps of every element are in `harness-measurements.md` and win where the two differ.
-- Limits: more than 2,000 nodes, depth over 32, or over 262,144 characters, and the tree is refused; the host draws without the mod. Transcript tool groups: 1,500 nodes, 196,608 characters. 6.28899 adds a third count, refused past 66 (CODE; what it counts was not traced).
+- Limits: more than 2,000 nodes, depth over 32, or over 262,144 characters, and the tree is refused; the host draws without the mod. Transcript tool groups: 1,500 nodes, 196,608 characters. 6.28899 adds a third count, refused past 66 (CODE; what it counts was not traced). Desktop 18.19841 refuses a mod's tree past 160,000 entries or 35 levels, or with more than 262,144 characters of text in one child of a top `Box` (CODE 18.19841, functions `ke` and `pt` called from `Pt` in chunk `c5539b346`; `engine-behaviour.md`, section 4).
 - 6.28899: the element validators moved to their own chunk (a Desktop bundle file); the accepted set is unchanged and `Progress` is still not in it.
 - `paint` containment clips anything a mod draws past its region, including a focus glow at the top edge (OBS: an Input's glow was cut; start its row `0.4` lower).
 
@@ -132,7 +132,7 @@ Not a native `select`. A combobox Button (height `h-control`, padding `0 pad-sm 
 An `img` with a data URI, or a sandboxed, scriptless iframe when `isInteractive`.
 
 - The host injects its ink and the system font, so `currentColor` follows the theme. Use `currentColor` with `fill-opacity`/`stroke-opacity` for neutral shapes: divider `.06`, lanes `.32`, dashed ends `.2`, hollow dot `.6` (OBS).
-- `alt` must be non-empty after a trim, or the Svg is refused (OBS).
+- `alt` must be non-empty after a trim, or the Svg is refused (OBS, on a build before 18.19841). Desktop 18.19841 requires an `alt` string but sets no minimum length, so an empty or whitespace-only `alt` draws and a missing one degrades the Svg; it also degrades an Svg with children or with a prop its schema does not list (CODE 18.19841, the Svg schema of chunk `c5539b346`). Write a real `alt` on every Svg anyway (`SKILL.md`, rule 17).
 - Source at most 131,072 characters; width and height at most 4,096.
 - A press never reaches the mod from inside an Svg. Keep the Button beside it.
 - Text inside an Svg draws in the system font: keep text out.
@@ -147,7 +147,7 @@ An `img` with a data URI, or a sandboxed, scriptless iframe when `isInteractive`
 
 ## Client
 
-A mod-owned component with its own frame clock. Desktop caps its tree at the same 2,000 nodes.
+A mod-owned component with its own frame clock. Desktop caps its tree at the same 2,000 nodes (CODE, 5.11492 and 6.28899). On 18.19841 a `Client` module's render answer has bounds of its own: refused past 262,144 characters (function `Nd`), or past 20,000 objects with a `type` key, 32 typed levels or nesting 98 (function `Md`), both in chunk `c2719cf1b`; a `Box` with `blur` adds the composition check of function `Dd` (CODE 18.19841; `SKILL.md`, Desktop preview). These apply to the `Client` module's answer only, not to the mod's `ui.render` tree.
 
 - Elements inside: no `Progress`, no nested `Client`.
 - Absolute layers with `width/height="100%"` fill the whole region and draw one solid block (OBS). Keep meters in plain flow there.

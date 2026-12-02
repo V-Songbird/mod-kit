@@ -59,6 +59,8 @@ Rules for a mod: a transcript row cannot animate faster than once a second; a ba
 
 Whole tree (ENG 30-60): fewer than **2,000 nodes**, depth under **32**, under **262,144** characters (6.28899 adds a third count refused past 66); a shared or cyclic object fails. Over any bound the whole answer is refused (null): the site clears. No host log text was found for it. A `Select` counts its options and a `Markdown` its pressable links as nodes.
 
+Desktop 18.19841 checks a mod's `ui.render` tree with its own, wider bounds (CODE 18.19841, function `Pt` in chunk `c5539b346`): more than 160,000 entries counted through `children`, strings included, more than 35 levels below the top node, or a node object used twice, and the whole tree is refused (function `ke`); so is a tree with a `div`, `span` or `b` node. After the per-node schema it refuses a tree whose props or nodes measure past 2,280,000 written units, whose props nest past 99, or where one child of a top `Box` holds more than 262,144 characters of text (function `pt`). It has no 2,000-node cap. The 20,000 / 32 / 98 bounds of function `Md` in chunk `c2719cf1b` check a `Client` module's render answer only, never a mod's tree (`SKILL.md`, Desktop preview).
+
 Per node (a failing node degrades to its children only; the rest survives):
 
 | Thing | Bound |
@@ -78,7 +80,7 @@ Other bounds: 64 panes per roster (more refuses the whole roster, ENG 87); no ca
 | Failure | On screen | What the mod should do |
 |---|---|---|
 | The hook throws, or answers something that is not a tree | the answer is null: the site clears; a pane shows "Nothing to show yet" after half a second | catch inside the hook and return the error state (`recipes.md`, recipe 18) |
-| The tree passes 2,000 nodes, depth 32 or 262,144 characters | refused whole, same as above, with no message to the person | cap every list before building it; count about six nodes per row with an Svg |
+| The tree passes 2,000 nodes, depth 32 or 262,144 characters (6.28899; on 18.19841, 160,000 entries, 35 levels or 262,144 text characters in one top child, CODE 18.19841 `Pt` in `c5539b346`) | refused whole, same as above, with no message to the person | cap every list before building it; count about six nodes per row with an Svg |
 | One node breaks its own bound (a 501st option, a bad `href`, an oversized Svg) | only that node degrades to its children or to plain text | nothing: the rest draws |
 | The hook does not answer in 20 s | the old tree stays; after a retry and a second miss the component is marked unhooked and draws nothing until the session re-asks | never await a slow call inside `ui.render`: read from `$.state`, and fill the state from an event |
 | The hook runs past its budget (10 s in the types) | the engine drops the answer; the person may see the skip as a dim transcript line only while the folder hot-reloads | same |

@@ -810,7 +810,7 @@ const fs = require("node:fs"), path = require("node:path");
 if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
 const dir = process.argv[4];
 const files = fs.readdirSync(dir, { recursive: true }).filter((f) => /\\.test\\.tsx?$/.test(f)).map((f) => f.split(path.sep).join("/"));
-fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), files, source: fs.readFileSync(path.join(dir, "hooks", "view.test.tsx"), "utf8") }));
+fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: fs.realpathSync(process.cwd()), copyParent: fs.realpathSync(path.dirname(dir)), files, source: fs.readFileSync(path.join(dir, "hooks", "view.test.tsx"), "utf8") }));
 console.log("hooks/view.test.tsx:\\n(fail) x");
 console.error(${JSON.stringify(mark({ test: "x", component: "AbovePrompt", surface: "desktop", tree: box("1") }))});
 console.error("noise");
@@ -825,7 +825,7 @@ process.exit(1);
     assert.deepStrictEqual(seen.argv.slice(0, 2), ["plugin", "test"]);
     assert.deepStrictEqual(seen.files, ["hooks/view.test.tsx"]);
     assert.match(seen.source, /test as __kitTest/);
-    assert.strictEqual(path.resolve(seen.cwd), path.dirname(path.resolve(seen.argv[2])));
+    assert.strictEqual(seen.cwd, seen.copyParent, "the CLI runs in the temporary folder that holds the copy");
     assert.strictEqual(fs.existsSync(seen.argv[2]), false, "the copy is removed afterwards");
     assert.strictEqual(fs.readFileSync(path.join(mod, "hooks", "view.test.tsx"), "utf8"), original, "the mod's own test is untouched");
     assert.ok(fs.existsSync(path.join(mod, "hooks", "other.test.ts")) && fs.existsSync(path.join(mod, "hooks", "lib", "deep.test.tsx")), "only the copy loses its other tests");

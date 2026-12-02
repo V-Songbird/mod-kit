@@ -177,22 +177,6 @@ describe("locator", () => {
     assert.deepStrictEqual([noChunk.wire, noChunk.wireMissing], [null, 'no chunk holds "pressableLinks", "client_modules" and "262144"']);
   });
 
-  // A hand-written size pre-check with other minified names and other figures than any Desktop build.
-  test("reads the installed build's size pre-check limits, and names why they are absent", async () => {
-    const { locate } = await load("locate.mjs");
-    const bundle = fakeBundle();
-    const missing = locate(bundle);
-    assert.deepStrictEqual([missing.sizeLimits, missing.sizeLimitsMissing, missing.names.build.value], [null, 'no chunk holds "above:0,nesting:1" and "JSON.parse"', "Vd"]);
-    const chunk = path.join(bundle, "assets", "v1", "pre.js");
-    const pre = 'function Qx(e){let s=[{value:e,above:0,nesting:1}],c=0,v=0,w=1,k=1;if(c+=k,c>3e4||v+k-1>40||w>120)return!1;return!0}';
-    fs.writeFileSync(chunk, `${pre}function Rx(e,t){if(e.length>100000)return null;let q;try{q=JSON.parse(e)}catch{return null}if(!Qx(q))return null;return q}`);
-    const r = locate(bundle);
-    assert.deepStrictEqual([r.sizeLimits, r.sizeLimitsMissing], [{ file: "pre.js", chars: 100000, nodes: 30000, depth: 40, nesting: 120 }, null]);
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(bundle, "__preview-names.json"), "utf8")).sizeLimits, r.sizeLimits, "the page reads them from the names file");
-    fs.writeFileSync(chunk, `${pre}function Rx(e){return JSON.parse(e)}`);
-    assert.deepStrictEqual([locate(bundle).sizeLimits, locate(bundle).sizeLimitsMissing], [null, 'anchor "sizeLimits" not found in pre.js']);
-  });
-
   test("a bundle with no theme chunk names the missing chunk", async () => {
     const { locate } = await load("locate.mjs");
     const bundle = fakeBundle();
@@ -548,7 +532,7 @@ describe("wire verdict", () => {
     return bad(arg.tree) ? null : { tree: arg.tree };
   };
   const { checkWireTree, wireVerdict, treeToDraw } = new Function(`${["withWireHandles", "collectDegraded", "checkWireTree", "wireVerdict", "treeToDraw"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { checkWireTree, wireVerdict, treeToDraw }`)();
-  const verdict = (tree, validator, missing = null, limits = null) => { const { parsedTree, ...info } = checkWireTree(tree, validator, true, limits); return wireVerdict(info, missing); };
+  const verdict = (tree, validator, missing = null) => { const { parsedTree, ...info } = checkWireTree(tree, validator, true); return wireVerdict(info, missing); };
   const wide = { type: "Box", props: {}, children: Array.from({ length: 2001 }, () => "x") };
   // Hands the tree back with each Svg whose alt is empty degraded to a fragment, as the 18.19841 schema does.
   const degradesBareSvg = (arg) => ({ tree: { ...arg.tree, children: arg.tree.children.map((c) => (c?.type === "Svg" && !c.props?.alt?.trim() ? { type: "fragment" } : c)) } });
@@ -602,46 +586,15 @@ describe("wire verdict", () => {
     assert.deepStrictEqual(treeToDraw(ok, checkWireTree(ok, degradesBareSvg, true)), { type: "Box", props: {}, children: [{ type: "fragment" }] });
   });
 
-  // The figures 18.19841's own size pre-check holds, as the locator hands them on.
-  const own = { file: "pre.js", chars: 262144, nodes: 20000, depth: 32, nesting: 98 };
-  const chain = (levels) => { let t = { type: "Box", props: {}, children: [] }; for (let i = 1; i < levels; i++) t = { type: "Box", props: {}, children: [t] }; return t; };
-  const nested = (levels) => { let v = "x"; for (let i = 1; i < levels; i++) v = { v }; return { type: "Box", props: { v } }; };
-  const ok = (tree, limits) => checkWireTree(tree, undefined, true, limits).limitsOk;
-
-  test("with the build's own limits only typed objects are nodes: 2,001 strings or Boxes pass where the 6.28899.6 limits refuse, 20,001 Boxes do not", () => {
-    // Short typed objects, so 20,001 of them stay under the char limit; the pre-check counts any object with a type key.
-    const boxes = (n) => ({ type: "Box", children: Array.from({ length: n }, () => ({ type: "T" })) });
-    assert.deepStrictEqual([ok(wide, own), ok(boxes(2000), own), ok(wide, null), ok(boxes(2000), null)], [true, true, false, false]);
-    assert.deepStrictEqual([ok(boxes(19999), own), ok(boxes(20000), own)], [true, false]);
-    assert.deepStrictEqual(checkWireTree(wide, undefined, true, own).limits, { source: "pre.js", chars: 262144, nodes: 20000, depth: 32, nesting: 98 });
-    assert.strictEqual(checkWireTree(wide, undefined, true).limits.source, "6.28899.6");
-  });
-
-  test("with the build's own limits 33 typed levels pass and 34 do not; the 6.28899.6 limits refuse 32", () => {
-    assert.deepStrictEqual([ok(chain(33), own), ok(chain(34), own), ok(chain(31), null), ok(chain(32), null)], [true, false, true, false]);
-  });
-
-  test("with the build's own limits nesting 98 passes and 99 does not, and a JSON string of exactly the char limit passes", () => {
-    assert.deepStrictEqual([checkWireTree(nested(97), undefined, true, own).nesting, ok(nested(97), own), ok(nested(98), own)], [98, true, false]);
-    const sized = (len) => { const t = { type: "Text", props: {}, children: [""] }; t.children[0] = "x".repeat(len - JSON.stringify(t).length); return t; };
-    assert.deepStrictEqual([JSON.stringify(sized(262144)).length, ok(sized(262144), own), ok(sized(262145), own), ok(sized(262144), null)], [262144, true, false, false]);
-  });
-
-  test("past the build's own limits the tree is refused before any schema: an error and an empty site, with or without a validator", () => {
-    const big = chain(34);
-    for (const validator of [undefined, refusesTags, degradesBareSvg]) {
-      const checked = checkWireTree(big, validator, true, own);
-      const { diags } = verdict(big, validator, validator ? null : "no validator", own);
-      assert.deepStrictEqual(diags.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "error"]]);
-      assert.match(diags[0].message, /this Desktop build's own size pre-check .*refuses it before any schema runs; the site clears on screen/);
-      assert.strictEqual(treeToDraw(big, checked), null);
-    }
-    const small = chain(2);
-    assert.strictEqual(treeToDraw(small, checkWireTree(small, undefined, true, own)), small, "within the limits and with no validator the input draws");
-  });
-
-  test("the page passes the limits the locator read to the wire check", () => {
-    assert.match(pageSource, /checkWireTree\(rawTree, WireMod\?\.__parseRender, input\.wireSource === 'cli', info\.sizeLimits \?\? null\)/);
+  // 18.19841's mod validator bounds a tree at 160,000 entries and depth 35, so it accepts a chain of 34 Boxes that is past
+  // the 6.28899.6 depth: the installed validator decides what draws, and the 6.28899.6 figures only warn.
+  test("a tree past the 6.28899.6 limits that the installed validator accepts draws, with a warning only", () => {
+    let deep = { type: "Box", props: {}, children: [] };
+    for (let i = 1; i < 34; i++) deep = { type: "Box", props: {}, children: [deep] };
+    const checked = checkWireTree(deep, refusesTags, true);
+    assert.deepStrictEqual([checked.limitsOk, checked.accepted], [false, true]);
+    assert.deepStrictEqual(verdict(deep, refusesTags).diags.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "warn"]]);
+    assert.strictEqual(treeToDraw(deep, checked), deep);
   });
 
   test("the page reads the validator's absence from the wire copy's export, and says so on the theme-only path", () => {

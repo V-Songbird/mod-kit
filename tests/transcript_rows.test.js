@@ -123,12 +123,31 @@ test("keeps a tool run across invisible thinking and ends it at visible text", a
 });
 
 test("matches many output tag pairs in linear time", async () => {
-  const pairs = "<bash-stdout>out</bash-stdout><bash-stderr></bash-stderr>".repeat(2000);
+  const pairs = "<local-command-stdout>out</local-command-stdout><local-command-stderr></local-command-stderr>".repeat(2000);
   const started = Date.now();
-  const out = await inventoryOf([user(pairs + "then a prompt"), user(pairs + "  \n"), user("<bash-stdout>open")]);
-  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+  const out = await inventoryOf([user(pairs + "then a prompt"), user(pairs + "  \n"), user("<local-command-stdout>open")]);
+  // A backtracking match takes minutes at about 40 pairs; the bound only leaves room for a loaded machine.
+  assert.ok(Date.now() - started < 10000, `took ${Date.now() - started} ms`);
   assert.strictEqual(out.totals.userPrompt, 2, "trailing text and an unclosed tag make prompts");
   assert.strictEqual(out.skipped["user:commandOutput"], 1);
+});
+
+test("reads bash output by its start tag and local-command output by whole pairs", async () => {
+  const out = await inventoryOf([
+    user("<bash-stdout>a</bash-stdout>b</bash-stdout>"),
+    user(" <bash-stderr>open"),
+    user("<local-command-stdout>a</local-command-stdout>b</local-command-stdout>"),
+  ]);
+  assert.strictEqual(out.skipped["user:commandOutput"], 2, "anything that starts with a bash tag is output");
+  assert.strictEqual(out.totals.userPrompt, 1, "a local-command body with its own close tag inside is a prompt");
+});
+
+test("skips empty text blocks without ending a tool run", async () => {
+  for (const text of ["", " \n"]) {
+    const out = await inventoryOf([user("prompt"), asst([call("a"), { type: "text", text }, call("b")])]);
+    assert.strictEqual(out.totals.text, undefined);
+    assert.strictEqual(out.totals.toolGroup, 1, JSON.stringify(text));
+  }
 });
 
 test("ends a tool run at an engine-written user record", async () => {
@@ -154,11 +173,16 @@ test("tells narrations apart and ends a tool run only at one with text", async (
   assert.strictEqual(narrated.toolGroup, undefined, "a narration with text ends the run");
   assert.strictEqual(narrated.narration, 1);
   assert.strictEqual(narrated["thinking:unset"], undefined);
-  assert.strictEqual((await runAcross(thought("", "narration"))).toolGroup, 1, "an empty narration draws no row");
+  const empty = await runAcross(thought(" ", "narration"));
+  assert.strictEqual(empty.toolGroup, 1, "an empty narration draws no row");
+  assert.strictEqual(empty.narration, undefined);
+  assert.strictEqual(empty["thinking:unset"], 1);
   const thinking = await runAcross(thought("weighing options", "thinking"));
   assert.strictEqual(thinking.toolGroup, 1, "other thinking text joins the next tool");
   assert.strictEqual(thinking["thinking:unset"], 1);
   assert.strictEqual((await runAcross({ type: "thinking", thinking: "x", signature: "not base64!" })).toolGroup, 1);
+  const refused = { ...thought("x", "narration"), signature: signature("narration") + "!" };
+  assert.strictEqual((await runAcross(refused)).narration, undefined, "a signature atob refuses is no narration");
 });
 
 test("prints the prompt-turn count and names turn 0", () => {

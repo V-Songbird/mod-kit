@@ -6,10 +6,12 @@
 // compacted row, CODE Desktop 18.19841 chunk c5da7eb42), an interrupt notice, command output, and text sent beside a
 // tool_result. They are listed under skipped records; whether Desktop draws any row for them is UNVERIFIED.
 // A tool group is two or more tool calls in a run. Text, a prompt and those engine-written user records end the run;
-// a compaction summary does not. Thinking keeps the run unless it is a narration with text: the row builder drops
-// thinking with no text, joins other thinking text to the next tool, and draws a narration as its own row (CODE
-// 18.19841 chunk c5da7eb42, UNVERIFIED on screen). A narration is a thinking block whose signature decodes to
-// "narration" (CODE chunk c7beb2bf5); it counts as `narration`, not under its `thinking:<value>` key.
+// a compaction summary does not. Text that is empty or whitespace only is no row: it is not counted and keeps the run,
+// as the row builder skips it (CODE 18.19841 chunk c5da7eb42). Thinking keeps the run unless it is a narration with
+// text: the row builder drops thinking with no text, joins other thinking text to the next tool, and draws a narration
+// with text as its own row (CODE 18.19841 chunk c5da7eb42, UNVERIFIED on screen). A narration is a thinking block whose
+// signature decodes to "narration" (CODE chunk c7beb2bf5); with text it counts as `narration`, without text under its
+// `thinking:<value>` key like other thinking.
 // Hook rows, compactions and server-tool blocks (server_tool_use, *_tool_result) keep the run: the row builder draws
 // no row for server-tool blocks, and a plain hook notice or a compaction rolls up into the run (CODE 18.19841 chunk
 // c5da7eb42, its roll-up table); a hook notice with a warning or recap stands alone there, which this script cannot
@@ -34,9 +36,15 @@ const thinkingKey = r => `thinking:${typeof r.thinkingDisplay === 'string' ? r.t
 
 const INTERRUPT = /^\s*\[Request interrupted by user/
 const OUTPUT_TAG = /\s*<(local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>/y
+const BASH_OUTPUT = /^\s*<bash-std(?:out|err)>/
 
-/** Whether the text is one or more output tag pairs and whitespace only; each body ends at its first close tag. */
+/**
+ * Whether the text is command output. Text that starts with a bash output tag is output whatever follows, as Desktop's
+ * bash check only tests that start (CODE 18.19841 chunk c5da7eb42). Other text must be output tag pairs and whitespace
+ * only, each body ending at its first close tag, as Desktop's local-command-stdout check requires (same chunk).
+ */
 const isOutput = text => {
+  if (BASH_OUTPUT.test(text)) return true
   let at = 0
   for (let pairs = 0; ; pairs++) {
     OUTPUT_TAG.lastIndex = at
@@ -80,11 +88,14 @@ const protoField = (buf, field) => {
   return found
 }
 
-/** Whether a thinking block is a narration: its signature's field 2.1.8 reads "narration" (CODE 18.19841 c7beb2bf5). */
+/**
+ * Whether a thinking block is a narration: its signature's field 2.1.8 reads "narration" (CODE 18.19841 c7beb2bf5).
+ * The signature is decoded with atob, as Desktop does, so text atob refuses is no narration.
+ */
 const isNarration = b => {
   if (typeof b.signature !== 'string' || !b.signature) return false
   try {
-    const outer = protoField(Buffer.from(b.signature, 'base64'), 2)
+    const outer = protoField(Buffer.from(atob(b.signature), 'latin1'), 2)
     const inner = outer && protoField(outer, 1)
     const kind = inner && protoField(inner, 8)
     return kind !== undefined && kind.toString('utf8') === 'narration'
@@ -142,9 +153,10 @@ export function inventory(text) {
           if (++run === 2) count('toolGroup')
           continue
         }
+        if (b?.type === 'text' && !String(b.text ?? '').trim()) continue
         const server = b?.type === 'server_tool_use' || /_tool_result$/.test(String(b?.type ?? ''))
-        const narration = b?.type === 'thinking' && isNarration(b)
-        const keeps = server || b?.type === 'redacted_thinking' || (b?.type === 'thinking' && !(narration && String(b.thinking ?? '').trim()))
+        const narration = b?.type === 'thinking' && !!String(b.thinking ?? '').trim() && isNarration(b)
+        const keeps = server || b?.type === 'redacted_thinking' || (b?.type === 'thinking' && !narration)
         if (!keeps) run = 0
         if (b?.type === 'text') count('text')
         else if (narration) count('narration')

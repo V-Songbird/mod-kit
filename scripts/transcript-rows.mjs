@@ -40,8 +40,10 @@ const BASH_OUTPUT = /^\s*<bash-std(?:out|err)>/
 
 /**
  * Whether the text is command output. Text that starts with a bash output tag is output whatever follows, as Desktop's
- * bash check only tests that start (CODE 18.19841 chunk c5da7eb42). Other text must be output tag pairs and whitespace
- * only, each body ending at its first close tag, as Desktop's local-command-stdout check requires (same chunk).
+ * bash check only tests that start (CODE 18.19841 chunk c5da7eb42). Other text must be local-command output tag pairs
+ * and whitespace only, each body ending at its first close tag. Desktop's local-command-stdout check accepts one
+ * local-command-stdout pair whose body holds no close tag (same chunk); taking several pairs and local-command-stderr
+ * is this script's own rule, UNVERIFIED against Desktop.
  */
 const isOutput = text => {
   if (BASH_OUTPUT.test(text)) return true

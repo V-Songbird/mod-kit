@@ -38,11 +38,21 @@ const SEEK = (ms) => `(() => {
 })()`
 const SETTLE = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))'
 const WAIT_DONE = 'window.__done ? (window.__report?.failed ?? "ok") : (window.__donePromise ?? new Promise(r => { const t = setInterval(() => { if (window.__done) { clearInterval(t); r(window.__report?.failed ?? "ok") } }, 25); setTimeout(() => { clearInterval(t); r("timeout") }, 30000) }))'
+/**
+ * The bands a whole-document shot is taken in, top to bottom, each at most `max` px tall. A single capture taller than
+ * the GPU's largest texture (16,384 px on many) repeats the top of the page, so a tall document is taken in bands.
+ */
+export function slices(height, max = 4096) {
+  const out = []
+  for (let y = 0; y < height; y += max) out.push({ y, height: Math.min(max, height - y) })
+  return out.length ? out : [{ y: 0, height }]
+}
 const waitExit = (proc, ms = 500) => proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); proc.once('exit', () => { clearTimeout(t); ok() }) })
 
 /**
  * Saves one PNG per entry of `shots` ({ url, name, svgTime?, hover?, crop?, full? }) into `outDir` at width × height CSS
- * px, scale 1; a shot with `full` takes the whole document, past the window's height too. prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
+ * px, scale 1; a shot with `full` takes the whole document, past the window's height too, in bands of `slices`: one `<name>.png`, or
+ * `<name>-1.png`, `<name>-2.png`, … listed in the result's `slices` (its `file` and `sha256` are the first band's). prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
  * animation of the page and of each frame it holds paused at that time; the shot fails when a clock reads back another
  * time. Independent shots run up to `concurrency` pages in parallel unless `serial` is true (real-clock GPU `--measure`).
  */
@@ -133,15 +143,21 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
           const box = (await send('Runtime.evaluate', { expression: `window.__cropClip?.(${pad}) ?? null`, returnByValue: true }, sessionId)).result.value
           if (box && box.width > 0 && box.height > 0) clip = { ...box, scale: 1 }
         }
+        let bands = [{ name, clip }]
         if (shotSpec.full) {
           const doc = (await send('Runtime.evaluate', { expression: '({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight })', returnByValue: true }, sessionId)).result.value
-          clip = { x: 0, y: 0, width: doc.width, height: doc.height, scale: 1 }
+          const parts = slices(doc.height)
+          bands = parts.map((b, k) => ({ name: parts.length > 1 ? `${name}-${k + 1}` : name, clip: { x: 0, y: b.y, width: doc.width, height: b.height, scale: 1 } }))
         }
-        const shot = await send('Page.captureScreenshot', { format: 'png', clip, ...(shotSpec.full && { captureBeyondViewport: true }) }, sessionId)
-        const file = path.join(outDir, `${name}.png`)
-        const png = Buffer.from(shot.data, 'base64')
-        fs.writeFileSync(file, png)
-        results[idx] = { file, mode, t, svgTime, status, sha256: createHash('sha256').update(png).digest('hex'), ...(seek && { seek }), ...(hovered && { hovered }), ...(cropAsk !== null && cropAsk !== false && { clip }) }
+        const saved = []
+        for (const b of bands) {
+          const shot = await send('Page.captureScreenshot', { format: 'png', clip: b.clip, ...(shotSpec.full && { captureBeyondViewport: true }) }, sessionId)
+          const file = path.join(outDir, `${b.name}.png`)
+          const png = Buffer.from(shot.data, 'base64')
+          fs.writeFileSync(file, png)
+          saved.push({ file, sha256: createHash('sha256').update(png).digest('hex') })
+        }
+        results[idx] = { ...saved[0], mode, t, svgTime, status, ...(saved.length > 1 && { slices: saved }), ...(seek && { seek }), ...(hovered && { hovered }), ...(cropAsk !== null && cropAsk !== false && { clip }) }
       } finally {
         await send('Target.closeTarget', { targetId }).catch(() => {})
         children.delete(sessionId)

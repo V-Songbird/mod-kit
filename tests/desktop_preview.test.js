@@ -731,7 +731,9 @@ setTimeout(async () => {
     const handle = (target) => { const k = n++; return Object.freeze({ surface: target.surface, drawn: async () => { if (target.props.refuse) throw new Error('no Text here'); return { type: 'Box', props: { k }, children: [target.component] } }, unmount: async () => {} }) }
     const $ = Object.freeze({ ui: Object.freeze({ mount: async (target) => { if (target.props.reject) throw new Error('cannot draw'); return handle(target) }, press: async () => 'pressed' }), turn: Object.freeze({ start: async () => 'started' }) })
     console.log('RUN ' + t.title + ' ' + JSON.stringify(t.opts))
-    try { await t.body($, 'on'); console.log('PASS ' + t.title) } catch (e) { console.log('FAIL ' + t.title + ': ' + e.message) }
+    const ms = t.opts?.timeoutMs ?? 5000
+    let timer
+    try { await Promise.race([t.body($, 'on'), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timed out after ' + ms + ' ms')), ms) })]); console.log('PASS ' + t.title) } catch (e) { console.log('FAIL ' + t.title + ': ' + e.message) } finally { clearTimeout(timer) }
   }
 }, 0)
 `);
@@ -745,33 +747,45 @@ describe('group', () => {
     if (await $.ui.press({}) !== 'pressed' || await $.turn.start({}) !== 'started' || on !== 'on') throw new Error('the engine was not handed on')
   })
 })
-it('fails after a mount', { timeoutMs: 9 }, async ($) => {
+it('fails after a mount', { timeoutMs: 60000 }, async ($) => {
   await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'ToolUse', props: { refuse: true } })
   await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'AbovePrompt', props: { reject: true } })
+})
+it('hangs past its limit', { timeoutMs: 700 }, async ($) => {
+  await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'AbovePrompt', props: {} })
+  await new Promise(() => {})
 })
 `));
     const out = cp.execFileSync(process.execPath, [file], { encoding: "utf8" });
     const lines = out.trim().split(/\r?\n/).map((l) => (l.startsWith("MODKIT-TREE ") ? JSON.parse(l.slice(12)) : l));
+    const rec = (id, test, component, surface, rest) => ({ id, test, component, surface, requestId: null, placement: null, ...rest });
     assert.deepStrictEqual(lines, [
       "RUN group > two mounts null",
-      { test: "group > two mounts", component: "Pane", surface: "desktop", requestId: "r1", placement: "rail", tree: { type: "Box", props: { k: 0 }, children: ["Pane"] } },
-      { test: "group > two mounts", component: "AbovePrompt", surface: "terminal", requestId: null, placement: null, tree: { type: "Box", props: { k: 1 }, children: ["AbovePrompt"] } },
+      { ...rec(0, "group > two mounts", "Pane", "desktop", { open: true }), requestId: "r1", placement: "rail" },
+      { ...rec(0, "group > two mounts", "Pane", "desktop", { tree: { type: "Box", props: { k: 0 }, children: ["Pane"] } }), requestId: "r1", placement: "rail" },
+      rec(1, "group > two mounts", "AbovePrompt", "terminal", { open: true }),
+      rec(1, "group > two mounts", "AbovePrompt", "terminal", { tree: { type: "Box", props: { k: 1 }, children: ["AbovePrompt"] } }),
       "PASS group > two mounts",
-      'RUN fails after a mount {"timeoutMs":9}',
-      { test: "fails after a mount", component: "AbovePrompt", surface: "desktop", requestId: null, placement: null, refused: "cannot draw" },
-      { test: "fails after a mount", component: "ToolUse", surface: "desktop", requestId: null, placement: null, refused: "no Text here" },
+      'RUN fails after a mount {"timeoutMs":60000}',
+      rec(2, "fails after a mount", "ToolUse", "desktop", { open: true }),
+      rec(3, "fails after a mount", "AbovePrompt", "desktop", { refused: "cannot draw" }),
+      rec(2, "fails after a mount", "ToolUse", "desktop", { refused: "no Text here" }),
       "FAIL fails after a mount: cannot draw",
+      'RUN hangs past its limit {"timeoutMs":700}',
+      rec(4, "hangs past its limit", "AbovePrompt", "desktop", { open: true }),
+      rec(4, "hangs past its limit", "AbovePrompt", "desktop", { tree: { type: "Box", props: { k: 0 }, children: ["AbovePrompt"] }, early: true }),
+      "FAIL hangs past its limit: timed out after 700 ms",
     ]);
     const { items, skipped } = parseTestTrees(out);
-    assert.deepStrictEqual(items.map((i) => [i.n, i.site, i.test]), [[0, "rail", "group > two mounts"]]);
-    assert.deepStrictEqual(skipped.map((s) => s.reason), ["surface terminal: the preview draws Desktop only", "refused: cannot draw", "refused: no Text here"]);
+    assert.deepStrictEqual(items.map((i) => [i.n, i.site, i.test, i.early ?? false]), [[0, "rail", "group > two mounts", false], [1, "band", "hangs past its limit", true]]);
+    assert.deepStrictEqual(skipped.map((s) => s.reason), ["surface terminal: the preview draws Desktop only", "refused: no Text here", "refused: cannot draw"]);
   });
 
   test("maps each component to its preview site", async () => {
     const { siteOf } = await load("preview.mjs");
     assert.deepStrictEqual(
-      [["Pane", "dock"], ["Pane", "rail"], ["Pane", undefined], ["AbovePrompt"], ["SessionMode"], ["AssistantMessage"], ["ToolUse"], ["UserMessage"], ["Theme"]].map(([component, placement]) => siteOf({ component, placement })),
-      ["pane", "rail", "pane", "band", "footer", "message", "tool", null, null],
+      [["Pane", "dock"], ["Pane", "rail"], ["Pane", undefined], ["Pane", "widget"], ["Pane", "inline"], ["AbovePrompt"], ["SessionMode"], ["AssistantMessage"], ["ToolUse"], ["UserMessage"], ["Theme"]].map(([component, placement]) => siteOf({ component, placement })),
+      ["pane", "rail", "pane", null, null, "band", "footer", "message", "tool", null, null],
     );
   });
 
@@ -784,11 +798,18 @@ it('fails after a mount', { timeoutMs: 9 }, async ($) => {
       mark({ test: "c", component: "UserMessage", surface: "desktop", tree: box("3") }),
       mark({ test: "d", component: "Pane", surface: "desktop", refused: "a div is no element" }),
       mark({ test: "e", component: "Pane", surface: "desktop", placement: "rail", tree: box("5") }),
+      mark({ id: 7, test: "f", component: "Pane", surface: "desktop", placement: "widget", open: true }),
+      mark({ id: 7, test: "f", component: "Pane", surface: "desktop", placement: "widget", tree: box("6") }),
+      mark({ id: 8, test: "g", component: "AbovePrompt", surface: "desktop", open: true }),
+      mark({ id: 9, test: "h", component: "ToolUse", surface: "desktop", open: true }),
+      mark({ id: 9, test: "h", component: "ToolUse", surface: "desktop", tree: box("8"), early: true }),
+      mark({ id: 9, test: "h", component: "ToolUse", surface: "desktop", tree: box("9") }),
+      mark({ id: 9, test: "h", component: "ToolUse", surface: "desktop", open: true }),
       "(pass) a",
     ].join("\r\n");
     const { items, skipped } = parseTestTrees(text);
-    assert.deepStrictEqual(items.map((i) => [i.n, i.test, i.site, i.tree.children[0]]), [[0, "a", "band", "1"], [1, "e", "rail", "5"]]);
-    assert.deepStrictEqual(skipped.map((s) => [s.test, s.reason]), [["b", "surface terminal: the preview draws Desktop only"], ["c", "component UserMessage has no preview site"], ["d", "refused: a div is no element"]]);
+    assert.deepStrictEqual(items.map((i) => [i.n, i.test, i.site, i.tree.children[0], i.early ?? false]), [[0, "a", "band", "1", false], [1, "e", "rail", "5", false], [2, "h", "tool", "9", false]]);
+    assert.deepStrictEqual(skipped.map((s) => [s.test, s.reason]), [["b", "surface terminal: the preview draws Desktop only"], ["c", "component UserMessage has no preview site"], ["d", "refused: a div is no element"], ["f", "Pane placement widget has no preview site"], ["g", "not read: the test stopped before its tree was read"]]);
     assert.throws(() => parseTestTrees(`ok\nMODKIT-TREE {"test":`), /line 2 of the test run's output is not a tree record/);
   });
 
@@ -870,6 +891,14 @@ process.exit(1);
     assert.match(html, /dark · timeout/);
     assert.match(html, /<li>Pane on terminal · z: surface terminal: the preview draws Desktop only<\/li>/);
     assert.match(html, /window\.__done = true/, "the capture waits for the sheet's load");
+  });
+
+  test("a whole-document shot is taken in bands no taller than 4,096 px", async () => {
+    const { slices } = await load("capture.mjs");
+    assert.deepStrictEqual(slices(1200), [{ y: 0, height: 1200 }]);
+    assert.deepStrictEqual(slices(4096), [{ y: 0, height: 4096 }]);
+    assert.deepStrictEqual(slices(30020), [0, 4096, 8192, 12288, 16384, 20480, 24576, 28672].map((y) => ({ y, height: Math.min(4096, 30020 - y) })));
+    assert.deepStrictEqual(slices(0), [{ y: 0, height: 0 }]);
   });
 
   test("the page asks for its tree by item and saves under tree-<n>-<mode>", () => {

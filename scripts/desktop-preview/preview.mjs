@@ -516,30 +516,34 @@ export function validateCost(pluginDir, command = ['claude']) {
 
 /** --test: the preview site of a mount, by its component and a Pane's placement; null when the preview has none. */
 export function siteOf({ component, placement }) {
-  if (component === 'Pane') return placement === 'rail' ? 'rail' : 'pane'
+  if (component === 'Pane') return placement === 'rail' ? 'rail' : placement === 'widget' || placement === 'inline' ? null : 'pane'
   return { AbovePrompt: 'band', SessionMode: 'footer', AssistantMessage: 'message', ToolUse: 'tool' }[component] ?? null
 }
 
 const TREE_MARK = 'MODKIT-TREE '
 // Appended to the test file in the temporary copy. Every name is a function declaration, so it holds wherever the file
 // calls `test`. The test's `$` is handed on as an object whose prototype is the engine's own `$` (which is frozen),
-// with only `ui.mount` replaced: each mount is recorded and printed once, at unmount or when the test body ends.
+// with only `ui.mount` replaced. Each mount prints an `open` record, then its tree once, at unmount or when the test
+// body ends; 500 ms before the test's time limit each mount still open prints an `early` tree, so a test the kit
+// stops at its limit still leaves one. Records share the mount's `id`.
 const PRELUDE = (testName, describeName) => `
-function __kitState() { return __kitState.s || (__kitState.s = { stack: [] }) }
+function __kitState() { return __kitState.s || (__kitState.s = { stack: [], n: 0 }) }
 function __kitEmit(rec) { console.log(${JSON.stringify(TREE_MARK)} + JSON.stringify(rec)) }
 function __kitWhy(e) { return String((e && e.message) || e) }
-async function __kitFlush(m) {
+async function __kitFlush(m, early) {
   if (m.done) return
-  m.done = true
+  if (!early) m.done = true
   let tree
-  try { tree = await m.h.drawn() } catch (e) { return __kitEmit({ ...m.meta, refused: __kitWhy(e) }) }
-  __kitEmit({ ...m.meta, tree })
+  try { tree = await m.h.drawn() } catch (e) { if (!early) __kitEmit({ ...m.meta, refused: __kitWhy(e) }); return }
+  if (early && m.done) return
+  __kitEmit({ ...m.meta, tree, ...(early && { early: true }) })
 }
 function __kitEngine($, title, open) {
   async function mount(target) {
-    const meta = { test: title, component: target.component, surface: target.surface, requestId: target.requestId ?? null, placement: target.props?.placement ?? null }
+    const meta = { id: __kitState().n++, test: title, component: target.component, surface: target.surface, requestId: target.requestId ?? null, placement: target.props?.placement ?? null }
     let h
     try { h = await $.ui.mount(target) } catch (e) { __kitEmit({ ...meta, refused: __kitWhy(e) }); throw e }
+    __kitEmit({ ...meta, open: true })
     const m = { h, meta, done: false }
     open.push(m)
     return { ...h, unmount: async () => { await __kitFlush(m); return h.unmount() } }
@@ -548,9 +552,11 @@ function __kitEngine($, title, open) {
 }
 function ${testName}(name, a, b) {
   const body = typeof a === 'function' ? a : b, title = [...__kitState().stack, name].join(' > ')
+  const limit = Number(typeof a === 'function' ? 0 : a && a.timeoutMs) || 5000
   async function run($, ...rest) {
     const open = []
-    try { return await body(__kitEngine($, title, open), ...rest) } finally { for (const m of open) await __kitFlush(m) }
+    const timer = setTimeout(() => { for (const m of open) __kitFlush(m, true) }, Math.max(0, limit - 500))
+    try { return await body(__kitEngine($, title, open), ...rest) } finally { clearTimeout(timer); for (const m of open) await __kitFlush(m) }
   }
   return typeof a === 'function' ? __kitTest(name, run) : __kitTest(name, a, run)
 }
@@ -580,22 +586,28 @@ export function instrumentTest(source) {
 }
 
 /**
- * --test: the trees a test run printed, in order. `items` holds each desktop mount the preview has a site for, numbered
- * from 0; `skipped` holds every other mount with the reason. A marked line that is not JSON fails with its line number.
+ * --test: the trees a test run printed, in mount order. A mount's last record counts, an `open` one only while it has no
+ * other. `items` holds each desktop mount the preview has a site for, numbered from 0; `skipped` holds every other
+ * mount with the reason. A marked line that is not JSON fails with its line number.
  */
 export function parseTestTrees(text) {
-  const items = [], skipped = []
+  const recs = new Map()
   text.split(/\r?\n/).forEach((line, i) => {
     const at = line.indexOf(TREE_MARK)
     if (at < 0) return
     let rec
     try { rec = JSON.parse(line.slice(at + TREE_MARK.length)) } catch (e) { throw new Error(`--test: line ${i + 1} of the test run's output is not a tree record: ${e.message}`) }
+    const key = rec.id ?? `line ${i}`
+    if (!rec.open || !recs.has(key)) recs.set(key, rec)
+  })
+  const items = [], skipped = []
+  for (const rec of recs.values()) {
     const { test = null, component = null, surface = null, requestId = null, placement = null } = rec
     const site = siteOf({ component, placement })
-    const reason = rec.refused !== undefined ? `refused: ${rec.refused}` : surface !== 'desktop' ? `surface ${surface}: the preview draws Desktop only` : !site ? `component ${component} has no preview site` : !rec.tree?.type ? 'no tree' : null
+    const reason = rec.refused !== undefined ? `refused: ${rec.refused}` : surface !== 'desktop' ? `surface ${surface}: the preview draws Desktop only` : !site ? (component === 'Pane' ? `Pane placement ${placement} has no preview site` : `component ${component} has no preview site`) : rec.open ? 'not read: the test stopped before its tree was read' : !rec.tree?.type ? 'no tree' : null
     if (reason) skipped.push({ test, component, surface, requestId, reason })
-    else items.push({ n: items.length, test, component, surface, requestId, placement, site, tree: rec.tree })
-  })
+    else items.push({ n: items.length, test, component, surface, requestId, placement, site, ...(rec.early && { early: true }), tree: rec.tree })
+  }
   return { items, skipped }
 }
 
@@ -638,7 +650,7 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 
 /** --test: the contact sheet, one row per drawn tree with its PNG in each mode, then the skipped mounts. */
 export function contactSheet({ test, desktop, cli, modes, items, skipped }) {
-  const rows = items.map((it) => `<section><h2>${it.n} · ${escapeHtml(it.site)} (${escapeHtml(it.component)}) · ${escapeHtml(it.test ?? '')}</h2><div class="row">${modes.map((m) => `<figure><figcaption>${escapeHtml(m)}${it.status?.[m] && it.status[m] !== 'ok' ? ` · ${escapeHtml(it.status[m])}` : ''}${it.diagnostics?.[m]?.length ? ` · ${escapeHtml(it.diagnostics[m].join(', '))}` : ''}</figcaption><img src="${escapeHtml(it.files[m])}" alt="tree ${it.n} in ${escapeHtml(m)}"></figure>`).join('')}</div></section>`)
+  const rows = items.map((it) => `<section><h2>${it.n} · ${escapeHtml(it.site)} (${escapeHtml(it.component)}) · ${escapeHtml(it.test ?? '')}${it.early ? ' · read before its time limit' : ''}</h2><div class="row">${modes.map((m) => `<figure><figcaption>${escapeHtml(m)}${it.status?.[m] && it.status[m] !== 'ok' ? ` · ${escapeHtml(it.status[m])}` : ''}${it.diagnostics?.[m]?.length ? ` · ${escapeHtml(it.diagnostics[m].join(', '))}` : ''}</figcaption><img src="${escapeHtml(it.files[m])}" alt="tree ${it.n} in ${escapeHtml(m)}"></figure>`).join('')}</div></section>`)
   const skip = skipped.length ? `<h2>Not drawn</h2><ul>${skipped.map((s) => `<li>${escapeHtml(s.component ?? '?')} on ${escapeHtml(s.surface ?? '?')} · ${escapeHtml(s.test ?? '')}: ${escapeHtml(s.reason)}</li>`).join('')}</ul>` : ''
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(test)}</title><style>
 body{margin:0;padding:16px;font:13px/1.4 system-ui,sans-serif;background:#f5f5f3;color:#1f1f1e}
@@ -735,7 +747,7 @@ async function main(argv) {
   let run = null
   if (testFile) {
     run = runTestTrees({ testFile })
-    for (const it of run.items) console.log(`tree ${it.n} ${it.site} (${it.component}): ${it.test}`)
+    for (const it of run.items) console.log(`tree ${it.n} ${it.site} (${it.component}): ${it.test}${it.early ? ' (read before its time limit)' : ''}`)
     for (const s of run.skipped) console.log(`not drawn: ${s.component} on ${s.surface} in ${s.test}: ${s.reason}`)
     if (!run.items.length) throw new Error(`the test mounted no tree the preview draws (claude plugin test exited ${run.exit}):\n${run.output}`)
     input.items = run.items
@@ -819,7 +831,7 @@ async function main(argv) {
       fs.writeFileSync(path.join(out, 'trees.json'), JSON.stringify(manifest, null, 1))
       fs.writeFileSync(path.join(out, 'contact-sheet.html'), contactSheet(manifest))
       const [sheet] = await capture([{ url: `${base}/__out/contact-sheet.html`, name: 'contact-sheet', mode: 'light', full: true }], out, w, h)
-      console.log(`${sheet.file}\t${sheet.status}\t${sheet.sha256}`)
+      for (const s of sheet.slices ?? [sheet]) console.log(`${s.file}\t${sheet.status}\t${s.sha256}`)
       failed ||= sheet.status !== 'ok'
       if (run.exit !== 0) { failed = true; console.log(`the test run exited ${run.exit}; its trees were still drawn:\n${run.output}`) }
     }

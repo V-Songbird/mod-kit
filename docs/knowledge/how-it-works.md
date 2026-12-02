@@ -83,10 +83,10 @@ Every claim in the skill carries one label, so the assistant knows how far to tr
 | `OBS` | Seen on screen, in a screenshot or a live run |
 | `HARNESS` | Drawn by the desktop app's own code on a test page, outside the app, and measured |
 | `CODE` | Read in the build named |
-| `DOC` | Stated by Anthropic's pages or the bundled skill, and not measured |
+| `DOC` | Stated by Anthropic's pages, the bundled skill or its engine types, and not measured |
 | `MOD` | Stated in a community mod's source or README at the commit named, and not measured |
 | `INF` | Inferred from code or records |
-| `UNVERIFIED` | Stated by types or inferred, and never seen on screen |
+| `UNVERIFIED` | Inferred, or stated and never seen where a look rests on it |
 
 Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332. Later code reads on Claude Desktop 18.19841.1.0, with the Claude Code 2.1.332 types, cover which transcript rows reach a mod, what Desktop already shows by topic, and the rows of agents, workflows and child sessions; nothing on that build was seen on screen.
 

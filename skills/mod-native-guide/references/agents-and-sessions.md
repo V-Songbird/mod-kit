@@ -5,7 +5,7 @@ What a mod receives, or can read, when it tracks subagents, Workflow runs and th
 How to read it:
 
 - Every value in every example is made up. Only the key names, the value types and the fixed strings come from a source. Ids keep the format of the real ones (length, prefix, alphabet) and nothing else.
-- Each section names its source. **Types 2.1.332** means the `claude-code.d.ts` that the bundled `plugin-authoring` skill of engine 2.1.332 ships: nobody has captured the payload from a running mod, so it is UNVERIFIED. **Capture 2.1.334** means files that a finished Workflow run of engine 2.1.334 wrote to disk, read with a script that printed key names and value types only. **CODE 18.19841** means read in the renderer bundle of Desktop 18.19841.1.0.
+- Each section names its source. **DOC 2.1.332** means the `claude-code.d.ts` that the bundled `plugin-authoring` skill of engine 2.1.332 ships: nobody has captured the payload from a running mod, so a look that rests on one is UNVERIFIED. **Capture 2.1.334** means files that a finished Workflow run of engine 2.1.334 wrote to disk, read with a script that printed key names and value types only. **CODE 18.19841** means read in the renderer bundle of Desktop 18.19841.1.0.
 - **Undocumented** marks a shape that neither the types nor Anthropic's mods pages describe. It can change in any build without notice, so parse it defensively and keep a fallback.
 - Fields left out of an example are marked `…`. The types list them all.
 
@@ -15,18 +15,18 @@ Desktop already shows running and finished background tasks, workflows among the
 
 | Payload | Where a mod gets it | Source | Documented |
 |---|---|---|---|
-| `agent.spawn` input and answer | a hook on `agent.spawn`, or `$.agent.spawn` | Types 2.1.332 | yes, in the types |
-| `$.agent.list()` entry | the call, or a mock of the `agent.list` hook in a test | Types 2.1.332 | yes, in the types |
-| `session.receive` from a peer | a hook on `session.receive` | Types 2.1.332 | yes, in the types |
-| Workflow tool result | the Workflow call's `result` | Types 2.1.332 | yes, in the types |
+| `agent.spawn` input and answer | a hook on `agent.spawn`, or `$.agent.spawn` | DOC 2.1.332 | yes, in the types |
+| `$.agent.list()` entry | the call, or a mock of the `agent.list` hook in a test | DOC 2.1.332 | yes, in the types |
+| `session.receive` from a peer | a hook on `session.receive` | DOC 2.1.332 | yes, in the types |
+| Workflow tool result | the Workflow call's `result` | DOC 2.1.332 | yes, in the types |
 | Workflow `journal.jsonl` line | a file read from disk | Capture 2.1.334 | undocumented |
 | Workflow agent's transcript and `meta.json` | files read from disk | Capture 2.1.334 | undocumented |
-| An agent that answers only through StructuredOutput | `turn.complete`, the journal, the transcript | Types 2.1.332 and Capture 2.1.334 | partly |
+| An agent that answers only through StructuredOutput | `turn.complete`, the journal, the transcript | DOC 2.1.332 and Capture 2.1.334 | partly |
 | `start_session` result text | the tool's text output | CODE 18.19841 | undocumented |
 
 ## agent.spawn
 
-Source: Types 2.1.332 (`AgentSpawnInput`, `AgentSpawnResult`). Not captured.
+Source: DOC 2.1.332 (`AgentSpawnInput`, `AgentSpawnResult`). Not captured.
 
 The input of a hook on `agent.spawn`, for a subagent that the model started with the Agent tool:
 
@@ -71,7 +71,7 @@ or a refusal, `{ "deny": "Not now." }`. A teammate's answer adds `teammateId` (`
 
 ## $.agent.list()
 
-Source: Types 2.1.332 (`AgentInfo`). Not captured.
+Source: DOC 2.1.332 (`AgentInfo`). Not captured.
 
 The call resolves to an array. In a `claude plugin test` mock, a hook on `agent.list` answers `{ value: [...] }` with the same entries (the shape `SKILL.md` uses in its timeline example). One trimmed entry:
 
@@ -102,7 +102,7 @@ Optional keys the types add: `teammateId`, `parentId`, `spawnedBy` (the plugin t
 
 ## session.receive from a peer
 
-Source: Types 2.1.332 (`SessionReceiveInput`, `SessionReceiveOrigin`). Not captured.
+Source: DOC 2.1.332 (`SessionReceiveInput`, `SessionReceiveOrigin`). Not captured.
 
 A message that another session's model, or another agent's, sent to this conversation:
 
@@ -134,7 +134,7 @@ A hook returns `next(e)`, a rewrite `next({ ...e, text })`, or `{ "consumed": "r
 
 ## Workflow tool result
 
-Source: Types 2.1.332 (`BuiltinToolResults.Workflow`). Not captured.
+Source: DOC 2.1.332 (`BuiltinToolResults.Workflow`). Not captured.
 
 The Workflow call returns at once, before any agent runs:
 
@@ -200,7 +200,7 @@ The assistant, user and attachment records are ordinary transcript records with 
 
 ## An agent that answers only through StructuredOutput
 
-Source: Capture 2.1.334 for the transcript, Types 2.1.332 for `turn.complete`, CODE 18.19841 for the row labels.
+Source: Capture 2.1.334 for the transcript, DOC 2.1.332 for `turn.complete`, CODE 18.19841 for the row labels.
 
 A Workflow agent with an output schema ends its run by calling the `StructuredOutput` tool. In all 10 captured agents the last assistant record held that one `tool_use` and nothing else, and no assistant text came after it. Six of the 10 wrote no assistant text at all. The run ends like this:
 

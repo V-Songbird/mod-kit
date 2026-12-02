@@ -1,6 +1,6 @@
 # Native components and surfaces to imitate
 
-The topic index right after this paragraph was read on Desktop 18.19841.1.0, and each of its rows names its build. Everything below the index was read on Desktop 5.11492.5.0 unless a line says otherwise.
+The topic index, "What Desktop already shows, by topic", names the build of each row: Desktop 18.19841.1.0 or 5.11492.5.0. Everything below the index was read on Desktop 5.11492.5.0 unless a line says otherwise.
 
 CODE: read by two helpers in the renderer bundle (a Desktop bundle file, a Desktop bundle file, the Code-tab chunks) and spot-checked by the coordinator (12 constants re-read: tooltip delay and width, toast timeout, list caps, rail width, desktop cursor). Sizes are compact | comfortable px; Desktop runs comfortable with the second color layer, so take the second figure (and 28, not 32, for a control height with a mouse: `harness-measurements.md`). More components: `native-catalog.md`; the surfaces around a mod: `codetab-surfaces.md`. This is the look to match; a mod reaches it only through the elements in `desktop-elements.md`.
 

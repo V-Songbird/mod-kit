@@ -46,7 +46,7 @@ The input of a hook on `agent.spawn`, for a subagent that the model started with
 
 Optional keys the types add: `model`, `parentAgentId` (absent when the main loop spawns), `isTeammate`, `name`, `cwd`, `resume: { agentId }`, and `workflow`.
 
-A Workflow script's `agent()` call raises the same event with `workflow` set. Its `tool_use_id` is the Workflow call's, shared by every agent of the run, and can be empty on a resumed run:
+A Workflow script's `agent()` call raises the same event with `workflow` set. Its `tool_use_id` is the Workflow call's, shared by every agent of the run, and can be empty on a resumed or server-launched run:
 
 ```json
 {

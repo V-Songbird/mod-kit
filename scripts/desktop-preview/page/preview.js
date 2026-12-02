@@ -333,8 +333,66 @@ function buildThemeSpecimen(column) {
   return wrap
 }
 
-const saveName = () => `${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : 'preview'}-${mode}`
+// --site transcript. Desktop 18.19841's row frames, copied as data (CODE, chunk c2719cf1b): `eS`, the frame a row
+// takes when its spec names none, and `gS`, the Code tab's frame from `ky("70vh")`, which ToolResult takes; ToolGroup
+// takes the same 70vh frame (CODE 5.11492, references/mounts-and-transcript.md section 2). ToolUse's frame was not traced.
+const ROW_FRAME = { contain: 'paint', 'min-width': '0', overflow: 'var(--engine-message-overflow, auto)', 'overflow-clip-margin': 'var(--engine-site-bleed, 0px)' }
+const CODE_TAB_FRAME = { contain: 'paint', 'max-height': '70vh', 'min-width': '0', 'overflow-y': 'auto', 'overflow-x': 'hidden', 'padding-inline': '1px', 'margin-inline': '-1px', '--engine-site-bleed': '1px' }
+const FRAME_INK_ONLY = new Set(['ToolResult', 'ToolGroup'])
+
+/** Whether a tree draws anything, as Desktop 18.19841's `$s` (chunk c2719cf1b); its styled-Box test is not read (INF). */
+function hasInk(node) {
+  if (typeof node === 'string') return node.trim() !== ''
+  if (!node || typeof node !== 'object') return false
+  switch (node.type) {
+    case 'Button': case 'Input': case 'Select': case 'Svg': case 'Client': case 'Code': return true
+    case 'Markdown': return String(node.props?.text ?? '').trim() !== ''
+    case 'engine': return false
+    case 'Link': return node.children?.length ? node.children.some(hasInk) : String(node.props?.label ?? node.props?.href ?? '').trim() !== ''
+    default: return Boolean(node.props?.backgroundColor || node.props?.borderStyle) || (node.children ?? []).some(hasInk)
+  }
+}
+
+/** The ref of the first `engine` node in a tree, where Desktop draws the native row, or null. */
+function engineRef(node) {
+  if (!node || typeof node !== 'object') return null
+  if (node.type === 'engine') return node.ref ?? 0
+  for (const c of node.children ?? []) { const r = engineRef(c); if (r !== null) return r }
+  return null
+}
+
+/**
+ * A plain stand-in for a native row: Desktop's row components need the app's providers, so the preview cannot mount
+ * them. Text goes in by textContent. A withheld row shows "…", as Desktop re-renders the row with that text.
+ */
+function standIn(kind, props, text, withheld) {
+  const el = document.createElement('div')
+  el.setAttribute('data-preview-stand-in', kind)
+  const line = (cls, body) => { const d = document.createElement('div'); d.className = cls; d.textContent = body; return d }
+  const short = (v, n) => { const s = typeof v === 'string' ? v : JSON.stringify(v) ?? ''; return s.length > n ? `${s.slice(0, n)}…` : s }
+  if (kind === 'UserMessage') { el.className = 'preview-user-row'; el.appendChild(line('preview-user-bubble', withheld ? '…' : String(props?.text ?? ''))) }
+  else if (kind === 'AssistantMessage') { el.className = 'preview-prose'; el.textContent = withheld ? '…' : String(props?.text ?? '') }
+  else if (kind === 'ToolUse') {
+    const first = props?.input && typeof props.input === 'object' ? Object.values(props.input).find((v) => typeof v === 'string') : null
+    el.appendChild(line('preview-tool-row', withheld ? '…' : `${props?.tool ?? 'Tool'}${first ? ` ${short(first, 80)}` : ''}${props?.isErrored ? ' · failed' : ''}`))
+  } else if (kind === 'ToolResult') el.appendChild(line('preview-tool-result', withheld ? '…' : short(props?.output ?? '', 300)))
+  else if (kind === 'ToolGroup') { const calls = props?.calls ?? []; el.appendChild(line('preview-tool-row', `${calls.length} tool calls: ${[...new Set(calls.map((c) => c.tool))].join(', ')}`)) }
+  else el.appendChild(line('preview-note', kind === 'compaction' ? 'Conversation compacted' : kind === 'hookNotice' ? `Hook ${text ?? ''}` : kind === 'queued' ? `Queued: ${text ?? ''}` : String(text ?? '')))
+  return el
+}
+
+/** A native row's wrapper as Desktop 18.19841 writes it (chunk c2719cf1b): display contents, so it draws no box. */
+function rowWrapper(attr, value, child) {
+  const w = document.createElement('div')
+  w.setAttribute(attr, value)
+  w.style.display = 'contents'
+  w.appendChild(child)
+  return w
+}
+
+const saveName = () =>`${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : 'preview'}-${mode}`
 let hostRef = null, regionRef = null, liftsRef = false, leavesRef = []
+const rowHosts = [], rowBoxes = []
 const baseDiags = []
 
 try {
@@ -543,6 +601,61 @@ try {
     if (wireMissing) report.wire = { unavailable: wireMissing }
     const specimen = buildThemeSpecimen(column)
     regionRef = specimen
+  } else if (input.site === 'transcript') {
+    // Each row in order: a drawn row in Desktop's frame and the engine's own builder, the others as plain stand-ins in
+    // Desktop's display-contents wrappers. The page grows with the rows, so a whole-document shot holds every one.
+    for (const el of [frame, ground, document.getElementById('panel'), column]) { el.style.height = 'auto'; el.style.overflow = 'visible' }
+    frame.style.minHeight = '100vh'
+    document.getElementById('panel').style.position = 'relative'
+    const list = document.createElement('div')
+    list.className = 'preview-transcript'
+    column.appendChild(list)
+    report.tree = 'transcript rows'
+    report.rows = []
+    if (wireMissing) report.wire = { unavailable: wireMissing }
+    for (const row of input.rows ?? []) {
+      const kind = row.component ?? row.native
+      const entry = { n: row.n, ...(row.component ? { component: row.component } : { native: row.native }), requestId: row.requestId, state: row.state }
+      let shown = null
+      if (row.state === 'drawn') {
+        if (kind === 'ToolGroup') list.appendChild(rowWrapper('data-engine-native', kind, standIn(kind, row.props)))
+        const checked = checkWireTree(row.tree, WireMod?.__parseRender, true)
+        const { parsedTree, ...wireInfo } = checked
+        const verdict = wireVerdict(wireInfo, wireMissing)
+        entry.wire = verdict.wire
+        baseDiags.push(...verdict.diags.map((d) => ({ ...d, message: `row ${row.n}: ${d.message}` })))
+        const tree = treeToDraw(row.tree, checked)
+        const ref = tree ? engineRef(tree) : null, ink = tree ? hasInk(tree) : false
+        const hidden = kind === 'ToolGroup' ? !ink : FRAME_INK_ONLY.has(kind) && ref !== null && !ink
+        const frameEl = document.createElement('div')
+        for (const [k, v] of Object.entries(FRAME_INK_ONLY.has(kind) ? CODE_TAB_FRAME : ROW_FRAME)) frameEl.style.setProperty(k, v)
+        if (hidden) frameEl.style.display = 'none'
+        frameEl.setAttribute('data-engine-row-instance', row.requestId)
+        const host = document.createElement('div')
+        host.setAttribute('data-plugin-drawn', kind)
+        frameEl.appendChild(host)
+        list.appendChild(frameEl)
+        E('attach')(host, '')
+        if (tree) leavesRef.push(...E('build')(host, E('defaultShaper')(tree), { handlers, clients: null, liftsHoverCards: false }))
+        else entry.drawn = 'nothing: Desktop\'s wire validator refused the tree'
+        // The native row goes where the tree's engine node sits; with the frame hidden, it stays a native row.
+        if (ref !== null && kind !== 'ToolGroup') {
+          if (hidden) list.appendChild(rowWrapper('data-engine-native', kind, shown = standIn(kind, row.props)))
+          else { const slot = document.createElement('div'); slot.setAttribute('data-engine-slot', ''); slot.setAttribute('slot', `engine-${ref}`); slot.appendChild(standIn(kind, row.props)); host.appendChild(slot) }
+        }
+        entry.frame = hidden ? 'hidden' : 'shown'
+        entry.engineSlot = ref !== null
+        rowHosts.push({ n: row.n, host, frameEl: hidden ? null : frameEl })
+        if (!hidden) shown = frameEl
+      } else if (row.state === 'withheld') {
+        list.appendChild(rowWrapper('data-engine-withheld', '', shown = standIn(kind, row.props, row.text, true)))
+      } else {
+        list.appendChild(rowWrapper('data-engine-native', kind, shown = standIn(kind, row.props, row.text)))
+      }
+      rowBoxes.push([entry, shown])
+      report.rows.push(entry)
+    }
+    regionRef = list
   } else {
     const rawTree = input.tree ?? sample
     const checked = checkWireTree(rawTree, WireMod?.__parseRender, input.wireSource === 'cli')
@@ -595,10 +708,12 @@ try {
   regionRef?.getBoundingClientRect()
   await document.fonts.ready
   await Promise.all([...document.fonts].filter((f) => f.status === 'loading').map((f) => f.loaded.catch(() => {})))
-  if (hostRef?.shadowRoot) {
-    await Promise.all([...hostRef.shadowRoot.querySelectorAll('img')].map((i) => (i.complete ? null : new Promise((ok) => { i.onload = i.onerror = ok }))))
+  for (const h of [hostRef, ...rowHosts.map((r) => r.host)]) if (h?.shadowRoot) {
+    await Promise.all([...h.shadowRoot.querySelectorAll('img')].map((i) => (i.complete ? null : new Promise((ok) => { i.onload = i.onerror = ok }))))
   }
   await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
+  for (const [entry, el] of rowBoxes) entry.box = el ? box(el) : null
+  for (const { n, host, frameEl } of rowHosts) if (frameEl) baseDiags.push(...diagnose(host.shadowRoot, frameEl, false, []).map((d) => ({ ...d, message: `row ${n}: ${d.message}` })))
 
   if (regionRef && !hostRef) {
     // Specimen contrast & link-under-glass check for --site theme.

@@ -8,6 +8,7 @@
 //                          [--press <key>]... [--input <key=text>]... [--submit <key[=text]>]...
 //                          [--select <key=val>]... [--pointer <x,y>]... [--step-frames] [--no-shader]]
 //                         [--tree <tree.json>] [--site pane|rail|band|footer|message|tool|theme]
+//                         [--site transcript (--rows <rows.json> | --from-jsonl <session.jsonl> [--last <n>])]
 //                         [--theme <theme.json>] [--settings user]
 //                         [--timeline <timeline.json> | --times <ms,ms,...>] [--reduced-motion] [--video]
 //                         [--hover <key|text|selector>] [--crop [padPx]]
@@ -32,11 +33,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extractAsar } from './asar.mjs'
 import { capture } from './capture.mjs'
 import { LOCATOR_HASH, locate } from './locate.mjs'
+import { parseLast, readRows, rowsFromJsonl } from './rows.mjs'
 import { readSettings } from './settings.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PAGE = path.join(here, 'page')
-export const SITES = ['pane', 'rail', 'band', 'footer', 'message', 'tool', 'theme']
+export const SITES = ['pane', 'rail', 'band', 'footer', 'message', 'tool', 'theme', 'transcript']
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
 const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
 
@@ -257,11 +259,29 @@ const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
 }
 
 /**
+ * One transcript row's answer, as Desktop 18.19841's withEngineMessageRow reads it (CODE, chunk c2719cf1b): no answer
+ * before the timer is `withheld` (the native row with its text replaced by "…"); a refused ask, an unhooked session
+ * or a tree that is only an `engine` node is `native` (with the answer's props when it rewrote them); any other tree is
+ * `drawn`, and the native row then shows only in the tree's `engine` node, when it holds one.
+ */
+export function rowState(row, answer) {
+  if (answer === null) return { state: 'withheld', props: row.props, hooked: true, rewritten: false, drawnBy: [] }
+  if (answer.subtype !== 'success') return { state: 'native', props: row.props, hooked: false, rewritten: false, drawnBy: [], refused: String(answer.error ?? 'refused') }
+  const res = answer.response ?? {}, drawnBy = res.drawn_by ?? [], rewritten = res.rewritten === true
+  const props = rewritten && res.props && typeof res.props === 'object' ? res.props : row.props
+  if (res.hooked === false || !res.tree || typeof res.tree !== 'object' || res.tree.type === 'engine') return { state: 'native', props, hooked: res.hooked !== false, rewritten, drawnBy }
+  return { state: 'drawn', props, tree: res.tree, hooked: true, rewritten, drawnBy }
+}
+
+/**
  * Starts a headless `claude -p` session over stream-json with a temporary copy of `pluginDir` (no user message, so no
  * model turn runs and zero tokens are spent), attaches as a desktop client, answers host UI queries (`ui_prompt_*`,
  * `ui_copy`), executes any interactive `actions`, and returns the live rendered tree, theme, shader and side effects.
+ * With `rows` it reads the theme, then asks each `ask` row in order, one at a time, waiting up to `rowTimeoutMs` for
+ * each (Desktop's withhold timer, 5 s on 18.19841), and returns the rows with their states instead of a site's tree.
  */
-export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000 }) {
+export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000, rows = null, rowTimeoutMs = 5000 }) {
+  if (rows) timeoutMs += rows.filter((r) => r.kind === 'ask').length * rowTimeoutMs
   const manifest = path.join(pluginDir, '.claude-plugin', 'plugin.json')
   if (!fs.existsSync(manifest)) throw new Error(`--plugin needs a plugin folder with .claude-plugin/plugin.json: ${pluginDir}`)
   const name = JSON.parse(fs.readFileSync(manifest, 'utf8')).name
@@ -310,11 +330,19 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     }
   })
   let seq = 0
-  const ask = (request) => {
+  const post = (request) => {
     const id = `q${++seq}`
     const answer = new Promise((ok) => waiting.set(id, ok))
     p.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`)
-    return Promise.race([answer, gone]).then((r) => { if (r.subtype !== 'success') throw new Error(`the CLI refused ${request.subtype}: ${r.error ?? JSON.stringify(r).slice(0, 300)}`); return r.response })
+    return { id, answer }
+  }
+  const ask = (request) => Promise.race([post(request).answer, gone]).then((r) => { if (r.subtype !== 'success') throw new Error(`the CLI refused ${request.subtype}: ${r.error ?? JSON.stringify(r).slice(0, 300)}`); return r.response })
+  // A row's raw answer, or null when the timer fires first; a late answer then finds no waiter and is dropped.
+  const askRow = (request) => {
+    const { id, answer } = post(request)
+    let timer
+    const late = new Promise((ok) => { timer = setTimeout(() => { waiting.delete(id); ok(null) }, rowTimeoutMs) })
+    return Promise.race([answer, late, gone]).finally(() => clearTimeout(timer))
   }
   const client = { surface: 'desktop', client_id: 'mod-kit-preview' }
   const readThemeState = async () => {
@@ -387,6 +415,23 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
   try {
     await ask({ subtype: 'initialize' })
     await ask({ subtype: 'ui_attach', ...client, viewport: { columns: 100, rows: 40, isFullscreen: true }, draws: ['Theme', 'Shader', 'PartCell'], answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_paint', 'ui_prompt_suggest', 'ui_read_selection'] })
+    if (rows) {
+      const { theme } = await readThemeState()
+      const out = []
+      for (const row of rows) {
+        if (row.kind !== 'ask') { out.push({ n: row.n, native: row.native, requestId: row.requestId, state: 'not asked', text: row.text }); continue }
+        const answer = await askRow({ subtype: 'ui_render', ...client, component: row.component, instance_id: row.requestId, props: row.props, viewport: { columns: 80, rows: 30, isFullscreen: true } })
+        out.push({ n: row.n, component: row.component, requestId: row.requestId, ...rowState(row, answer) })
+      }
+      const drawnBy = [...new Set(out.flatMap((r) => r.drawnBy ?? []))]
+      return {
+        cli, plugin: name, site: 'transcript', tree: null, theme, shader: null, frames: null, rows: out,
+        live: {
+          cli, plugin: name, site: 'transcript', hooked: out.some((r) => r.hooked), drawnBy, panes: [], shownPaneId: null, ...effects,
+          rows: out.map(({ n, component, native, requestId, state, rewritten, refused }) => ({ n, ...(component ? { component } : { native }), requestId, state, ...(rewritten && { rewritten }), ...(refused && { refused }) })),
+        },
+      }
+    }
     const snapshots = []
     let state = await probeSites(site)
     let thState = await readThemeState()
@@ -729,8 +774,27 @@ async function main(argv) {
   if (has('test')) {
     if (!testFile) throw new Error('--test needs a *.test.ts or *.test.tsx file')
     if (!arg('shots')) throw new Error('--test needs --shots <dir>: it saves a PNG and a report per tree, and a contact sheet')
-    const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure'].find(has)
+    const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure', 'rows', 'from-jsonl', 'last'].find(has)
     if (no) throw new Error(`--test takes no --${no}: the test decides each tree and its site`)
+  }
+  // --site transcript: its flags and its rows are checked before any Desktop lookup.
+  let rows = null
+  if (arg('site') === 'transcript') {
+    const feeders = ['rows', 'from-jsonl'].filter(has)
+    if (feeders.length !== 1) throw new Error('--site transcript needs one of --rows <file> or --from-jsonl <session.jsonl>')
+    if (!arg('plugin')) throw new Error('--site transcript needs --plugin <mod dir>: each row is asked of its hooks')
+    const no = ['tree', 'timeline', 'times', 'shader', 'frames', 'click', 'measure', 'step-frames', 'video', 'press', 'input', 'submit', 'select', 'pointer', 'pane', 'props', 'hover', 'crop'].find(has)
+    if (no) throw new Error(`--site transcript takes no --${no}: it draws each row once, as answered`)
+    if (has('last') && !has('from-jsonl')) throw new Error('--last needs --from-jsonl: it keeps the last rows of the session')
+    const file = arg(feeders[0])
+    if (!file) throw new Error(`--${feeders[0]} needs a file`)
+    let text
+    try { text = fs.readFileSync(file, 'utf8') } catch (e) { throw new Error(`--${feeders[0]}: cannot read ${file}: ${e.code ?? e.message}`) }
+    rows = feeders[0] === 'rows' ? readRows(text) : rowsFromJsonl(text, { last: has('last') ? parseLast(arg('last')) : 30 })
+    if (!rows.length) throw new Error(`--from-jsonl: ${file} holds no row the preview draws`)
+  } else {
+    const no = ['rows', 'from-jsonl', 'last'].find(has)
+    if (no) throw new Error(`--${no} needs --site transcript`)
   }
   const { asar, version } = findAsar(arg('asar'))
   const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
@@ -769,8 +833,13 @@ async function main(argv) {
       actions,
       stepFrames,
       stageSize: { width: w, height: h },
+      rows,
     })
     input.site = live.site
+    if (rows) {
+      input.rows = live.rows
+      for (const r of live.rows) console.log(`row ${r.n} ${r.component ?? r.native} ${r.requestId}: ${r.state}${r.rewritten ? ' (rewritten)' : ''}${r.refused ? ` (refused: ${r.refused})` : ''}`)
+    }
     input.tree = input.tree ?? live.tree
     input.theme = live.theme ?? input.theme
     input.live = live.live
@@ -810,11 +879,12 @@ async function main(argv) {
     ? modes.flatMap((m) => input.frames.map((f, i) => ({ url: `${base}/preview.html?mode=${m}&frame=${i}`, name: `frame-${String(i).padStart(4, '0')}-${m}`, mode: m, t: f.t, svgTime: f.svgTime })))
     : input.items
       ? modes.flatMap((m) => input.items.map((it) => ({ url: `${base}/preview.html?mode=${m}&item=${it.n}`, name: treeName(it.n, m), mode: m })))
-      : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m }))
+      // A transcript takes the whole document, in bands of at most 4,096 px, so every row is in a PNG.
+      : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m, ...(input.rows && { full: true }) }))
   let failed = false
   try {
     const results = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop })
-    for (const r of results) { console.log(`${r.file}\t${r.status}\t${r.sha256}`); failed ||= r.status !== 'ok' }
+    for (const r of results) { for (const s of r.slices ?? [r]) console.log(`${s.file}\t${r.status}\t${s.sha256}`); failed ||= r.status !== 'ok' }
     if (run) {
       const status = new Map(results.map((r, i) => [list[i].name, r.status]))
       const items = run.items.map(({ tree, ...it }) => {

@@ -24,6 +24,10 @@
   .preview-prose p { margin: 0; }
   .preview-prose a { color: var(--cds-text-link-color, var(--cds-text-accent)); text-decoration: underline; }
   .preview-fence { background: var(--code-fence-bg, var(--cds-surface-1)); border: 1px solid var(--cds-border); border-radius: 8px; padding: 10px 14px; font-family: var(--cds-font-mono, monospace); font-size: 13px; line-height: 19px; color: var(--cds-text-primary); }
+  /* --site transcript: the list's gap is the preview's own; Desktop's transcript list gap was not traced. */
+  .preview-transcript { display: flex; flex-direction: column; gap: 20px; max-width: 100%; }
+  .preview-tool-result { color: var(--cds-text-secondary); font-family: var(--cds-font-mono, monospace); font-size: 12px; line-height: 17px; padding: 4px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .preview-note { color: var(--cds-text-muted, var(--cds-text-secondary)); font-size: 13px; line-height: 18px; }
   #out { display: none; }
 </style>
 </head>

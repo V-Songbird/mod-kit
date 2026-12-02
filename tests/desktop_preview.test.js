@@ -389,7 +389,7 @@ describe("preview cache and server", () => {
     assert.doesNotMatch(fs.readFileSync(engPath, "utf8"), /warm-marker/, "a changed locator hash re-runs locate");
   });
 
-  test("accepts all seven site names and parses ordered interactive flags", async () => {
+  test("accepts all eight site names and parses ordered interactive flags", async () => {
     const { readInput, parseActions, SITES } = await load("preview.mjs");
     for (const site of SITES) assert.strictEqual(readInput({ site }).site, site);
     assert.throws(() => readInput({ site: "unknown" }), /--site must be/);
@@ -922,6 +922,210 @@ process.exit(1);
     const b = run("--test", "x.test.tsx");
     assert.match(b.stderr, /--test needs --shots <dir>/);
     assert.strictEqual(b.status, 1);
+    const c = run("--test", "x.test.tsx", "--rows", "r.json", "--shots", "o");
+    assert.deepStrictEqual([c.status, c.stderr.trim()], [1, "--test takes no --rows: the test decides each tree and its site"]);
+  });
+});
+
+describe("transcript rows", () => {
+  const rowsModule = () => load("rows.mjs");
+  // A synthetic session, shaped like the records tests/transcript_rows.test.js uses.
+  const asst = (uuid, content) => ({ uuid, type: "assistant", message: { role: "assistant", content } });
+  const user = (uuid, content, extra) => ({ uuid, type: "user", message: { role: "user", content }, ...extra });
+  const call = (id, name) => ({ type: "tool_use", id, name, input: { file_path: `${id}.js` } });
+  const field = (n, bytes) => Buffer.concat([Buffer.from([n * 8 + 2, bytes.length]), bytes]);
+  const narration = (text) => ({ type: "thinking", thinking: text, signature: field(2, field(1, field(8, Buffer.from("narration")))).toString("base64") });
+  const SESSION = [
+    { type: "api-request", n: 1 },
+    { type: "attachment", attachment: { type: "hook_success", hookName: "SessionStart" } },
+    user("p1", "first prompt"),
+    user("m1", "meta text", { isMeta: true }),
+    asst("a1", [{ type: "thinking", thinking: "weighing", signature: "s" }, { type: "text", text: "Reading two files." }]),
+    asst("a2", [call("t1", "Read"), { type: "text", text: " " }, call("t2", "Grep")]),
+    user("r1", [{ type: "tool_result", tool_use_id: "t1", content: "one" }], { toolUseResult: { file: "one" } }),
+    user("r2", [{ type: "tool_result", tool_use_id: "t2", content: "bad", is_error: true }]),
+    asst("a3", [narration("Checking the fixture next.")]),
+    asst("a4", [call("t3", "Bash")]),
+    user("r3", [{ type: "tool_result", tool_use_id: "t3", content: "ok" }]),
+    asst("a5", [{ type: "text", text: "Done." }, { type: "text", text: "Also this." }]),
+    user("i1", "[Request interrupted by user]"),
+    { type: "system", subtype: "compact_boundary" },
+    user("s1", "summary", { isCompactSummary: true }),
+    { type: "attachment", attachment: { type: "queued_command", prompt: "later" } },
+    user("p2", [{ type: "text", text: "second prompt" }]),
+    asst("a6", [{ type: "text", text: "Second reply." }]),
+  ].map((r) => JSON.stringify(r)).join("\n") + "\nnot json\n";
+
+  test("builds the rows of a session in order, with the transcript counter's rules", async () => {
+    const { rowsFromJsonl } = await rowsModule();
+    const rows = rowsFromJsonl(SESSION);
+    assert.deepStrictEqual(rows.map((r) => [r.n, r.component ?? r.native, r.requestId]), [
+      [0, "hookNotice", "line2-hook"],
+      [1, "UserMessage", "p1-0"],
+      [2, "AssistantMessage", "a1-1"],
+      [3, "ToolUse", "t1"],
+      [4, "ToolUse", "t2"],
+      [5, "ToolGroup", "group:t1"],
+      [6, "narration", "a3-0"],
+      [7, "ToolUse", "t3"],
+      [8, "ToolResult", "t3"],
+      [9, "AssistantMessage", "a5-0"],
+      [10, "AssistantMessage", "a5-1"],
+      [11, "compaction", "line14-compaction"],
+      [12, "queued", "line16-queued"],
+      [13, "UserMessage", "p2-0"],
+      [14, "AssistantMessage", "a6-0"],
+    ]);
+    assert.deepStrictEqual(rows[1].props, { text: "first prompt", origin: { kind: "composer" }, isExpanded: true });
+    assert.deepStrictEqual([rows[2], rows[9], rows[10], rows[14]].map((r) => r.props.isFirstOfReply), [true, false, false, true]);
+    assert.deepStrictEqual(rows[3].props, { tool_use_id: "t1", tool: "Read", input: { file_path: "t1.js" }, isRunning: false, isErrored: false, isInterrupted: false, output: { file: "one" } });
+    assert.deepStrictEqual([rows[4].props.output, rows[4].props.isErrored], ["bad", true]);
+    assert.deepStrictEqual(rows[5].props, { calls: [rows[3].props, rows[4].props].map(({ tool_use_id, tool, input, isRunning, isErrored, isInterrupted, output }) => ({ tool_use_id, tool, input, isRunning, isErrored, isInterrupted, output })), isActive: false, isExpanded: false });
+    assert.deepStrictEqual(rows[8].props, { tool_use_id: "t3", tool: "Bash", output: "ok", isErrored: false });
+    assert.deepStrictEqual([rows[6].text, rows[12].text, rows[0].text], ["Checking the fixture next.", "later", "SessionStart"]);
+  });
+
+  test("gives as many rows of each kind as the transcript counter counts", async () => {
+    const { rowsFromJsonl } = await rowsModule();
+    const { inventory } = await import(pathToFileURL(path.join(__dirname, "..", "scripts", "transcript-rows.mjs")).href);
+    const t = inventory(SESSION).totals, rows = rowsFromJsonl(SESSION);
+    const count = (k) => rows.filter((r) => (r.component ?? r.native) === k).length;
+    assert.deepStrictEqual(
+      [count("UserMessage"), count("AssistantMessage"), count("ToolUse"), count("ToolGroup"), count("narration"), count("hookNotice"), count("compaction"), count("queued")],
+      [t.userPrompt, t.text, t.toolUse, t.toolGroup, t.narration, t.hookRow, t.compaction, t.queuedCommand],
+    );
+  });
+
+  test("keeps the last rows, not turns, and gives none for an empty or unreadable file", async () => {
+    const { rowsFromJsonl } = await rowsModule();
+    const last = rowsFromJsonl(SESSION, { last: 3 });
+    assert.deepStrictEqual(last.map((r) => [r.n, r.requestId]), [[0, "line16-queued"], [1, "p2-0"], [2, "a6-0"]]);
+    assert.deepStrictEqual(rowsFromJsonl(""), []);
+    assert.deepStrictEqual(rowsFromJsonl("﻿" + JSON.stringify({ type: "user", message: { content: "hi" } })).map((r) => r.requestId), ["line1-0"]);
+  });
+
+  test("--last takes a whole number from 1 to 500", async () => {
+    const { parseLast } = await rowsModule();
+    assert.deepStrictEqual(["1", "30", "500"].map(parseLast), [1, 30, 500]);
+    for (const bad of ["0", "501", "1.5", "x", "", undefined]) assert.throws(() => parseLast(bad), /--last takes a whole number of rows from 1 to 500/);
+  });
+
+  test("a rows file is a list or { rows }, with defaulted ids, known components and native kinds", async () => {
+    const { readRows } = await rowsModule();
+    const rows = readRows(JSON.stringify({ rows: [{ component: "AssistantMessage", props: { text: "hi", isFirstOfReply: true } }, { native: "narration", text: "n" }, { component: "ToolUse", requestId: "t1", props: {} }, { component: "ToolResult", requestId: "t1", props: {} }] }));
+    assert.deepStrictEqual(rows.map((r) => [r.n, r.kind, r.component ?? r.native, r.requestId]), [[0, "ask", "AssistantMessage", "row-0"], [1, "native", "narration", "row-1"], [2, "ask", "ToolUse", "t1"], [3, "ask", "ToolResult", "t1"]]);
+    assert.strictEqual(readRows(JSON.stringify([{ native: "compaction" }]))[0].text, "");
+    const refused = [
+      ["[]", /non-empty list/],
+      ["{}", /non-empty list/],
+      ["nope", /not JSON/],
+      ['[{"component":"Pane","props":{}}]', /row 0: component must be one of/],
+      ['[{"native":"thinking"}]', /row 0: native must be one of narration, hookNotice, compaction, queued/],
+      ['[{"component":"ToolUse","props":[]}]', /row 0: props must be an object/],
+      ['[{"component":"ToolUse"}]', /row 0: props must be an object/],
+      ['[1]', /row 0 is not an object/],
+      ['[{"component":"ToolUse","requestId":"a","props":{}},{"component":"ToolUse","requestId":"a","props":{}}]', /row 1: requestId a is used twice/],
+    ];
+    for (const [text, re] of refused) assert.throws(() => readRows(text), re, text);
+  });
+
+  test("reads a row's answer as Desktop's message row does", async () => {
+    const { rowState } = await load("preview.mjs");
+    const row = { props: { text: "x" } };
+    const ok = (response) => ({ subtype: "success", response });
+    assert.strictEqual(rowState(row, null).state, "withheld");
+    assert.deepStrictEqual(rowState(row, { subtype: "error", error: "no hook" }), { state: "native", props: row.props, hooked: false, rewritten: false, drawnBy: [], refused: "no hook" });
+    assert.strictEqual(rowState(row, ok({ hooked: false, tree: { type: "Box" } })).state, "native");
+    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: { text: "y" }, hooked: true, rewritten: true, drawnBy: ["m"] });
+    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: false, props: { text: "z" }, tree: { type: "Box", props: {}, children: [] }, drawn_by: ["m"] })), { state: "drawn", props: row.props, tree: { type: "Box", props: {}, children: [] }, hooked: true, rewritten: false, drawnBy: ["m"] });
+  });
+
+  test("fetchPlugin asks each row in order, never a native-only row, and withholds a row with no answer in time", async () => {
+    const { fetchPlugin } = await load("preview.mjs");
+    const { readRows } = await rowsModule();
+    const dir = tmp();
+    const cliFile = path.join(dir, "rows-cli.js");
+    fs.writeFileSync(cliFile, `
+const fs = require("node:fs");
+if (process.argv.includes("--version")) { console.log("2.1.332 (stub)"); process.exit(0); }
+const log = ${JSON.stringify(path.join(dir, "log.json"))}, seen = [];
+let buf = "";
+const send = (o) => console.log(JSON.stringify(o));
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (let i; (i = buf.indexOf("\\n")) >= 0;) {
+    const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+    const q = m.request, ok = (response) => send({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
+    seen.push(q); fs.writeFileSync(log, JSON.stringify(seen));
+    if (q.subtype !== "ui_render" || q.component === "Theme") { ok(q.subtype === "ui_render" ? { tree: { type: "engine", ref: 0 }, props: {}, hooked: true, drawn_by: [] } : {}); continue; }
+    const id = q.instance_id;
+    if (id === "drawn") ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Box", props: {}, children: [] } });
+    else if (id === "rewritten") ok({ hooked: true, rewritten: true, drawn_by: ["m"], props: { text: "new" }, tree: { type: "engine", ref: 0 } });
+    else if (id === "refused") send({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error: "no such row" } });
+    else if (id === "late") setTimeout(() => ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Text", props: {}, children: ["late"] } }), 400);
+    else ok({ hooked: true, rewritten: false, drawn_by: [], props: q.props, tree: { type: "engine", ref: 0 } });
+  }
+});
+setInterval(() => {}, 1000);`);
+    const rows = readRows(JSON.stringify([
+      { component: "AssistantMessage", requestId: "drawn", props: { text: "a", isFirstOfReply: true } },
+      { native: "narration", text: "n" },
+      { component: "UserMessage", requestId: "rewritten", props: { text: "old" } },
+      { component: "ToolResult", requestId: "refused", props: { output: "o" } },
+      { component: "AssistantMessage", requestId: "late", props: { text: "b" } },
+      { component: "ToolUse", requestId: "native", props: { tool: "Read" } },
+    ]));
+    const res = await fetchPlugin({ pluginDir: path.join(__dirname, "fixtures", "desktop-preview-shader"), command: [process.execPath, cliFile], rows, rowTimeoutMs: 200 });
+    assert.strictEqual(res.site, "transcript");
+    assert.deepStrictEqual(res.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "native"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"]]);
+    assert.deepStrictEqual(res.rows[2].props, { text: "new" });
+    assert.strictEqual(res.rows[3].refused, "no such row");
+    assert.deepStrictEqual(res.live.rows[2], { n: 2, component: "UserMessage", requestId: "rewritten", state: "native", rewritten: true });
+    assert.ok(!JSON.stringify(res.live.rows).includes('"props"'), "the report keeps ids and states, not row text");
+    const asked = JSON.parse(fs.readFileSync(path.join(dir, "log.json"), "utf8")).filter((q) => q.subtype === "ui_render" && q.component !== "Theme");
+    assert.deepStrictEqual(asked.map((q) => [q.component, q.instance_id]), [["AssistantMessage", "drawn"], ["UserMessage", "rewritten"], ["ToolResult", "refused"], ["AssistantMessage", "late"], ["ToolUse", "native"]]);
+    assert.deepStrictEqual(asked[0], { subtype: "ui_render", surface: "desktop", client_id: "mod-kit-preview", component: "AssistantMessage", instance_id: "drawn", props: { text: "a", isFirstOfReply: true }, viewport: { columns: 80, rows: 30, isFullscreen: true } });
+  });
+
+  test("checks --site transcript's flags and rows before looking for Desktop", () => {
+    const script = path.join(DIR, "preview.mjs");
+    const dir = tmp();
+    const rowsFile = path.join(dir, "rows.json");
+    fs.writeFileSync(rowsFile, "[]");
+    const run = (...args) => { const r = cp.spawnSync(process.execPath, [script, ...args], { encoding: "utf8" }); return [r.status, r.stderr.trim()]; };
+    assert.deepStrictEqual(run("--site", "transcript"), [1, "--site transcript needs one of --rows <file> or --from-jsonl <session.jsonl>"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--rows", rowsFile, "--from-jsonl", "s.jsonl", "--plugin", "m"), [1, "--site transcript needs one of --rows <file> or --from-jsonl <session.jsonl>"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--rows", rowsFile), [1, "--site transcript needs --plugin <mod dir>: each row is asked of its hooks"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--rows", rowsFile, "--plugin", "m", "--tree", "t.json"), [1, "--site transcript takes no --tree: it draws each row once, as answered"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--rows", rowsFile, "--plugin", "m", "--press", "k"), [1, "--site transcript takes no --press: it draws each row once, as answered"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--rows", rowsFile, "--plugin", "m", "--last", "5"), [1, "--last needs --from-jsonl: it keeps the last rows of the session"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--from-jsonl", rowsFile, "--plugin", "m", "--last", "0"), [1, "--last takes a whole number of rows from 1 to 500, such as 30; not 0"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--rows", rowsFile, "--plugin", "m"), [1, "--rows takes a non-empty list of rows, or { \"rows\": [...] }"]);
+    assert.deepStrictEqual(run("--site", "transcript", "--from-jsonl", rowsFile, "--plugin", "m"), [1, `--from-jsonl: ${rowsFile} holds no row the preview draws`]);
+    assert.deepStrictEqual(run("--site", "transcript", "--rows", path.join(dir, "none.json"), "--plugin", "m")[1].startsWith("--rows: cannot read"), true);
+    assert.deepStrictEqual(run("--rows", rowsFile), [1, "--rows needs --site transcript"]);
+    assert.deepStrictEqual(run("--from-jsonl", rowsFile, "--plugin", "m"), [1, "--from-jsonl needs --site transcript"]);
+  });
+
+  test("the page draws stand-ins by textContent in Desktop's native and withheld wrappers, and a drawn row in its frame", () => {
+    const block = pageBlock(/^\s*\} else if \(input\.site === 'transcript'\) \{[\s\S]*?\n {2}\} else \{/m);
+    assert.match(block, /rowWrapper\('data-engine-withheld', ''/);
+    assert.match(block, /rowWrapper\('data-engine-native', kind/);
+    assert.match(block, /setAttribute\('data-engine-row-instance', row\.requestId\)/);
+    assert.match(block, /setAttribute\('slot', `engine-\$\{ref\}`\)/);
+    assert.match(block, /checkWireTree\(row\.tree, WireMod\?\.__parseRender, true\)/);
+    const stand = pageBlock(/^function standIn\([\s\S]*?\n\}\n/m);
+    assert.match(stand, /setAttribute\('data-preview-stand-in', kind\)/);
+    assert.doesNotMatch(stand, /innerHTML/, "row text never goes in as HTML");
+    assert.match(stand, /textContent/);
+  });
+
+  test("a frame that holds the native row and no ink is hidden, as Desktop hides a frameInkOnly row", () => {
+    const { hasInk, engineRef } = new Function(`${["hasInk", "engineRef"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk, engineRef }`)();
+    const engine = { type: "engine", ref: 2 };
+    assert.strictEqual(engineRef({ type: "Box", children: [{ type: "Text", children: ["a"] }, engine] }), 2);
+    assert.strictEqual(engineRef({ type: "Box", children: [] }), null);
+    assert.deepStrictEqual([hasInk({ type: "Box", children: [engine, " "] }), hasInk({ type: "Box", children: [{ type: "Text", children: ["a"] }] }), hasInk({ type: "Box", props: { borderStyle: "round" } }), hasInk({ type: "Markdown", props: { text: " " } }), hasInk({ type: "Svg", props: {} })], [false, true, true, false, true]);
   });
 });
 

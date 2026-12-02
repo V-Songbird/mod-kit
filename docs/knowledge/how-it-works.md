@@ -22,7 +22,7 @@ This page explains each part of Mod Kit and what it adds to a session. It extend
 - [The reference pages](#the-reference-pages)
 - [The audit](#the-audit)
 
-Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere; the Desktop preview's `--plugin` and `--shader` run `claude --version`, then start `claude -p --setting-sources project`. With `--plugin --cwd <dir>` that process starts in that folder, so that project's settings and hooks also run. Its `--test` runs `claude --version`, then `claude plugin test` on a temporary copy of the mod, which starts no model turn, and its `--measure` also runs `claude plugin validate <mod>`. Claude Code may send what [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) describes, such as usage metrics and error reports.
+Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere; the Desktop preview's `--plugin` and `--shader` run `claude --version`, then start `claude -p --setting-sources project`. With `--plugin --cwd <dir>` that process starts in that folder, so that project's settings and hooks also run. Its `--test` runs `claude --version`, then `claude plugin test` on a temporary copy of the mod, which starts no model turn, and its `--measure` also runs `claude plugin validate <mod>`. Its `--site transcript` reads one rows file (`--rows`) or one session transcript (`--from-jsonl`), and hands each row's text to the mod's hooks in that local `claude -p` process. Claude Code may send what [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) describes, such as usage metrics and error reports.
 
 ## What you can do
 
@@ -34,6 +34,7 @@ Mod Kit ships one skill and one agent that the assistant reads, plus scripts the
 | Find out why a mod draws wrong | "Why do my mod's buttons touch?" |
 | Learn what the docs leave out | "What do the mods pages say that `plugin-authoring` does not?" |
 | See an animation frame by frame | "Show my band after 0, 2 and 5 turns, with its drawing at 0, 0.5 and 1 second" |
+| See what a fold leaves in the chat | "Preview my mod on the last 30 rows of this session transcript" |
 
 Mod Kit has no settings.
 
@@ -52,7 +53,7 @@ Why you would want it:
 
 The preview can load a mod folder directly through `claude -p` with no model turn, press its controls, check hover cards, play a `Shader` in the app's worker, and report wire or layout traps such as touching buttons, overflow or low contrast.
 
-It can also save one picture per moment of an animation, and a video when `ffmpeg` is installed. For states that depend on turns or token counts, the preview runs a test of the mod and draws every tree the test mounts on the desktop app, in light and dark, with a contact sheet of all of them. Some things still need the real app: the window around the chat, `Client` frames, sound and display scaling. A picture's look is settled only by a screenshot of the app.
+It can also save one picture per moment of an animation, and a video when `ffmpeg` is installed. For states that depend on turns or token counts, the preview runs a test of the mod and draws every tree the test mounts on the desktop app, in light and dark, with a contact sheet of all of them. For a mod that rewrites or folds chat rows, it asks the mod for each row of a list, or of a real session transcript, in order, and draws the whole column: the rows the mod drew, the rows it left alone, the rows it did not answer in time, and the rows the desktop app never asks a mod for, which it shows as plain stand-ins. Some things still need the real app: the window around the chat, `Client` frames, sound and display scaling. A picture's look is settled only by a screenshot of the app.
 
 A mod is a plugin that draws inside Claude Code: a band above the prompt, a pane beside the chat, a toast, a theme. The types say what each element accepts, but not how the Claude desktop app draws it. With Mod Kit the assistant starts from rules measured on the desktop app and the terminal, and paints with theme keys, the named colors that follow light and dark.
 

@@ -690,9 +690,9 @@ export function parseTestTrees(text) {
  * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
  * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
  * the last 4,000 characters of its output without the tree lines. A run past `timeoutMs`, or one under way when this
- * process gets SIGINT or SIGTERM, is stopped with every process it started: on Windows through taskkill, on macOS and
- * Linux as its own process group, where a process that left the group keeps running. A signal then ends this process
- * with exit code 128 plus the signal's number.
+ * process gets SIGINT or (on macOS and Linux, as Windows delivers none a handler sees) SIGTERM, is stopped with every
+ * process it started: on Windows through taskkill, on macOS and Linux as its own process group, where a process that
+ * left the group keeps running. A signal then ends this process with exit code 128 plus the signal's number.
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)

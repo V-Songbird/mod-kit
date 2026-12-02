@@ -97,7 +97,7 @@ The call resolves to an array. In a `claude plugin test` mock, a hook on `agent.
 Optional keys the types add: `teammateId`, `parentId`, `spawnedBy` (the plugin that spawned it), `name`, `effort`, `lastRequest`, `usage` and `cost`.
 
 - `status` is one of `pending`, `running`, `waiting`, `idle`, `completed`, `failed`, `killed`. `taskStatus` is the engine's stored status, which does not tell `waiting` from `idle`.
-- **A Workflow run's agents are not in this list** (types: "a workflow's are not"). Their ids appear in `agent.spawn` and in their own loop's events, and in no list. To follow a run, read its journal (below).
+- **A Workflow run's agents are not in this list** (DOC 2.1.332, types: "a workflow's are not"). Their ids appear in `agent.spawn` and in their own loop's events, and in no list. To follow a run, read its journal (below).
 - An entry stays until the engine drops the task, so a finished subagent can still be listed for a while.
 
 ## session.receive from a peer
@@ -212,9 +212,9 @@ A Workflow agent with an output schema ends its run by calling the `StructuredOu
 
 What this means for a mod:
 
-- **The answer is not text.** `turn.complete`'s `answer` is "the assistant's final visible text this turn" (types). For an agent like these, expect an empty string, or a short line the agent wrote before its last tool calls. That value is an inference from the capture: no `turn.complete` of such an agent was captured, and the types do not say whether a workflow agent raises one to a mod.
+- **The answer is not text.** `turn.complete`'s `answer` is "the assistant's final visible text this turn" (DOC 2.1.332, types). For an agent like these, expect an empty string, or a short line the agent wrote before its last tool calls. That value is an inference from the capture: no `turn.complete` of such an agent was captured, and the types do not say whether a workflow agent raises one to a mod.
 - **The answer is in the journal.** Read the agent's `result` line in `journal.jsonl`, or the `structured_output` attachment's `data` in its transcript. The two were equal in the capture.
-- `agent.report` is not raised for a Workflow script's `agent()` (types), and `tool.offer` never asks about StructuredOutput (types).
+- `agent.report` is not raised for a Workflow script's `agent()` (DOC 2.1.332, types), and `tool.offer` never asks about StructuredOutput (DOC 2.1.332, types).
 - Desktop labels the tool row "Returning result" while it runs, "Returned result" when done and "Failed to return result" on an error (CODE 18.19841).
 
 A list or pane that shows each agent's last answer must fall back to the journal's `result` when `answer` is empty, or say that the agent answered with data. Never show an empty row as "no answer".

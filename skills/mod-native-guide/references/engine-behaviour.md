@@ -83,7 +83,7 @@ Other bounds: 64 panes per roster (more refuses the whole roster, ENG 87); no ca
 | The tree passes 2,000 nodes, depth 32 or 262,144 characters (6.28899; on 18.19841, 160,000 entries, 35 levels or 262,144 text characters in one top child, CODE 18.19841 `Pt` in `c5539b346`) | refused whole, same as above, with no message to the person | cap every list before building it; count about six nodes per row with an Svg |
 | One node breaks its own bound (a 501st option, a bad `href`, an oversized Svg) | only that node degrades to its children or to plain text | nothing: the rest draws |
 | The hook does not answer in 20 s | the old tree stays; after a retry and a second miss the component is marked unhooked and draws nothing until the session re-asks | never await a slow call inside `ui.render`: read from `$.state`, and fill the state from an event |
-| The hook runs past its budget (10 s in the types) | the engine drops the answer; the person may see the skip as a dim transcript line only while the folder hot-reloads | same |
+| The hook runs past its budget (10 s, DOC 2.1.332, types) | the engine drops the answer; the person may see the skip as a dim transcript line only while the folder hot-reloads | same |
 | State of an old shape after an update | reads as absent | the empty state is also the "shape changed" state: make it read well |
 
 The first two rows are CODE; the "on screen" column for the band and the footer is INF (only the pane's placeholder was read).

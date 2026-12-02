@@ -88,7 +88,7 @@ Every claim in the skill carries one label, so the assistant knows how far to tr
 | `INF` | Inferred from code or records |
 | `UNVERIFIED` | Inferred, or stated and never seen where a look rests on it |
 
-Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332. Later code reads on Claude Desktop 18.19841.1.0, with the Claude Code 2.1.332 types, cover which transcript rows reach a mod, what Desktop already shows by topic, and the rows of agents, workflows and child sessions; nothing on that build was seen on screen.
+Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332. Later reads of the renderer of Claude Desktop 18.19841.1.0 (CODE) and of the Claude Code 2.1.332 types (DOC) cover which transcript rows reach a mod, what Desktop already shows by topic, and the rows of agents, workflows and child sessions; nothing on that build was seen on screen.
 
 ## The reference pages
 

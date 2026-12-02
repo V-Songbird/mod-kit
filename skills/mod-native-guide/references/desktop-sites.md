@@ -1,6 +1,6 @@
 # Render sites on Desktop (5.11492.5.0, engine 2.1.325; re-read on 6.28899.6)
 
-CODE unless marked: engine chunk a Desktop bundle file, Code-tab sites a Desktop bundle file, and the 2.1.325 types and `reference.md`. OBS lines are from owner screenshots. A helper re-read the CODE values in 6.28899 on 2026-11-26 (engine chunk a Desktop bundle file, Code-tab a Desktop bundle file); about twelve held as written, and the changes are marked "6.28899".
+CODE unless marked: engine chunk a Desktop bundle file, Code-tab sites a Desktop bundle file, and, as DOC 2.1.325, the types and `reference.md`. OBS lines are from owner screenshots. A helper re-read the CODE values in 6.28899 on 2026-11-26 (engine chunk a Desktop bundle file, Code-tab a Desktop bundle file); about twelve held as written, and the changes are marked "6.28899".
 
 ## AbovePrompt (the band)
 
@@ -88,7 +88,7 @@ A native info toast: `<plugin>: <text>`, cut at 240 characters (CODE, re-read in
 - A plain dim line is easy to miss; a bordered `round` Box gives a result weight. A pending state is one dim line, never a colored card: a green card read as a verdict before there was one (OBS).
 - Spinner site: `1lh`, `nowrap`.
 
-## Sites added in the 2.1.325 types (not used by the project yet: UNVERIFIED on screen)
+## Sites added in the 2.1.325 types (DOC 2.1.325; not used by the project yet: UNVERIFIED on screen)
 
 - `Placed`: a row in the conversation, from `$.ui.place({ id })`.
 - `Backdrop`: a scene behind the chat (`absolute inset-0 -z-10`, inert), with blur, tint and opacity for the glass over it.

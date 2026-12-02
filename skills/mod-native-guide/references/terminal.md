@@ -66,7 +66,7 @@ Lessons (OBS and CODE):
 | Footer (`SessionMode`) | dim text after the engine's segments, joined by a dim ` · ` |
 | `PromptHint` | dim, one row, truncated |
 | Toast | `plugin: text`, 4,000 ms; a stacked box in fullscreen, else one notification line. `timeoutMs` is a whole number, 1 to 60,000, else the call is refused (CODE, the 60000 maximum and the 4000 default). A toast still waiting gives way, unseen, to the same plugin's newer one (CODE, engine text "gives way to the plugin's newer ones, unseen"). New in 2.1.330 types: the first 2,000 characters are drawn (10,000 remotely); `holdToasts` keeps toasts waiting undrawn, and past 50 waiting the oldest leaves (CODE, the 50) |
-| `$.ui.log` | `to` is `transcript` (default) or `debug`; the terminal draws the first 2,000 characters, a remote surface 10,000, the debug log keeps 10,000 (types 2.1.330; the clipping code was not found). The 120 and 1,000 limits earlier read here belong to `$.ui.notify`: title clipped at 120 on one line, text at 1,000 (CODE 2.1.330) |
+| `$.ui.log` | `to` is `transcript` (default) or `debug`; the terminal draws the first 2,000 characters, a remote surface 10,000, the debug log keeps 10,000 (DOC 2.1.330, types; the clipping code was not found). The 120 and 1,000 limits earlier read here belong to `$.ui.notify`: title clipped at 120 on one line, text at 1,000 (CODE 2.1.330) |
 | Status | a pinned low-priority notification line `plugin: text` |
 
 `bodyColumns` is exact in the terminal: tier layouts by it there (the project uses 78 and 42 for the band, 48 and 32 for a pane).

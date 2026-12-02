@@ -103,6 +103,185 @@ describe("createRecorder", () => {
     assert.deepStrictEqual(createRecorder(undefined, { format: "other", events: { x: 1 } }).toJSON().events, {});
     assert.deepStrictEqual(createRecorder(undefined, "junk").toJSON().events, {});
   });
+
+  test("returns whether a call added a name, shape, id or surface", async () => {
+    const { createRecorder, LIMITS } = await load("hooks/recorder.mjs");
+    const rec = createRecorder({ ...LIMITS, shapesPerName: 2, names: 2 });
+    assert.strictEqual(rec.recordEvent("a", { x: 1 }), true);
+    assert.strictEqual(rec.recordEvent("a", { x: 2 }), false);
+    assert.strictEqual(rec.recordEvent("a", { y: 1 }), true);
+    assert.strictEqual(rec.recordEvent("a", { z: 1 }), false, "a shape past shapesPerName is counted in other");
+    assert.strictEqual(rec.recordRender("Pane", "p1", { a: 1 }, "desktop"), true);
+    assert.strictEqual(rec.recordRender("Pane", "p1", { a: 1 }, "desktop"), false);
+    assert.strictEqual(rec.recordRender("Pane", "p2", { a: 1 }, "desktop"), true);
+    assert.strictEqual(rec.recordRender("Pane", "p2", { a: 1 }, "terminal"), true);
+    assert.strictEqual(rec.recordRender("Pane", "p2", { b: 1 }, "terminal"), true);
+    assert.strictEqual(rec.recordEvent("b", {}), true);
+    assert.strictEqual(rec.recordEvent("c", {}), false, "a name past names is dropped");
+  });
+
+  test("keeps names like __proto__ and constructor as plain entries", async () => {
+    const { createRecorder } = await load("hooks/recorder.mjs");
+    const rec = createRecorder();
+    for (const name of ["__proto__", "constructor", "toString"]) assert.strictEqual(rec.recordEvent(name, {}), true);
+    assert.strictEqual(rec.recordRender("hasOwnProperty", "__proto__", {}, "__proto__"), true);
+    const out = rec.toJSON();
+    assert.deepStrictEqual(Object.keys(out.events).sort(), ["__proto__", "constructor", "toString"]);
+    for (const name of ["__proto__", "constructor", "toString"]) assert.strictEqual(out.events[name].n, 1);
+    assert.deepStrictEqual(Object.keys(out.renders), ["hasOwnProperty"]);
+    assert.deepStrictEqual(out.renders.hasOwnProperty.ids, ["__proto__"]);
+    assert.strictEqual(Object.getOwnPropertyDescriptor(out.renders.hasOwnProperty.surfaces, "__proto__").value, 1);
+    assert.deepStrictEqual(Object.keys(Object.prototype), []);
+    const resumed = createRecorder(undefined, out);
+    assert.strictEqual(resumed.recordEvent("__proto__", {}), false);
+    const again = resumed.toJSON();
+    assert.strictEqual(Object.getOwnPropertyDescriptor(again.events, "__proto__").value.n, 2);
+    assert.strictEqual(again.events.constructor.n, 1);
+  });
+
+  test("drops a saved record's malformed parts and recounts its bytes", async () => {
+    const { createRecorder, FORMAT } = await load("hooks/recorder.mjs");
+    const junk = createRecorder(undefined, { format: FORMAT, events: [1], renders: "x", bytes: 5, dropped: -3 }).toJSON();
+    assert.deepStrictEqual(junk.events, {});
+    assert.deepStrictEqual(junk.renders, {});
+    assert.strictEqual(junk.dropped, 0);
+    assert.strictEqual(junk.bytes, JSON.stringify({ ...junk, bytes: 0 }).length);
+    const saved = {
+      format: FORMAT,
+      events: { good: { n: 2, shapes: { "{}": 2 }, other: 0 }, bad: { n: "2", shapes: {}, other: 0 }, worse: null },
+      renders: {
+        Pane: { n: 1, ids: ["p"], props: { "{}": 1 }, other: 0, surfaces: { desktop: 1 } },
+        Band: { n: 1, ids: [3], props: {}, other: 0, surfaces: {} },
+      },
+      dropped: 4,
+      bytes: 0,
+    };
+    const out = createRecorder(undefined, saved).toJSON();
+    assert.deepStrictEqual(Object.keys(out.events), ["good"]);
+    assert.deepStrictEqual(Object.keys(out.renders), ["Pane"]);
+    assert.strictEqual(out.dropped, 4);
+    assert.strictEqual(out.bytes, JSON.stringify({ ...out, bytes: 0 }).length);
+  });
+});
+
+describe("createProbe", () => {
+  // An in-memory stand-in for `$.store` under one key; `hold` makes each set wait until it is released.
+  function fakeStore(initial) {
+    const store = { value: initial, gets: 0, sets: [], hold: false, waiting: [], failGet: 0, failSet: 0 };
+    store.api = {
+      get: async () => {
+        store.gets += 1;
+        if (store.failGet > 0) {
+          store.failGet -= 1;
+          throw new Error("get failed");
+        }
+        return store.value;
+      },
+      set: (value) => {
+        if (store.failSet > 0) {
+          store.failSet -= 1;
+          return Promise.reject(new Error("store full"));
+        }
+        const write = () => {
+          store.sets.push(value);
+          store.value = value;
+        };
+        if (!store.hold) return Promise.resolve(write());
+        return new Promise((resolve) => store.waiting.push(() => resolve(write())));
+      },
+    };
+    return store;
+  }
+
+  test("records another plugin's store events and skips its own dispatches and ui.render", async () => {
+    const { createProbe, SELF } = await load("hooks/recorder.mjs");
+    const store = fakeStore();
+    const probe = createProbe();
+    await probe.hear("store.set", { key: "k", value: { a: 1 } }, "other-mod", store.api);
+    await probe.hear("store.get", { key: "k" }, "other-mod", store.api);
+    await probe.hear("store.set", { key: "probe", value: {} }, SELF, store.api);
+    await probe.hear("ui.render", { component: "Pane" }, "engine", store.api);
+    const events = store.value.events;
+    assert.deepStrictEqual(Object.keys(events).sort(), ["store.get", "store.set"]);
+    assert.strictEqual(events["store.set"].n, 1);
+    assert.deepStrictEqual(store.value.renders, {});
+  });
+
+  test("its SELF is the manifest's name", async () => {
+    const { SELF } = await load("hooks/recorder.mjs");
+    const manifest = JSON.parse(fs.readFileSync(path.join(PROBE, ".claude-plugin", "plugin.json"), "utf8"));
+    assert.strictEqual(SELF, manifest.name);
+  });
+
+  test("saves a new shape at once and repeats every flushEvery hits", async () => {
+    const { createProbe, LIMITS } = await load("hooks/recorder.mjs");
+    const store = fakeStore();
+    const probe = createProbe(LIMITS, 3);
+    await probe.hear("tool.call", { tool: "Bash" }, "engine", store.api);
+    assert.strictEqual(store.sets.length, 1);
+    await probe.hear("tool.call", { tool: "Read" }, "engine", store.api);
+    await probe.hear("tool.call", { tool: "Edit" }, "engine", store.api);
+    assert.strictEqual(store.sets.length, 1);
+    await probe.hear("tool.call", { tool: "Grep" }, "engine", store.api);
+    assert.strictEqual(store.sets.length, 2);
+    assert.strictEqual(store.value.events["tool.call"].n, 4);
+  });
+
+  test("a save asked for while one is pending writes once more, with the latest record", async () => {
+    const { createProbe } = await load("hooks/recorder.mjs");
+    const store = fakeStore();
+    store.hold = true;
+    const probe = createProbe();
+    const first = probe.hear("a", { x: 1 }, "engine", store.api);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(store.waiting.length, 1);
+    await probe.hear("a", { y: 1 }, "engine", store.api);
+    await probe.hear("a", { z: 1 }, "engine", store.api);
+    store.hold = false;
+    store.waiting.shift()();
+    await first;
+    assert.strictEqual(store.sets.length, 2);
+    assert.deepStrictEqual(Object.keys(store.value.events.a.shapes).sort(), ["{x:number}", "{y:number}", "{z:number}"]);
+  });
+
+  test("concurrent first calls share one load, and a failed load is retried without rejecting", async () => {
+    const { createProbe } = await load("hooks/recorder.mjs");
+    const store = fakeStore();
+    store.failGet = 1;
+    const probe = createProbe();
+    await Promise.all([probe.hear("a", {}, "engine", store.api), probe.hear("b", {}, "engine", store.api)]);
+    assert.strictEqual(store.gets, 1);
+    assert.strictEqual(store.sets.length, 0);
+    await probe.hear("c", {}, "engine", store.api);
+    assert.strictEqual(store.gets, 2);
+    assert.deepStrictEqual(Object.keys(store.value.events), ["c"]);
+    await Promise.all([probe.hear("d", {}, "engine", store.api), probe.hear("e", {}, "engine", store.api)]);
+    assert.strictEqual(store.gets, 2);
+  });
+
+  test("a failed save never rejects, and a later hit still saves", async () => {
+    const { createProbe } = await load("hooks/recorder.mjs");
+    const store = fakeStore();
+    store.failSet = 1;
+    const probe = createProbe();
+    await probe.hear("a", {}, "engine", store.api);
+    assert.strictEqual(store.sets.length, 0);
+    await probe.hear("b", {}, "engine", store.api);
+    assert.deepStrictEqual(Object.keys(store.value.events).sort(), ["a", "b"]);
+  });
+
+  test("draw records the component, id, props shape and surface", async () => {
+    const { createProbe } = await load("hooks/recorder.mjs");
+    const store = fakeStore();
+    const probe = createProbe();
+    await probe.draw({ component: "AssistantMessage", requestId: "msg_1", props: { text: SECRET }, surface: "desktop" }, store.api);
+    const draw = store.value.renders.AssistantMessage;
+    assert.strictEqual(draw.n, 1);
+    assert.deepStrictEqual(draw.ids, ["msg_1"]);
+    assert.deepStrictEqual(draw.props, { "{text:string}": 1 });
+    assert.deepStrictEqual(draw.surfaces, { desktop: 1 });
+    assert.ok(!JSON.stringify(store.value).includes(SECRET));
+  });
 });
 
 describe("reader", () => {
@@ -177,6 +356,35 @@ describe("reader", () => {
     assert.ok(lines.find((line) => line.startsWith("     ") && line.endsWith("plain.json")));
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  test("refuses an unknown flag with exit 2", async () => {
+    const { run } = await load("read.mjs");
+    const dir = fresh();
+    const file = path.join(dir, "x.json");
+    fs.writeFileSync(file, "{}");
+    const refused = run(["summary", file, "--bogus"]);
+    assert.strictEqual(refused.code, 2);
+    assert.match(refused.text, /unknown flag --bogus/);
+    assert.strictEqual(run(["dump", file, "--shapes"]).code, 0);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("says when find stops at its limit", async () => {
+    const { run } = await load("read.mjs");
+    const dir = fresh();
+    for (let i = 0; i < 200; i += 1) fs.writeFileSync(path.join(dir, `f${String(i).padStart(3, "0")}.json`), "{}");
+    const full = run(["find", dir]);
+    assert.strictEqual(full.code, 0);
+    assert.strictEqual(full.text.split("\n").length, 200);
+    assert.doesNotMatch(full.text, /stopped after/);
+    fs.writeFileSync(path.join(dir, "f200.json"), "{}");
+    const cut = run(["find", dir]);
+    assert.strictEqual(cut.code, 0);
+    const lines = cut.text.split("\n");
+    assert.strictEqual(lines.length, 201);
+    assert.match(lines[200], /stopped after 200 \.json files/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 describe("probe mod files", () => {
@@ -190,5 +398,10 @@ describe("probe mod files", () => {
     assert.match(source, /on\('\*'/);
     assert.match(source, /on\('ui\.render', \{ plugin: '\*' \}/);
     assert.ok(!/deny|next\(\{/.test(source), "the probe must pass every event on unchanged");
+    assert.ok(!/\bawait\b/.test(source), "the probe must never wait before next(e)");
+    assert.ok(!source.includes("startsWith('store.')"), "the probe must keep other plugins' store events");
+    assert.match(source, /next\.origin/);
+    assert.match(source, /import \{ createProbe \} from '\.\/recorder\.mjs'/);
+    assert.match(manifest.description, /requestId/);
   });
 });

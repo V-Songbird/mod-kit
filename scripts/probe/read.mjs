@@ -2,8 +2,9 @@
 // Reads what the probe mod recorded, and any mod's JSON store file.
 //   node read.mjs summary <file>          events and drawings the probe saw, with their shapes
 //   node read.mjs dump <file> [--shapes]  the whole file as JSON; --shapes prints each top-level value's shape instead
-//   node read.mjs find <dir>              the .json files under a folder (3 levels), marking those that hold a probe record
-// A bare <file> means summary. Read-only: it writes nothing.
+//   node read.mjs find <dir>              the .json files under a folder (3 levels, 200 files), marking those that hold a
+//                                         probe record, and saying so when it stopped at 200
+// A bare <file> means summary; any flag but --shapes is refused with exit 2. Read-only: it writes nothing.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -63,8 +64,13 @@ export function shapesOf(parsed) {
   return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, shapeOf(value)]))
 }
 
-/** The .json files under `dir`, 3 levels down at most and 200 at most, each marked when it holds a probe record. */
-export function findFiles(dir, depth = 3, found = []) {
+const FIND_LIMIT = 200
+
+/**
+ * The .json files under `dir`, 3 levels down at most and `limit` at most, each marked when it holds a probe record.
+ * When a .json file past the limit was met, the list's `isCut` is true.
+ */
+export function findFiles(dir, depth = 3, found = [], limit = FIND_LIMIT) {
   let entries
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -72,11 +78,15 @@ export function findFiles(dir, depth = 3, found = []) {
     return found
   }
   for (const entry of entries) {
-    if (found.length >= 200) break
+    if (found.isCut) break
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (depth > 0 && entry.name !== 'node_modules' && entry.name !== '.git') findFiles(full, depth - 1, found)
+      if (depth > 0 && entry.name !== 'node_modules' && entry.name !== '.git') findFiles(full, depth - 1, found, limit)
     } else if (entry.name.endsWith('.json')) {
+      if (found.length >= limit) {
+        found.isCut = true
+        break
+      }
       let isProbe = false
       try {
         const stat = fs.statSync(full)
@@ -103,12 +113,16 @@ export function run(argv) {
   const words = argv.filter(arg => !arg.startsWith('--'))
   const flags = argv.filter(arg => arg.startsWith('--'))
   const commands = ['summary', 'dump', 'find']
+  const usage = 'usage: read.mjs summary <file> | dump <file> [--shapes] | find <dir>'
+  const unknown = flags.find(flag => flag !== '--shapes')
+  if (unknown) return { code: 2, text: `unknown flag ${unknown}; ${usage}` }
   const [command, target] = commands.includes(words[0]) ? words : ['summary', words[0]]
-  if (!target) return { code: 2, text: 'usage: read.mjs summary <file> | dump <file> [--shapes] | find <dir>' }
+  if (!target) return { code: 2, text: usage }
   try {
     if (command === 'find') {
       const files = findFiles(target)
       const lines = files.map(f => `${f.isProbe ? 'probe' : '     '}  ${String(f.bytes).padStart(9)}  ${f.file}`)
+      if (files.isCut) lines.push(`stopped after ${FIND_LIMIT} .json files under ${target}; run find on a deeper folder to see the rest`)
       return { code: 0, text: lines.join('\n') || `no .json files under ${target}` }
     }
     const parsed = readJson(target)

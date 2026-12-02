@@ -6,7 +6,7 @@ import { NON_MESSAGE, inventory } from '../transcript-rows.mjs'
 
 /** The transcript components the preview asks, one ui.render each. */
 export const ROW_COMPONENTS = ['UserMessage', 'AssistantMessage', 'ToolUse', 'ToolResult', 'ToolGroup']
-/** The row kinds Desktop 18.19841 draws without asking a mod: a narration, a hook notice, a compaction line, a queued send. */
+/** The row kinds Desktop 18.19841 draws without asking a mod: a narration, a hook notice, a compaction line, a send still queued. */
 export const NATIVE_ONLY = ['narration', 'hookNotice', 'compaction', 'queued']
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -56,9 +56,11 @@ const blockText = (content) => typeof content === 'string' ? content : Array.isA
  * same rules as its counts. A prompt asks UserMessage; text asks AssistantMessage, with isFirstOfReply on the first
  * after each prompt; each tool call asks ToolUse, with its output and error from its tool_result (the record's
  * toolUseResult when it holds one result); a lone finished call also asks ToolResult; a run of two or more calls asks
- * one ToolGroup after the run. Narrations, hook rows, compactions and queued commands are native rows. Text and prompt
- * rows take `<record uuid>-<block index>` as requestId, tool rows the tool_use id, a group `group:<first id>`; Desktop's
- * own item ids differ (UNVERIFIED).
+ * one ToolGroup after the run. A queued command in a saved transcript was delivered, so it asks UserMessage like a prompt
+ * when its text is one, as mounts-and-transcript.md section 2a gives a delivered queued send; whether Desktop rebuilds a
+ * user item from that attachment, and with which origin, is UNVERIFIED. Narrations, hook rows, compactions and queued
+ * commands whose text is no prompt are native rows. Text and prompt rows take `<record uuid>-<block index>` as
+ * requestId, tool rows the tool_use id, a group `group:<first id>`; Desktop's own item ids differ (UNVERIFIED).
  */
 export function rowsFromJsonl(text, { last = Infinity } = {}) {
   const rows = []
@@ -72,6 +74,12 @@ export function rowsFromJsonl(text, { last = Infinity } = {}) {
     run = []
   }
   const native = (kind, id, body = '') => rows.push({ kind: 'native', native: kind, requestId: uniq(id), text: body })
+  const prompt = (id, content) => {
+    closeRun()
+    firstOfReply = true
+    rows.push({ kind: 'ask', component: 'UserMessage', requestId: uniq(id), props: { text: blockText(content), origin: { kind: 'composer' }, isExpanded: true } })
+  }
+  const isPrompt = (content) => inventory(JSON.stringify({ type: 'user', message: { content } })).totals.userPrompt > 0
   const lines = text.replace(/^﻿/, '').split('\n')
   for (let line = 0; line < lines.length; line++) {
     if (!lines[line].trim()) continue
@@ -81,7 +89,9 @@ export function rowsFromJsonl(text, { last = Infinity } = {}) {
     const key = typeof r.uuid === 'string' && r.uuid ? r.uuid : `line${line + 1}`
     if (r.type === 'attachment' || r.type === 'system') {
       const t = inventory(JSON.stringify(r)).totals
-      if (t.queuedCommand) native('queued', `${key}-queued`, String(r.attachment?.prompt ?? ''))
+      const queued = r.attachment?.prompt ?? ''
+      if (t.queuedCommand && isPrompt(queued)) prompt(`${key}-0`, queued)
+      else if (t.queuedCommand) native('queued', `${key}-queued`, blockText(queued))
       else if (t.hookRow) native('hookNotice', `${key}-hook`, String(r.attachment?.hookName ?? r.attachment?.type ?? r.subtype ?? ''))
       else if (t.compaction) native('compaction', `${key}-compaction`)
     } else if (r.type === 'user') {
@@ -94,11 +104,8 @@ export function rowsFromJsonl(text, { last = Infinity } = {}) {
         call.props.isErrored = b.is_error === true
       }
       const inv = inventory(JSON.stringify(r))
-      if (inv.totals.userPrompt) {
-        closeRun()
-        firstOfReply = true
-        rows.push({ kind: 'ask', component: 'UserMessage', requestId: uniq(`${key}-0`), props: { text: blockText(content), origin: { kind: 'composer' }, isExpanded: true } })
-      } else if (Object.keys(inv.skipped).some((k) => ENGINE_USER.has(k))) closeRun()
+      if (inv.totals.userPrompt) prompt(`${key}-0`, content)
+      else if (Object.keys(inv.skipped).some((k) => ENGINE_USER.has(k))) closeRun()
     } else if (r.type === 'assistant') {
       const blocks = Array.isArray(r.message?.content) ? r.message.content : []
       blocks.forEach((b, i) => {

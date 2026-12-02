@@ -625,7 +625,7 @@ try {
         entry.wire = verdict.wire
         baseDiags.push(...verdict.diags.map((d) => ({ ...d, message: `row ${row.n}: ${d.message}` })))
         const tree = treeToDraw(row.tree, checked)
-        const ref = tree ? engineRef(tree) : null, ink = tree ? hasInk(tree) : false
+        const ref = engineRef(tree), ink = hasInk(tree)
         const hidden = kind === 'ToolGroup' ? !ink : FRAME_INK_ONLY.has(kind) && ref !== null && !ink
         const frameEl = document.createElement('div')
         for (const [k, v] of Object.entries(FRAME_INK_ONLY.has(kind) ? CODE_TAB_FRAME : ROW_FRAME)) frameEl.style.setProperty(k, v)
@@ -636,7 +636,7 @@ try {
         frameEl.appendChild(host)
         list.appendChild(frameEl)
         E('attach')(host, '')
-        if (tree) leavesRef.push(...E('build')(host, E('defaultShaper')(tree), { handlers, clients: null, liftsHoverCards: false }))
+        if (tree !== null) leavesRef.push(...E('build')(host, E('defaultShaper')(tree), { handlers, clients: null, liftsHoverCards: false }))
         else entry.drawn = 'nothing: Desktop\'s wire validator refused the tree'
         // The native row goes where the tree's engine node sits; with the frame hidden, it stays a native row.
         if (ref !== null && kind !== 'ToolGroup') {

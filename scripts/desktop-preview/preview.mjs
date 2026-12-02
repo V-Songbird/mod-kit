@@ -259,18 +259,19 @@ const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
 }
 
 /**
- * One transcript row's answer, as Desktop 18.19841's withEngineMessageRow reads it (CODE, chunk c2719cf1b): no answer
- * before the timer is `withheld` (the native row with its text replaced by "…"); a refused ask, an unhooked session
- * or a tree that is only an `engine` node is `native` (with the answer's props when it rewrote them); any other tree is
- * `drawn`, and the native row then shows only in the tree's `engine` node, when it holds one.
+ * One transcript row's answer, as Desktop 18.19841's withEngineMessageRow reads it (CODE, chunk c2719cf1b, with its
+ * drawn test `Tr` from chunk c5539b346): no answer before the timer is `withheld` (the native row with its text replaced
+ * by "…"); a refused ask, an unhooked session, no tree, or a tree that is an `engine` node with ref 0 is `native`, with
+ * the row's own props; any other tree, a string included, is `drawn`, with the answer's props when it rewrote them, and
+ * the native row then shows only in the tree's `engine` node, when it holds one.
  */
 export function rowState(row, answer) {
   if (answer === null) return { state: 'withheld', props: row.props, hooked: true, rewritten: false, drawnBy: [] }
   if (answer.subtype !== 'success') return { state: 'native', props: row.props, hooked: false, rewritten: false, drawnBy: [], refused: String(answer.error ?? 'refused') }
-  const res = answer.response ?? {}, drawnBy = res.drawn_by ?? [], rewritten = res.rewritten === true
+  const res = answer.response ?? {}, drawnBy = res.drawn_by ?? [], rewritten = res.rewritten === true, tree = res.tree
+  if (res.hooked === false || tree == null || (tree.type === 'engine' && tree.ref === 0)) return { state: 'native', props: row.props, hooked: res.hooked !== false, rewritten, drawnBy }
   const props = rewritten && res.props && typeof res.props === 'object' ? res.props : row.props
-  if (res.hooked === false || !res.tree || typeof res.tree !== 'object' || res.tree.type === 'engine') return { state: 'native', props, hooked: res.hooked !== false, rewritten, drawnBy }
-  return { state: 'drawn', props, tree: res.tree, hooked: true, rewritten, drawnBy }
+  return { state: 'drawn', props, tree, hooked: true, rewritten, drawnBy }
 }
 
 /**

@@ -972,7 +972,7 @@ describe("transcript rows", () => {
       [9, "AssistantMessage", "a5-0"],
       [10, "AssistantMessage", "a5-1"],
       [11, "compaction", "line14-compaction"],
-      [12, "queued", "line16-queued"],
+      [12, "UserMessage", "line16-0"],
       [13, "UserMessage", "p2-0"],
       [14, "AssistantMessage", "a6-0"],
     ]);
@@ -982,7 +982,8 @@ describe("transcript rows", () => {
     assert.deepStrictEqual([rows[4].props.output, rows[4].props.isErrored], ["bad", true]);
     assert.deepStrictEqual(rows[5].props, { calls: [rows[3].props, rows[4].props].map(({ tool_use_id, tool, input, isRunning, isErrored, isInterrupted, output }) => ({ tool_use_id, tool, input, isRunning, isErrored, isInterrupted, output })), isActive: false, isExpanded: false });
     assert.deepStrictEqual(rows[8].props, { tool_use_id: "t3", tool: "Bash", output: "ok", isErrored: false });
-    assert.deepStrictEqual([rows[6].text, rows[12].text, rows[0].text], ["Checking the fixture next.", "later", "SessionStart"]);
+    assert.deepStrictEqual([rows[6].text, rows[0].text], ["Checking the fixture next.", "SessionStart"]);
+    assert.deepStrictEqual(rows[12].props, { text: "later", origin: { kind: "composer" }, isExpanded: true });
   });
 
   test("gives as many rows of each kind as the transcript counter counts", async () => {
@@ -992,14 +993,26 @@ describe("transcript rows", () => {
     const count = (k) => rows.filter((r) => (r.component ?? r.native) === k).length;
     assert.deepStrictEqual(
       [count("UserMessage"), count("AssistantMessage"), count("ToolUse"), count("ToolGroup"), count("narration"), count("hookNotice"), count("compaction"), count("queued")],
-      [t.userPrompt, t.text, t.toolUse, t.toolGroup, t.narration, t.hookRow, t.compaction, t.queuedCommand],
+      [t.userPrompt + t.queuedCommand, t.text, t.toolUse, t.toolGroup, t.narration, t.hookRow, t.compaction, 0],
     );
+  });
+
+  test("a delivered queued send asks UserMessage, ends a tool run and starts a reply; one that is no prompt stays native", async () => {
+    const { rowsFromJsonl } = await rowsModule();
+    const rows = rowsFromJsonl([
+      asst("a1", [call("t1", "Read"), call("t2", "Read")]),
+      { uuid: "q1", type: "attachment", attachment: { type: "queued_command", prompt: [{ type: "text", text: "also this" }] } },
+      asst("a2", [{ type: "text", text: "On it." }]),
+      { uuid: "q2", type: "attachment", attachment: { type: "queued_command", prompt: "[Request interrupted by user]" } },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+    assert.deepStrictEqual(rows.map((r) => [r.component ?? r.native, r.requestId]), [["ToolUse", "t1"], ["ToolUse", "t2"], ["ToolGroup", "group:t1"], ["UserMessage", "q1-0"], ["AssistantMessage", "a2-0"], ["queued", "q2-queued"]]);
+    assert.deepStrictEqual([rows[3].props.text, rows[4].props.isFirstOfReply, rows[5].text], ["also this", true, "[Request interrupted by user]"]);
   });
 
   test("keeps the last rows, not turns, and gives none for an empty or unreadable file", async () => {
     const { rowsFromJsonl } = await rowsModule();
     const last = rowsFromJsonl(SESSION, { last: 3 });
-    assert.deepStrictEqual(last.map((r) => [r.n, r.requestId]), [[0, "line16-queued"], [1, "p2-0"], [2, "a6-0"]]);
+    assert.deepStrictEqual(last.map((r) => [r.n, r.requestId]), [[0, "line16-0"], [1, "p2-0"], [2, "a6-0"]]);
     assert.deepStrictEqual(rowsFromJsonl(""), []);
     assert.deepStrictEqual(rowsFromJsonl("﻿" + JSON.stringify({ type: "user", message: { content: "hi" } })).map((r) => r.requestId), ["line1-0"]);
   });
@@ -1036,7 +1049,12 @@ describe("transcript rows", () => {
     assert.strictEqual(rowState(row, null).state, "withheld");
     assert.deepStrictEqual(rowState(row, { subtype: "error", error: "no hook" }), { state: "native", props: row.props, hooked: false, rewritten: false, drawnBy: [], refused: "no hook" });
     assert.strictEqual(rowState(row, ok({ hooked: false, tree: { type: "Box" } })).state, "native");
-    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: { text: "y" }, hooked: true, rewritten: true, drawnBy: ["m"] });
+    assert.strictEqual(rowState(row, ok({ hooked: true, drawn_by: [] })).state, "native");
+    assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree: { type: "engine", ref: 0 }, drawn_by: ["m"] })), { state: "native", props: row.props, hooked: true, rewritten: true, drawnBy: ["m"] });
+    // A string tree, the empty string included, and an engine node with a ref other than 0 count as drawn.
+    for (const tree of ["", "folded", { type: "engine", ref: 1 }]) {
+      assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: true, props: { text: "y" }, tree, drawn_by: ["m"] })), { state: "drawn", props: { text: "y" }, tree, hooked: true, rewritten: true, drawnBy: ["m"] }, JSON.stringify(tree));
+    }
     assert.deepStrictEqual(rowState(row, ok({ hooked: true, rewritten: false, props: { text: "z" }, tree: { type: "Box", props: {}, children: [] }, drawn_by: ["m"] })), { state: "drawn", props: row.props, tree: { type: "Box", props: {}, children: [] }, hooked: true, rewritten: false, drawnBy: ["m"] });
   });
 
@@ -1060,7 +1078,8 @@ process.stdin.on("data", (d) => {
     if (q.subtype !== "ui_render" || q.component === "Theme") { ok(q.subtype === "ui_render" ? { tree: { type: "engine", ref: 0 }, props: {}, hooked: true, drawn_by: [] } : {}); continue; }
     const id = q.instance_id;
     if (id === "drawn") ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Box", props: {}, children: [] } });
-    else if (id === "rewritten") ok({ hooked: true, rewritten: true, drawn_by: ["m"], props: { text: "new" }, tree: { type: "engine", ref: 0 } });
+    else if (id === "rewritten") ok({ hooked: true, rewritten: true, drawn_by: ["m"], props: { text: "new" }, tree: { type: "engine", ref: 1 } });
+    else if (id === "folded") ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: "" });
     else if (id === "refused") send({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error: "no such row" } });
     else if (id === "late") setTimeout(() => ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Text", props: {}, children: ["late"] } }), 400);
     else ok({ hooked: true, rewritten: false, drawn_by: [], props: q.props, tree: { type: "engine", ref: 0 } });
@@ -1074,16 +1093,18 @@ setInterval(() => {}, 1000);`);
       { component: "ToolResult", requestId: "refused", props: { output: "o" } },
       { component: "AssistantMessage", requestId: "late", props: { text: "b" } },
       { component: "ToolUse", requestId: "native", props: { tool: "Read" } },
+      { component: "AssistantMessage", requestId: "folded", props: { text: "c" } },
     ]));
     const res = await fetchPlugin({ pluginDir: path.join(__dirname, "fixtures", "desktop-preview-shader"), command: [process.execPath, cliFile], rows, rowTimeoutMs: 200 });
     assert.strictEqual(res.site, "transcript");
-    assert.deepStrictEqual(res.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "native"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"]]);
-    assert.deepStrictEqual(res.rows[2].props, { text: "new" });
+    assert.deepStrictEqual(res.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "drawn"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"], [6, "folded", "drawn"]]);
+    assert.deepStrictEqual([res.rows[2].props, res.rows[2].tree], [{ text: "new" }, { type: "engine", ref: 1 }]);
+    assert.strictEqual(res.rows[6].tree, "");
     assert.strictEqual(res.rows[3].refused, "no such row");
-    assert.deepStrictEqual(res.live.rows[2], { n: 2, component: "UserMessage", requestId: "rewritten", state: "native", rewritten: true });
+    assert.deepStrictEqual(res.live.rows[2], { n: 2, component: "UserMessage", requestId: "rewritten", state: "drawn", rewritten: true });
     assert.ok(!JSON.stringify(res.live.rows).includes('"props"'), "the report keeps ids and states, not row text");
     const asked = JSON.parse(fs.readFileSync(path.join(dir, "log.json"), "utf8")).filter((q) => q.subtype === "ui_render" && q.component !== "Theme");
-    assert.deepStrictEqual(asked.map((q) => [q.component, q.instance_id]), [["AssistantMessage", "drawn"], ["UserMessage", "rewritten"], ["ToolResult", "refused"], ["AssistantMessage", "late"], ["ToolUse", "native"]]);
+    assert.deepStrictEqual(asked.map((q) => [q.component, q.instance_id]), [["AssistantMessage", "drawn"], ["UserMessage", "rewritten"], ["ToolResult", "refused"], ["AssistantMessage", "late"], ["ToolUse", "native"], ["AssistantMessage", "folded"]]);
     assert.deepStrictEqual(asked[0], { subtype: "ui_render", surface: "desktop", client_id: "mod-kit-preview", component: "AssistantMessage", instance_id: "drawn", props: { text: "a", isFirstOfReply: true }, viewport: { columns: 80, rows: 30, isFullscreen: true } });
   });
 

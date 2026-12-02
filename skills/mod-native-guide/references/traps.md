@@ -68,7 +68,7 @@ Read before choosing an approach. Each line: what you would expect, what happens
 
 ## What the checks and tests cannot see
 
-- The test kit never draws a `Client` (a JSX-factory shadow passed `tsc` and 64 tests).
+- The test kit runs a mod's `Client` modules and returns their trees as data, but paints nothing on any surface, so it misses a `Client` failure only Desktop shows (a JSX-factory shadow passed `tsc` and 64 tests; DOC and OBS 2.1.332).
 - It drops the `key` of an Svg and of a Text, and reports `hover` beside `props`.
 - Its `$` has no `$.clock`, `$.fs`, `$.ui.close`, `$.state`.
 - `check-mod-look` does not read: vertical numeric margins, a missing `variant`, keyless Boxes in a `.map`, Buttons passed in a variable, copy flush against controls.

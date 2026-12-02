@@ -697,6 +697,197 @@ describe("timeline", () => {
   });
 });
 
+describe("test-kit trees", () => {
+  const box = (s) => ({ type: "Box", props: {}, children: [s] });
+  const mark = (rec) => `MODKIT-TREE ${JSON.stringify(rec)}`;
+
+  test("rewrites only the kit's test and describe imports, multi-line or aliased, and refuses a file without test", async () => {
+    const { instrumentTest } = await load("preview.mjs");
+    const src = "import type { TestBody } from 'claude-code/testing'\nimport {\n  expect,\n  describe,\n  test as it,\n} from \"claude-code/testing\"\nimport { test } from './other'\nit('x', async ($) => { await $.ui.mount({}) })\n";
+    const out = instrumentTest(src);
+    assert.ok(out.startsWith("import type { TestBody } from 'claude-code/testing'\nimport { expect, describe as __kitDescribe, test as __kitTest } from 'claude-code/testing'\nimport { test } from './other'\nit('x', async ($) => { await $.ui.mount({}) })\n"), out.slice(0, 300));
+    assert.match(out, /\nfunction it\(name, a, b\)/);
+    assert.match(out, /\nfunction describe\(name, body\)/);
+    assert.doesNotMatch(instrumentTest("import { test } from 'claude-code/testing'\n"), /function describe\(/);
+    assert.throws(() => instrumentTest("import * as kit from 'claude-code/testing'\nkit.test('x', () => {})"), /imports nothing named test from 'claude-code\/testing'/);
+    assert.throws(() => instrumentTest("import { expect } from 'claude-code/testing'\n"), /imports nothing named test/);
+  });
+
+  test("the rewritten test prints each mount once, at unmount or at the body's end, with its describe path, and hands the engine on", async () => {
+    const { instrumentTest, parseTestTrees } = await load("preview.mjs");
+    const dir = tmp();
+    const pkg = path.join(dir, "node_modules", "claude-code");
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "claude-code", type: "module", exports: { "./testing": "./testing.mjs" } }));
+    // A stand-in kit: a frozen `$` and frozen handles, as the real kit's are (OBS 2.1.333).
+    fs.writeFileSync(path.join(pkg, "testing.mjs"), `
+const tests = [], prefix = []
+export function describe(name, body) { prefix.push(name); try { body() } finally { prefix.pop() } }
+export function test(name, a, b) { tests.push({ title: [...prefix, name].join(' > '), opts: typeof a === 'function' ? null : a, body: typeof a === 'function' ? a : b }) }
+export const expect = () => {}
+setTimeout(async () => {
+  for (const t of tests) {
+    let n = 0
+    const handle = (target) => { const k = n++; return Object.freeze({ surface: target.surface, drawn: async () => { if (target.props.refuse) throw new Error('no Text here'); return { type: 'Box', props: { k }, children: [target.component] } }, unmount: async () => {} }) }
+    const $ = Object.freeze({ ui: Object.freeze({ mount: async (target) => { if (target.props.reject) throw new Error('cannot draw'); return handle(target) }, press: async () => 'pressed' }), turn: Object.freeze({ start: async () => 'started' }) })
+    console.log('RUN ' + t.title + ' ' + JSON.stringify(t.opts))
+    try { await t.body($, 'on'); console.log('PASS ' + t.title) } catch (e) { console.log('FAIL ' + t.title + ': ' + e.message) }
+  }
+}, 0)
+`);
+    const file = path.join(dir, "view.test.mjs");
+    fs.writeFileSync(file, instrumentTest(`import { describe, test as it, expect } from 'claude-code/testing'
+describe('group', () => {
+  it('two mounts', async ($, on) => {
+    const a = await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'Pane', props: { placement: 'rail' }, requestId: 'r1' })
+    await a.unmount()
+    await $.ui.mount({ plugin: 'p', surface: 'terminal', component: 'AbovePrompt', props: {} })
+    if (await $.ui.press({}) !== 'pressed' || await $.turn.start({}) !== 'started' || on !== 'on') throw new Error('the engine was not handed on')
+  })
+})
+it('fails after a mount', { timeoutMs: 9 }, async ($) => {
+  await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'ToolUse', props: { refuse: true } })
+  await $.ui.mount({ plugin: 'p', surface: 'desktop', component: 'AbovePrompt', props: { reject: true } })
+})
+`));
+    const out = cp.execFileSync(process.execPath, [file], { encoding: "utf8" });
+    const lines = out.trim().split(/\r?\n/).map((l) => (l.startsWith("MODKIT-TREE ") ? JSON.parse(l.slice(12)) : l));
+    assert.deepStrictEqual(lines, [
+      "RUN group > two mounts null",
+      { test: "group > two mounts", component: "Pane", surface: "desktop", requestId: "r1", placement: "rail", tree: { type: "Box", props: { k: 0 }, children: ["Pane"] } },
+      { test: "group > two mounts", component: "AbovePrompt", surface: "terminal", requestId: null, placement: null, tree: { type: "Box", props: { k: 1 }, children: ["AbovePrompt"] } },
+      "PASS group > two mounts",
+      'RUN fails after a mount {"timeoutMs":9}',
+      { test: "fails after a mount", component: "AbovePrompt", surface: "desktop", requestId: null, placement: null, refused: "cannot draw" },
+      { test: "fails after a mount", component: "ToolUse", surface: "desktop", requestId: null, placement: null, refused: "no Text here" },
+      "FAIL fails after a mount: cannot draw",
+    ]);
+    const { items, skipped } = parseTestTrees(out);
+    assert.deepStrictEqual(items.map((i) => [i.n, i.site, i.test]), [[0, "rail", "group > two mounts"]]);
+    assert.deepStrictEqual(skipped.map((s) => s.reason), ["surface terminal: the preview draws Desktop only", "refused: cannot draw", "refused: no Text here"]);
+  });
+
+  test("maps each component to its preview site", async () => {
+    const { siteOf } = await load("preview.mjs");
+    assert.deepStrictEqual(
+      [["Pane", "dock"], ["Pane", "rail"], ["Pane", undefined], ["AbovePrompt"], ["SessionMode"], ["AssistantMessage"], ["ToolUse"], ["UserMessage"], ["Theme"]].map(([component, placement]) => siteOf({ component, placement })),
+      ["pane", "rail", "pane", "band", "footer", "message", "tool", null, null],
+    );
+  });
+
+  test("keeps desktop trees in order and names why every other mount is not drawn", async () => {
+    const { parseTestTrees } = await load("preview.mjs");
+    const text = [
+      "hooks/view.test.tsx:",
+      mark({ test: "a", component: "AbovePrompt", surface: "desktop", tree: box("1") }),
+      `  ${mark({ test: "b", component: "Pane", surface: "terminal", tree: box("2") })}`,
+      mark({ test: "c", component: "UserMessage", surface: "desktop", tree: box("3") }),
+      mark({ test: "d", component: "Pane", surface: "desktop", refused: "a div is no element" }),
+      mark({ test: "e", component: "Pane", surface: "desktop", placement: "rail", tree: box("5") }),
+      "(pass) a",
+    ].join("\r\n");
+    const { items, skipped } = parseTestTrees(text);
+    assert.deepStrictEqual(items.map((i) => [i.n, i.test, i.site, i.tree.children[0]]), [[0, "a", "band", "1"], [1, "e", "rail", "5"]]);
+    assert.deepStrictEqual(skipped.map((s) => [s.test, s.reason]), [["b", "surface terminal: the preview draws Desktop only"], ["c", "component UserMessage has no preview site"], ["d", "refused: a div is no element"]]);
+    assert.throws(() => parseTestTrees(`ok\nMODKIT-TREE {"test":`), /line 2 of the test run's output is not a tree record/);
+  });
+
+  test("runs claude plugin test on a copy holding only the rewritten test, and removes the copy", async () => {
+    const { runTestTrees } = await load("preview.mjs");
+    const root = tmp();
+    const mod = path.join(root, "my mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(mod, "hooks", "lib"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "fixture mod" }));
+    const original = "import { test } from 'claude-code/testing'\ntest('x', async ($) => {})\n";
+    fs.writeFileSync(path.join(mod, "hooks", "view.test.tsx"), original);
+    fs.writeFileSync(path.join(mod, "hooks", "other.test.ts"), "import { test } from 'claude-code/testing'\n");
+    fs.writeFileSync(path.join(mod, "hooks", "lib", "deep.test.tsx"), "import { test } from 'claude-code/testing'\n");
+    const log = path.join(root, "log.json");
+    const cli = path.join(root, "cli.js");
+    fs.writeFileSync(cli, `
+const fs = require("node:fs"), path = require("node:path");
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+const dir = process.argv[4];
+const files = fs.readdirSync(dir, { recursive: true }).filter((f) => /\\.test\\.tsx?$/.test(f)).map((f) => f.split(path.sep).join("/"));
+fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), files, source: fs.readFileSync(path.join(dir, "hooks", "view.test.tsx"), "utf8") }));
+console.log("hooks/view.test.tsx:\\n(fail) x");
+console.error(${JSON.stringify(mark({ test: "x", component: "AbovePrompt", surface: "desktop", tree: box("1") }))});
+console.error("noise");
+console.error(${JSON.stringify(mark({ test: "x", component: "Pane", surface: "mobile", tree: box("2") }))});
+process.exit(1);
+`);
+    const r = runTestTrees({ testFile: path.join(mod, "hooks", "view.test.tsx"), command: [process.execPath, cli] });
+    assert.deepStrictEqual([r.cli, r.exit, r.items.map((i) => i.site), r.skipped.map((s) => s.reason)], ["9.9.9 (stub)", 1, ["band"], ["surface mobile: the preview draws Desktop only"]]);
+    assert.match(r.output, /\(fail\) x/);
+    assert.doesNotMatch(r.output, /MODKIT-TREE/);
+    const seen = JSON.parse(fs.readFileSync(log, "utf8"));
+    assert.deepStrictEqual(seen.argv.slice(0, 2), ["plugin", "test"]);
+    assert.deepStrictEqual(seen.files, ["hooks/view.test.tsx"]);
+    assert.match(seen.source, /test as __kitTest/);
+    assert.strictEqual(path.resolve(seen.cwd), path.dirname(path.resolve(seen.argv[2])));
+    assert.strictEqual(fs.existsSync(seen.argv[2]), false, "the copy is removed afterwards");
+    assert.strictEqual(fs.readFileSync(path.join(mod, "hooks", "view.test.tsx"), "utf8"), original, "the mod's own test is untouched");
+    assert.ok(fs.existsSync(path.join(mod, "hooks", "other.test.ts")) && fs.existsSync(path.join(mod, "hooks", "lib", "deep.test.tsx")), "only the copy loses its other tests");
+    const loose = path.join(tmp(), "loose.test.ts");
+    fs.writeFileSync(loose, original);
+    assert.throws(() => runTestTrees({ testFile: loose, command: [process.execPath, cli] }), /inside a mod folder/);
+    assert.throws(() => runTestTrees({ testFile: path.join(mod, ".claude-plugin", "plugin.json"), command: [process.execPath, cli] }), /takes a \*\.test\.ts or \*\.test\.tsx file/);
+  });
+
+  test("the server gives each tree its own input and serves only the sheet and PNGs from the save folder", async () => {
+    const { startServer } = await load("preview.mjs");
+    const saveDir = tmp();
+    fs.writeFileSync(path.join(saveDir, "contact-sheet.html"), "SHEET");
+    fs.writeFileSync(path.join(saveDir, "tree-0000-light.png"), "PNG");
+    fs.writeFileSync(path.join(saveDir, "trees.json"), "{}");
+    fs.mkdirSync(path.join(saveDir, "sub"));
+    fs.writeFileSync(path.join(saveDir, "sub", "a.png"), "PNG");
+    const server = await startServer({ bundle: tmp(), input: { site: "band", tree: null, items: [{ n: 0, site: "band", tree: box("0") }, { n: 1, site: "rail", tree: box("1") }] }, saveDir });
+    const { port } = server.address();
+    try {
+      const one = JSON.parse((await get(port, "/__input.json?item=1")).body);
+      assert.deepStrictEqual([one.site, one.tree.children[0], one.items], ["rail", "1", undefined]);
+      const plain = JSON.parse((await get(port, "/__input.json")).body);
+      assert.deepStrictEqual([plain.site, plain.tree, plain.items], ["band", null, undefined]);
+      assert.strictEqual((await get(port, "/__out/contact-sheet.html")).body, "SHEET");
+      assert.strictEqual((await get(port, "/__out/tree-0000-light.png")).body, "PNG");
+      for (const p of ["/__out/trees.json", "/__out/sub/a.png", "/__out/sub%2fa.png", "/__out/..%2ftrees.json", "/__out/none.png"]) assert.strictEqual((await get(port, p)).status, 404, p);
+      assert.strictEqual((await get(port, "/__out/contact-sheet.html", "attacker.example")).status, 403);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("the contact sheet escapes names, shows each mode's PNG and lists what was not drawn", async () => {
+    const { contactSheet } = await load("preview.mjs");
+    const html = contactSheet({ test: "a<b>.test.tsx", desktop: "1.0", cli: "2.0", modes: ["light", "dark"], items: [{ n: 0, site: "band", component: "AbovePrompt", test: "x & <y>", files: { light: "tree-0000-light.png", dark: "tree-0000-dark.png" }, status: { light: "ok", dark: "timeout" }, diagnostics: { light: ["LOW_CONTRAST_TEXT"], dark: [] } }], skipped: [{ component: "Pane", surface: "terminal", test: "z", reason: "surface terminal: the preview draws Desktop only" }] });
+    assert.match(html, /x &amp; &lt;y&gt;/);
+    assert.match(html, /<title>a&lt;b&gt;\.test\.tsx<\/title>/);
+    assert.doesNotMatch(html, /<y>|a<b>/);
+    assert.match(html, /<img src="tree-0000-light\.png"[^>]*>[\s\S]*<img src="tree-0000-dark\.png"/);
+    assert.match(html, /light · LOW_CONTRAST_TEXT/);
+    assert.match(html, /dark · timeout/);
+    assert.match(html, /<li>Pane on terminal · z: surface terminal: the preview draws Desktop only<\/li>/);
+    assert.match(html, /window\.__done = true/, "the capture waits for the sheet's load");
+  });
+
+  test("the page asks for its tree by item and saves under tree-<n>-<mode>", () => {
+    assert.match(pageSource, /itemNo !== null \? `\/__input\.json\?item=\$\{itemNo\}`/);
+    assert.match(pageSource, /itemNo !== null \? `tree-\$\{itemNo\.padStart\(4, '0'\)\}`/);
+  });
+
+  test("--test refuses another input flag and runs only with --shots", () => {
+    const script = path.join(DIR, "preview.mjs");
+    const run = (...args) => cp.spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+    const a = run("--test", "x.test.tsx", "--plugin", "m", "--shots", "o");
+    assert.deepStrictEqual([a.status, a.stderr.trim()], [1, "--test takes no --plugin: the test decides each tree and its site"]);
+    const b = run("--test", "x.test.tsx");
+    assert.match(b.stderr, /--test needs --shots <dir>/);
+    assert.strictEqual(b.status, 1);
+  });
+});
+
 describe("frame capture", () => {
   // A page of our own: a SMIL square in a sandboxed iframe, as the app draws an interactive Svg. No app code.
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="20"><rect id="sq" width="20" height="20" fill="red"><animate attributeName="x" from="0" to="100" dur="1s" fill="freeze"/></rect></svg>';

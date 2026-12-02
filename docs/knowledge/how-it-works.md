@@ -22,7 +22,7 @@ This page explains each part of Mod Kit and what it adds to a session. It extend
 - [The reference pages](#the-reference-pages)
 - [The audit](#the-audit)
 
-Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere; the Desktop preview's `--plugin` and `--shader` run `claude --version`, then start `claude -p --setting-sources project`. With `--plugin --cwd <dir>` that process starts in that folder, so that project's settings and hooks also run. It may send what [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) describes, such as usage metrics and error reports.
+Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere; the Desktop preview's `--plugin` and `--shader` run `claude --version`, then start `claude -p --setting-sources project`. With `--plugin --cwd <dir>` that process starts in that folder, so that project's settings and hooks also run. Its `--test` runs `claude --version`, then `claude plugin test` on a temporary copy of the mod, which starts no model turn, and its `--measure` also runs `claude plugin validate <mod>`. Claude Code may send what [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) describes, such as usage metrics and error reports.
 
 ## What you can do
 
@@ -48,11 +48,11 @@ Why you would want it:
 | --- | --- |
 | The skill `mod-native-guide` | A skill is a guide the assistant loads when a task matches it. This one holds the rules, recipes and traps for what a mod draws, on the desktop app and in the terminal. |
 | The agent `mod-auditor` | A subagent, which is a helper the assistant starts for one job. It reads a mod's source and never edits it. |
-| The Desktop preview | A script the skill runs to draw a mod or a theme with the Claude desktop app installed on your computer, without opening it. It saves pictures and layout diagnostics the assistant can check. It is not the app, so a screenshot still decides. |
+| The Desktop preview | A script the skill runs to draw a mod or a theme with the Claude desktop app installed on your computer, without opening it. It draws the desktop app only, never the terminal. It saves pictures and layout diagnostics the assistant can check. It is not the app, so a screenshot still decides. |
 
 The preview can load a mod folder directly through `claude -p` with no model turn, press its controls, check hover cards, play a `Shader` in the app's worker, and report wire or layout traps such as touching buttons, overflow or low contrast.
 
-It can also save one picture per moment of an animation, and a video when `ffmpeg` is installed. For states that depend on turns or token counts, a test of the mod walks those states and writes a timeline for the preview. Some things still need the real app: the window around the chat, `Client` frames, sound and display scaling. A picture's look is settled only by a screenshot of the app.
+It can also save one picture per moment of an animation, and a video when `ffmpeg` is installed. For states that depend on turns or token counts, the preview runs a test of the mod and draws every tree the test mounts on the desktop app, in light and dark, with a contact sheet of all of them. Some things still need the real app: the window around the chat, `Client` frames, sound and display scaling. A picture's look is settled only by a screenshot of the app.
 
 A mod is a plugin that draws inside Claude Code: a band above the prompt, a pane beside the chat, a toast, a theme. The types say what each element accepts, but not how the Claude desktop app draws it. With Mod Kit the assistant starts from rules measured on the desktop app and the terminal, and paints with theme keys, the named colors that follow light and dark.
 

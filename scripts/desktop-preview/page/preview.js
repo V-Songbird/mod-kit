@@ -12,8 +12,8 @@ let resolveDone
 window.__donePromise = new Promise((ok) => { resolveDone = ok })
 
 const q = new URLSearchParams(location.search)
-const frameNo = q.get('frame')
-const input = await (await fetch(frameNo === null ? '/__input.json' : `/__input.json?frame=${frameNo}`)).json()
+const frameNo = q.get('frame'), itemNo = q.get('item')
+const input = await (await fetch(frameNo !== null ? `/__input.json?frame=${frameNo}` : itemNo !== null ? `/__input.json?item=${itemNo}` : '/__input.json')).json()
 const user = input.settings
 const root = document.documentElement
 const mode = q.get('mode') ?? user?.mode ?? 'light'
@@ -333,7 +333,7 @@ function buildThemeSpecimen(column) {
   return wrap
 }
 
-const saveName = () => `${frameNo === null ? 'preview' : `frame-${frameNo.padStart(4, '0')}`}-${mode}`
+const saveName = () => `${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : 'preview'}-${mode}`
 let hostRef = null, regionRef = null, liftsRef = false, leavesRef = []
 const baseDiags = []
 

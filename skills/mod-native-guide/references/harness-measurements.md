@@ -142,7 +142,7 @@ These are for comparison when reading a screenshot. A mod writes the key, never 
 
 ## Other
 
-- `Svg` with a non-empty `alt` draws an `<img>` with a data URL at the given size. The app's schema refuses an `alt` that is empty after trimming (`alt: trim().min(1)`, CODE); the harness skips the schema, so it cannot show a refusal.
+- `Svg` with a non-empty `alt` draws an `<img>` with a data URL at the given size. The app's schema refused an `alt` that is empty after trimming (`alt: trim().min(1)`, CODE on a build before 18.19841). Desktop 18.19841.1.0 reads `alt` as a trimmed string with no minimum length, so an empty `alt` draws there (CODE 18.19841, the Svg schema in chunk `c5539b346`). The harness skips the schema, so it cannot show a refusal.
 - `wrap="truncate-end"` on a plain Button inside `<Box flexGrow={1} minWidth={0}>` ends in "…" at the pane edge.
 - The cursor over every control is the arrow (`--cds-cursor-interactive: default` on Desktop).
 - Pointer devices get smaller controls than touch: `--cds-h-control` is 28 px under `@media (hover:hover) and (pointer:fine)` and 32 px otherwise at comfortable. data/desktop-tokens-5.11492.tsv (kept in the source repository, not shipped) holds the 32 (it does not apply media blocks).

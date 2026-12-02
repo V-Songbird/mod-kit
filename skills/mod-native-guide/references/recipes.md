@@ -508,7 +508,7 @@ OBS, Desktop 88 columns, 60 rows. `git-pane`, lanes.
 )}
 ```
 
-One image Svg per row, one width for all rows, `currentColor` with opacity for neutral lines, `stroke-linecap="butt"`, the accent lane as the single approved literal. Each row stays a Button. Width tiers: hash and all refs from 48 columns, one ref `+n` from 32 to 47, no graph under 32. About six nodes per row: near 300 rows the tree passes Desktop's 2,000-node cap, so cap the list and add "Show more".
+One image Svg per row, one width for all rows, `currentColor` with opacity for neutral lines, `stroke-linecap="butt"`, the accent lane as the single approved literal. Each row stays a Button. Width tiers: hash and all refs from 48 columns, one ref `+n` from 32 to 47, no graph under 32. About six nodes per row: near 300 rows the tree passes the 2,000-node cap of Desktop 6.28899 (CODE 6.28899; on 18.19841 a mod's tree is refused only past 160,000 entries, CODE 18.19841, `ke` in chunk `c5539b346`), so cap the list and add "Show more".
 
 On screen in 5.11492, dark (OBS): rows of 24 px; a 1.5-unit stroke draws as 2 px at 75% of its color; a node dot is 8 px. For 4 px at each row boundary the line was at full strength and 2 px wide: a bead, visible when enlarged.
 

@@ -76,7 +76,7 @@ The pixel and color values inside Mod Kit describe the app's own screens. They a
 
 - **Measurements have a build.** On a newer Claude Code, treat a value as likely, not certain.
 - **A look is proven only on screen.** Check the desktop app in light and dark, plus the terminal, with screenshots.
-- **The preview is not the app.** It skips the window, sound and display scale.
+- **The preview is not the app.** It draws the desktop app only, never the terminal, and skips the window, sound and display scale.
 - **The audit reads source only.** It cannot judge how a mod looks and lists what needs screenshots.
 
 [Mod Kit limits](docs/knowledge/limits.md) lists every limit in full.

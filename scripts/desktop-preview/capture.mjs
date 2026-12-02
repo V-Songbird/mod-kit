@@ -41,8 +41,8 @@ const WAIT_DONE = 'window.__done ? (window.__report?.failed ?? "ok") : (window._
 const waitExit = (proc, ms = 500) => proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); proc.once('exit', () => { clearTimeout(t); ok() }) })
 
 /**
- * Saves one PNG per entry of `shots` ({ url, name, svgTime?, hover?, crop? }) into `outDir` at width × height CSS px,
- * scale 1. prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
+ * Saves one PNG per entry of `shots` ({ url, name, svgTime?, hover?, crop?, full? }) into `outDir` at width × height CSS
+ * px, scale 1; a shot with `full` takes the whole document, past the window's height too. prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
  * animation of the page and of each frame it holds paused at that time; the shot fails when a clock reads back another
  * time. Independent shots run up to `concurrency` pages in parallel unless `serial` is true (real-clock GPU `--measure`).
  */
@@ -133,7 +133,11 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
           const box = (await send('Runtime.evaluate', { expression: `window.__cropClip?.(${pad}) ?? null`, returnByValue: true }, sessionId)).result.value
           if (box && box.width > 0 && box.height > 0) clip = { ...box, scale: 1 }
         }
-        const shot = await send('Page.captureScreenshot', { format: 'png', clip }, sessionId)
+        if (shotSpec.full) {
+          const doc = (await send('Runtime.evaluate', { expression: '({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight })', returnByValue: true }, sessionId)).result.value
+          clip = { x: 0, y: 0, width: doc.width, height: doc.height, scale: 1 }
+        }
+        const shot = await send('Page.captureScreenshot', { format: 'png', clip, ...(shotSpec.full && { captureBeyondViewport: true }) }, sessionId)
         const file = path.join(outDir, `${name}.png`)
         const png = Buffer.from(shot.data, 'base64')
         fs.writeFileSync(file, png)

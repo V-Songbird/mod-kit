@@ -14,7 +14,10 @@
 //                         [--shots <dir>] [--modes light,dark] [--size 1628x1348]
 //                         [--asar <ion-dist.asar>] [--cache <dir>] [--port <n>]
 //                         [--shader <plugin dir> [--frames <n,n,...> | --click <x,y,tMs[,holdMs[,upX,upY]]> | --measure <ms>]]
+//                         [--test <test file> --shots <dir>]
 // With --shots it captures each mode and exits; without it, it serves until stopped.
+// With --test it runs `claude plugin test` on a temporary copy of the mod with that one test file, rewritten to print each
+// tree the test mounts, and draws every desktop tree in light and dark in one browser session, with a contact sheet.
 // With --plugin it attaches to `claude -p` over stream-json with no user message (no model turn), runs the mod's real
 // hooks, applies any --press/--input/--submit/--select/--pointer actions in order, and draws the resulting tree and theme.
 // With --timeline, --times or --step-frames it captures one PNG per frame, with every animation paused at the frame's time.
@@ -511,6 +514,144 @@ export function validateCost(pluginDir, command = ['claude']) {
   return { source: 'claude plugin validate, a static estimate', exit: r.status, lines, passes }
 }
 
+/** --test: the preview site of a mount, by its component and a Pane's placement; null when the preview has none. */
+export function siteOf({ component, placement }) {
+  if (component === 'Pane') return placement === 'rail' ? 'rail' : 'pane'
+  return { AbovePrompt: 'band', SessionMode: 'footer', AssistantMessage: 'message', ToolUse: 'tool' }[component] ?? null
+}
+
+const TREE_MARK = 'MODKIT-TREE '
+// Appended to the test file in the temporary copy. Every name is a function declaration, so it holds wherever the file
+// calls `test`. The test's `$` is handed on as an object whose prototype is the engine's own `$` (which is frozen),
+// with only `ui.mount` replaced: each mount is recorded and printed once, at unmount or when the test body ends.
+const PRELUDE = (testName, describeName) => `
+function __kitState() { return __kitState.s || (__kitState.s = { stack: [] }) }
+function __kitEmit(rec) { console.log(${JSON.stringify(TREE_MARK)} + JSON.stringify(rec)) }
+function __kitWhy(e) { return String((e && e.message) || e) }
+async function __kitFlush(m) {
+  if (m.done) return
+  m.done = true
+  let tree
+  try { tree = await m.h.drawn() } catch (e) { return __kitEmit({ ...m.meta, refused: __kitWhy(e) }) }
+  __kitEmit({ ...m.meta, tree })
+}
+function __kitEngine($, title, open) {
+  async function mount(target) {
+    const meta = { test: title, component: target.component, surface: target.surface, requestId: target.requestId ?? null, placement: target.props?.placement ?? null }
+    let h
+    try { h = await $.ui.mount(target) } catch (e) { __kitEmit({ ...meta, refused: __kitWhy(e) }); throw e }
+    const m = { h, meta, done: false }
+    open.push(m)
+    return { ...h, unmount: async () => { await __kitFlush(m); return h.unmount() } }
+  }
+  return Object.create($, { ui: { value: Object.create($.ui, { mount: { value: mount } }) } })
+}
+function ${testName}(name, a, b) {
+  const body = typeof a === 'function' ? a : b, title = [...__kitState().stack, name].join(' > ')
+  async function run($, ...rest) {
+    const open = []
+    try { return await body(__kitEngine($, title, open), ...rest) } finally { for (const m of open) await __kitFlush(m) }
+  }
+  return typeof a === 'function' ? __kitTest(name, run) : __kitTest(name, a, run)
+}
+${describeName ? `function ${describeName}(name, body) {
+  return __kitDescribe(name, () => { const s = __kitState().stack; s.push(name); try { return body() } finally { s.pop() } })
+}
+` : ''}`
+
+/**
+ * --test: the test file's source with its `test` (and `describe`) imported from 'claude-code/testing' under other
+ * names and wrapped, so each tree the test mounts is printed as one `MODKIT-TREE <json>` line.
+ */
+export function instrumentTest(source) {
+  let testName = null, describeName = null
+  const out = source.replace(/import\s*\{([^}]*)\}\s*from\s*(['"])claude-code\/testing\2/g, (whole, specs) => {
+    const list = specs.split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
+      const m = /^(test|describe)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/.exec(s)
+      if (!m) return s
+      if (m[1] === 'test') { testName = m[2] ?? 'test'; return 'test as __kitTest' }
+      describeName = m[2] ?? 'describe'
+      return 'describe as __kitDescribe'
+    })
+    return `import { ${list.join(', ')} } from 'claude-code/testing'`
+  })
+  if (!testName) throw new Error("--test: the test file imports nothing named test from 'claude-code/testing' (write import { test } from 'claude-code/testing')")
+  return `${out}\n${PRELUDE(testName, describeName)}`
+}
+
+/**
+ * --test: the trees a test run printed, in order. `items` holds each desktop mount the preview has a site for, numbered
+ * from 0; `skipped` holds every other mount with the reason. A marked line that is not JSON fails with its line number.
+ */
+export function parseTestTrees(text) {
+  const items = [], skipped = []
+  text.split(/\r?\n/).forEach((line, i) => {
+    const at = line.indexOf(TREE_MARK)
+    if (at < 0) return
+    let rec
+    try { rec = JSON.parse(line.slice(at + TREE_MARK.length)) } catch (e) { throw new Error(`--test: line ${i + 1} of the test run's output is not a tree record: ${e.message}`) }
+    const { test = null, component = null, surface = null, requestId = null, placement = null } = rec
+    const site = siteOf({ component, placement })
+    const reason = rec.refused !== undefined ? `refused: ${rec.refused}` : surface !== 'desktop' ? `surface ${surface}: the preview draws Desktop only` : !site ? `component ${component} has no preview site` : !rec.tree?.type ? 'no tree' : null
+    if (reason) skipped.push({ test, component, surface, requestId, reason })
+    else items.push({ n: items.length, test, component, surface, requestId, placement, site, tree: rec.tree })
+  })
+  return { items, skipped }
+}
+
+/**
+ * --test: runs one test file under `claude plugin test` on a temporary copy of its mod (the nearest folder above it with
+ * .claude-plugin/plugin.json), with every other test file left out of the copy and this one rewritten by
+ * instrumentTest. The copy is removed afterwards. Returns the CLI version, the run's exit code, the parsed trees and
+ * the last 4,000 characters of its output without the tree lines.
+ */
+export function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
+  const file = path.resolve(testFile)
+  if (!/\.test\.tsx?$/.test(file) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`--test takes a *.test.ts or *.test.tsx file: ${testFile}`)
+  let mod = path.dirname(file)
+  while (!fs.existsSync(path.join(mod, '.claude-plugin', 'plugin.json'))) {
+    const up = path.dirname(mod)
+    if (up === mod) throw new Error(`--test needs a test file inside a mod folder (.claude-plugin/plugin.json): ${testFile}`)
+    mod = up
+  }
+  const source = instrumentTest(fs.readFileSync(file, 'utf8'))
+  const name = JSON.parse(fs.readFileSync(path.join(mod, '.claude-plugin', 'plugin.json'), 'utf8')).name ?? 'mod'
+  const [cmd, ...pre] = command
+  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-test-'))
+  try {
+    const copy = path.join(work, String(name).replace(/[^\w-]/g, '_'))
+    fs.cpSync(mod, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
+    const rel = path.relative(mod, file)
+    for (const f of fs.readdirSync(copy, { recursive: true })) if (/\.test\.tsx?$/.test(f) && f !== rel) fs.rmSync(path.join(copy, f), { force: true })
+    fs.writeFileSync(path.join(copy, rel), source)
+    const r = spawnSync(cmd, [...pre, 'plugin', 'test', copy], { cwd: work, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 512 * 1024 * 1024 })
+    if (r.error) throw new Error(`claude plugin test did not finish: ${r.error.code === 'ETIMEDOUT' ? `no exit within ${timeoutMs / 1000} s` : r.error.message}`)
+    const output = `${r.stdout}\n${r.stderr}`
+    return { cli, exit: r.status, ...parseTestTrees(output), output: output.split(/\r?\n/).filter((l) => !l.includes(TREE_MARK)).join('\n').trim().slice(-4000) }
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+}
+
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+/** --test: the contact sheet, one row per drawn tree with its PNG in each mode, then the skipped mounts. */
+export function contactSheet({ test, desktop, cli, modes, items, skipped }) {
+  const rows = items.map((it) => `<section><h2>${it.n} · ${escapeHtml(it.site)} (${escapeHtml(it.component)}) · ${escapeHtml(it.test ?? '')}</h2><div class="row">${modes.map((m) => `<figure><figcaption>${escapeHtml(m)}${it.status?.[m] && it.status[m] !== 'ok' ? ` · ${escapeHtml(it.status[m])}` : ''}${it.diagnostics?.[m]?.length ? ` · ${escapeHtml(it.diagnostics[m].join(', '))}` : ''}</figcaption><img src="${escapeHtml(it.files[m])}" alt="tree ${it.n} in ${escapeHtml(m)}"></figure>`).join('')}</div></section>`)
+  const skip = skipped.length ? `<h2>Not drawn</h2><ul>${skipped.map((s) => `<li>${escapeHtml(s.component ?? '?')} on ${escapeHtml(s.surface ?? '?')} · ${escapeHtml(s.test ?? '')}: ${escapeHtml(s.reason)}</li>`).join('')}</ul>` : ''
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(test)}</title><style>
+body{margin:0;padding:16px;font:13px/1.4 system-ui,sans-serif;background:#f5f5f3;color:#1f1f1e}
+h1{font-size:16px;margin:0 0 12px}h2{font-size:13px;margin:0 0 6px}section{margin:0 0 20px}
+.row{display:grid;grid-template-columns:repeat(${modes.length},minmax(0,1fr));gap:12px;align-items:start}
+figure{margin:0}figcaption{color:#5f5f5b;margin:0 0 4px}img{display:block;max-width:100%;border:1px solid #d6d6d1}
+</style></head><body><h1>${escapeHtml(test)} · Desktop ${escapeHtml(desktop)} · ${escapeHtml(cli)}</h1>
+${rows.join('\n')}
+${skip}
+<script>addEventListener('load', () => { window.__done = true })</script></body></html>
+`
+}
+
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8','.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon' }
 
 /** Serves the page, the extracted bundle and the inputs on 127.0.0.1 only, and answers only requests addressed to it. */
@@ -529,9 +670,20 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
     }
     if (req.method !== 'GET') return res.writeHead(405).end()
     if (url.pathname === '/__input.json') {
-      const { frames, ...rest } = input
+      const { frames, items, ...rest } = input
+      const it = url.searchParams.has('item') ? items?.[Number(url.searchParams.get('item'))] : null
       const f = frames?.[Number(url.searchParams.get('frame'))]
-      return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(f ? { ...rest, ...f } : rest))
+      return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(it ? { ...rest, site: it.site, tree: it.tree } : f ? { ...rest, ...f } : rest))
+    }
+    // --test's contact sheet and the PNGs it shows: only those names, straight inside the save folder.
+    if (url.pathname.startsWith('/__out/')) {
+      let name
+      try { name = decodeURIComponent(url.pathname.slice('/__out/'.length)) } catch { return res.writeHead(400).end() }
+      if (!/^(contact-sheet\.html|[\w-]+\.png)$/.test(name)) return res.writeHead(404).end()
+      return fs.readFile(path.join(saveDir, name), (err, buf) => {
+        if (err) return res.writeHead(404).end('not found')
+        res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-store' }).end(buf)
+      })
     }
     // The frame-mode worker: shader-clock.js first, then the app's worker, in one module worker.
     if (url.pathname === '/__preview-shader-clock.js' && input.shader) {
@@ -559,6 +711,13 @@ function parseJsonOrFile(raw) {
 async function main(argv) {
   const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d }
   const has = (k) => argv.includes(`--${k}`)
+  const testFile = arg('test')
+  if (has('test')) {
+    if (!testFile) throw new Error('--test needs a *.test.ts or *.test.tsx file')
+    if (!arg('shots')) throw new Error('--test needs --shots <dir>: it saves a PNG and a report per tree, and a contact sheet')
+    const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure'].find(has)
+    if (no) throw new Error(`--test takes no --${no}: the test decides each tree and its site`)
+  }
   const { asar, version } = findAsar(arg('asar'))
   const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
   console.log(`Claude Desktop ${version}: engine ${found.engineFile}, sites ${found.sitesFile}, theme ${found.themeFile}`)
@@ -573,6 +732,15 @@ async function main(argv) {
   if (has('click') && has('frames')) throw new Error('--click takes no --frames: the page clock runs free')
   if (has('measure') && !shaderDir && !pluginDir) throw new Error('--measure needs --shader or --plugin')
   if (has('measure') && (has('frames') || has('click'))) throw new Error('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
+  let run = null
+  if (testFile) {
+    run = runTestTrees({ testFile })
+    for (const it of run.items) console.log(`tree ${it.n} ${it.site} (${it.component}): ${it.test}`)
+    for (const s of run.skipped) console.log(`not drawn: ${s.component} on ${s.surface} in ${s.test}: ${s.reason}`)
+    if (!run.items.length) throw new Error(`the test mounted no tree the preview draws (claude plugin test exited ${run.exit}):\n${run.output}`)
+    input.items = run.items
+    input.site = run.items[0].site
+  }
 
   if (pluginDir) {
     const actions = parseActions(argv)
@@ -623,14 +791,39 @@ async function main(argv) {
   const cropIdx = argv.indexOf('--crop')
   const crop = cropIdx < 0 ? null : (argv[cropIdx + 1] && /^\d+$/.test(argv[cropIdx + 1]) ? Number(argv[cropIdx + 1]) : 24)
   const out = path.resolve(shots)
+  const treeName = (n, m) => `tree-${String(n).padStart(4, '0')}-${m}`
   const list = input.frames
     ? modes.flatMap((m) => input.frames.map((f, i) => ({ url: `${base}/preview.html?mode=${m}&frame=${i}`, name: `frame-${String(i).padStart(4, '0')}-${m}`, mode: m, t: f.t, svgTime: f.svgTime })))
-    : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m }))
+    : input.items
+      ? modes.flatMap((m) => input.items.map((it) => ({ url: `${base}/preview.html?mode=${m}&item=${it.n}`, name: treeName(it.n, m), mode: m })))
+      : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m }))
   let failed = false
   try {
     const results = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop })
     for (const r of results) { console.log(`${r.file}\t${r.status}\t${r.sha256}`); failed ||= r.status !== 'ok' }
-    if (!input.frames) for (const m of modes) {
+    if (run) {
+      const status = new Map(results.map((r, i) => [list[i].name, r.status]))
+      const items = run.items.map(({ tree, ...it }) => {
+        const files = {}, st = {}, diagnostics = {}
+        for (const m of modes) {
+          const name = treeName(it.n, m), repFile = path.join(out, `${name}.json`)
+          files[m] = `${name}.png`
+          st[m] = status.get(name)
+          const rep = fs.existsSync(repFile) ? JSON.parse(fs.readFileSync(repFile, 'utf8')) : null
+          diagnostics[m] = (rep?.diagnostics ?? []).map((d) => d.code)
+          if (rep?.diagnostics?.length) console.log(`diagnostics ${name}: ${rep.diagnostics.map((d) => `${d.code} (${d.message})`).join('; ')}`)
+        }
+        return { ...it, files, status: st, diagnostics }
+      })
+      const manifest = { test: path.basename(testFile), cli: run.cli, desktop: version, exit: run.exit, modes, items, skipped: run.skipped }
+      fs.writeFileSync(path.join(out, 'trees.json'), JSON.stringify(manifest, null, 1))
+      fs.writeFileSync(path.join(out, 'contact-sheet.html'), contactSheet(manifest))
+      const [sheet] = await capture([{ url: `${base}/__out/contact-sheet.html`, name: 'contact-sheet', mode: 'light', full: true }], out, w, h)
+      console.log(`${sheet.file}\t${sheet.status}\t${sheet.sha256}`)
+      failed ||= sheet.status !== 'ok'
+      if (run.exit !== 0) { failed = true; console.log(`the test run exited ${run.exit}; its trees were still drawn:\n${run.output}`) }
+    }
+    if (!input.frames && !input.items) for (const m of modes) {
       const repFile = path.join(out, `preview-${m}.json`)
       if (!fs.existsSync(repFile)) continue
       const rep = JSON.parse(fs.readFileSync(repFile, 'utf8'))

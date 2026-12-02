@@ -1,6 +1,6 @@
-# Engine mounts, transcript framing, density wiring (Desktop 5.11492.5.0)
+# Engine mounts, transcript framing, density wiring
 
-Where Desktop mounts mod drawings (Code tab and Cowork), how a transcript row is asked, framed, withheld and refused, which prompt-side APIs have a host, how density and the color layer are chosen, and what the host adds to a mod's band row.
+Where Desktop mounts mod drawings (Code tab and Cowork), how a transcript row is asked, framed, withheld and refused, which prompt-side APIs have a host, how density and the color layer are chosen, and what the host adds to a mod's band row. Sections 0 to 5 were read on Desktop 5.11492.5.0, the 6.28899 update inside section 4 on Desktop 6.28899, and section 2a on Desktop 18.19841.1.0 with the engine 2.1.332 types.
 
 How to read it:
 
@@ -87,7 +87,7 @@ NOT SETTLED: how often a drawn row redraws beyond "when the ask key changes" (th
 
 Every claim in this section is CODE: read in the renderer bundle of Desktop 18.19841.1.0 and in the 2.1.332 engine types (DOC where it says so), and not seen on screen. The Code tab is meant unless a line names Cowork. It replaces nothing above; where section 2 differs, this section holds for 18.19841.
 
-"Asked" means the host sends a `ui.render` event for the row, so a hook can answer. The closed set of components the 18.19841 mounts ask on a transcript or its edges is: `AssistantMessage`, `UserMessage`, `CommandOutput`, `ToolUse`, `ToolResult`, `ToolGroup`, `AskUserQuestion`, `Placed` and `AgentRow`, with `Spinner`, `Pane`, `AbovePrompt`, `BesidePrompt`, `SessionMode`, `PromptHint`, `ContextMenu` and `Theme` outside the transcript. The bundle also asks a `CommandRow` that the 2.1.332 types do not list in `RenderComponent`; it was not traced.
+"Asked" means the host sends a `ui.render` event for the row, so a hook can answer. The closed set of components the 18.19841 mounts ask on a transcript or its edges is: `AssistantMessage`, `UserMessage`, `CommandOutput`, `ToolUse`, `ToolResult`, `ToolGroup`, `AskUserQuestion`, `Placed` and `AgentRow`, with `Spinner`, `Pane`, `AbovePrompt`, `BesidePrompt`, `SessionMode`, `PromptHint`, `ContextMenu` and `Theme` outside the transcript. The bundle also asks `CommandRow` (not traced) and `Theme`; the 2.1.332 `RenderComponent` type lists neither.
 
 | Row kind | Asked as | Rewrite on 18.19841 |
 |---|---|---|
@@ -106,7 +106,7 @@ NOT FOUND: any ask for the hook notice, queued, narration or compaction rows. Se
 
 ### Assistant text
 
-CODE: asked for a text item with non-empty text that is not channel-backed, not a client-sent id, not a spoken-aloud id and has no host stamp. Desktop sends `text` and `isFirstOfReply` and never sets the engine type's `isSummary`, so a hook cannot tell a summary row from a reply (the type says it is set where the surface says; Desktop does not, DOC against CODE).
+CODE: asked for a text item with non-empty text that is not channel-backed, not a client-sent id, not a spoken-aloud id and has no host stamp. Desktop sends `text` and `isFirstOfReply` and never sets the engine type's `isSummary`, so a hook cannot tell a summary row from a reply. The 2.1.332 type marks the field optional (`isSummary?: true`), so its absence agrees with the type (DOC 2.1.332).
 
 ### Narration
 
@@ -118,7 +118,7 @@ On 6.28899 the same result came from a code read (2026-11-30); on 18.19841 it ho
 
 An empty answer here means a tree with no `engine` node (no `next(e)` inside it) and no ink: a `Box` with no children, or an empty string. It is not a pass: an answer that is exactly `next(e)` unchanged is an `engine` node with reference 0, which Desktop counts as not answered, so the native row stays.
 
-- **ToolUse.** CODE: any answer that is not a pass counts as drawn. Once a drawn answer exists and every call of the row is answered, the native row is no longer rendered. Its only way back is the engine slot: the host renders the native row (with rewritten props) into the slot where the tree places an `engine` node, and a tree with none gives the slot null, so nothing draws it. An empty `Box` therefore removes the native tool header. It leaves the cell's `section` and an unhidden empty frame in the layout; its pixel height was not measured (UNVERIFIED). A coalesced run keeps its native rows until at least one call has drawn and every call has answered, then stays hidden. A row that is running, awaiting approval or a question is not asked.
+- **ToolUse.** CODE: any answer that is not a pass counts as drawn. Once a drawn answer exists and every call of the row is answered, the native row is no longer rendered. Its only way back is the engine slot: the host renders the native row (with rewritten props) into the slot where the tree places an `engine` node, and a tree with none gives the slot null, so nothing draws it. An empty `Box` therefore removes the native tool header. It leaves the cell's `section` and an unhidden empty frame in the layout; its pixel height was not measured (UNVERIFIED). A coalesced run keeps its native rows until at least one call has drawn and every call has answered, then stays hidden. A row awaiting approval, or a question tool's row with no answer yet, is not asked, so its native row stays. A running row is asked, with `isRunning: true`. Only the `ToolResult` ask skips a running call.
 - **ToolUse and the result.** CODE: when the answer holds no `engine` node and the call is finished, the host also mounts a hosted slot for the call's `ToolResult` ask under it, hidden unless that answer has ink. Whether the native result block is part of the removed native row was not traced.
 - **ToolGroup.** CODE: the drawing is a footer, rendered after the group's own line, which is drawn whatever the answer is. The footer's frame is hidden unless the tree has ink (a `Button`, `Input`, `Select`, `Svg`, `Client`, `Code`, non-empty `Markdown` or text, or a styled `Box`); an `engine` node counts as no ink. An empty answer draws nothing and leaves the native group line in place. The footer returns nothing for an expanded group or one whose calls cannot be converted. NOT SETTLED: which group shapes reach the branch that asks `ToolGroup`; the footer has separate branches by the mix of steps, and a group of calls of one kind with other steps asks a framed `ToolUse` row instead. The group props are built with `isExpanded: false`, and Desktop applies no rewritten prop, so only the tree matters.
 - **AssistantMessage.** CODE: an empty tree with no `engine` node is drawn instead of the native row (the native row is not rendered), in a frame with no content. The frame is hidden only when a tree that does hold an `engine` node has no ink (`frameInkOnly`, set on folded text and on `ToolResult`).

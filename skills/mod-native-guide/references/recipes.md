@@ -593,7 +593,7 @@ return (
 
 ## 23. A small icon (Svg on Desktop, a word in the terminal)
 
-CODE for the geometry, HARNESS for how it draws (harness case `icon`: a 16 × 16 image, centered on the text line, 7.5 px from the label with `columnGap={1}`; the host writes `color="rgba(0, 0, 0, 0.9)"` into the source, so `currentColor` is the plain ink). UNVERIFIED in the app: no shipped mod draws one. Propose it to the owner with a screenshot before shipping; until then a word or one of the accepted glyphs (the list after rule 21 in `SKILL.md`) is the seen form.
+CODE for the geometry, HARNESS for how it draws (harness case `icon`: a 16 × 16 image, centered on the text line, 7.5 px from the label with `columnGap={1}`; the host writes `color="rgba(0, 0, 0, 0.9)"` into the source, so `currentColor` is the plain ink). UNVERIFIED in the app: no shipped mod draws one. Propose it to the owner with a screenshot before shipping; until then a word or one of the accepted glyphs (recipe 10's `◉` and `○`, or recipe 22's `●`) is the seen form.
 
 The engine draws its own two icons (the Select caret and the option check) as `viewBox="0 0 16 16"`, `fill="none"`, `stroke="currentColor"`, `stroke-width="1.5"`, round caps and joins (engine chunk @142333). Native icons beside text are 16 px (12 px inside a chip, 20 px in a row's lead slot). Copy that grammar:
 

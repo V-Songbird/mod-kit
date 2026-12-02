@@ -22,7 +22,7 @@ This page explains each part of Mod Kit and what it adds to a session. It extend
 - [The reference pages](#the-reference-pages)
 - [The audit](#the-audit)
 
-Mod Kit ships one skill and one agent that the assistant reads, and one script, the Desktop preview. It has no hooks and no settings, so nothing runs unless the assistant starts it. Mod Kit itself sends nothing anywhere.
+Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere.
 
 ## What you can do
 
@@ -71,7 +71,7 @@ The skill opens with a workflow:
 5. Draw every state, in both themes and on both surfaces.
 6. Check with screenshots of the desktop app, light and dark, and of the terminal.
 
-Then come the 21 rules that decide most reviews, quick tables of steps and text roles, and the theme rules.
+Then come the 22 rules that decide most reviews, quick tables of steps and text roles, and the theme rules.
 
 ## Evidence labels
 
@@ -87,11 +87,11 @@ Every claim in the skill carries one label, so the assistant knows how far to tr
 | `INF` | Inferred from code or records |
 | `UNVERIFIED` | Stated by types or inferred, and never seen on screen |
 
-Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332.
+Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332. Later code reads on Claude Desktop 18.19841.1.0, with the Claude Code 2.1.332 types, cover which transcript rows reach a mod, what Desktop already shows by topic, and the rows of agents, workflows and child sessions; nothing on that build was seen on screen.
 
 ## The reference pages
 
-The skill keeps its detail in 18 pages under [references/](../../skills/mod-native-guide/references/). The assistant opens only the page a task needs.
+The skill keeps its detail in 19 pages under [references/](../../skills/mod-native-guide/references/). The assistant opens only the page a task needs.
 
 | Page | Holds |
 | --- | --- |
@@ -103,6 +103,7 @@ The skill keeps its detail in 18 pages under [references/](../../skills/mod-nati
 | `native-components.md`, `native-catalog.md`, `native-forms.md` | The native controls to imitate |
 | `codetab-surfaces.md`, `composer-and-pr.md` | What sits beside a mod in the Code tab |
 | `engine-behaviour.md`, `api-behaviour.md`, `mounts-and-transcript.md` | When a site redraws, its limits, and how transcript rows are framed |
+| `agents-and-sessions.md` | What a mod receives when it tracks subagents, Workflow runs and child sessions |
 | `terminal.md` | The terminal side: elements, themes and the CLI's own conventions |
 | `themes.md` | What three published theme mods do beyond the bundled guide, and a checklist before shipping a theme |
 
@@ -116,10 +117,13 @@ Given one mod folder, it reads the skill, then the mod's manifest, hook registra
 
 1. That the mod loads: module names and the static reading rules.
 2. State and redraw: state kept where the host can redraw it, and no redraw faster than the data.
-3. Each of the skill's 21 rules.
+3. Each of the skill's 22 rules.
 4. The tree limits of the desktop app.
 5. Themes, when the mod sets one.
 6. Theme hooks and shaders, when the mod sets a theme: pointer target size, timer cleanup, glass blur and shader redraw limits.
 7. APIs that were removed or renamed in the build named.
+8. Lifecycle and keys, when the mod tracks agents, Workflow runs or sessions: ids that repeat, state left after a clear, unguarded walks of a parent graph and repeated writes for one event.
+9. States and motion: motion restarted by each redraw, and a state told by color alone.
+10. Native twins: each topic the mod draws, looked up in the topic index of what Desktop already shows.
 
 It returns its findings ranked most serious first, each with its file, line, rule and evidence label, plus one `preview.mjs` command to check bounds and layout diagnostics next. It ends with what it could not judge from source, which always includes how the mod looks.

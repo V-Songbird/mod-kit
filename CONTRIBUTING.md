@@ -27,11 +27,13 @@ agents/
 skills/
 └── mod-native-guide/
     ├── SKILL.md        # the workflow, the rules and the quick tables
-    └── references/     # 18 detail pages the skill opens on demand
+    └── references/     # 19 detail pages the skill opens on demand
 scripts/
 ├── desktop-preview/    # the Desktop preview the skill runs on request
-└── git-hooks/          # the commit gates
-tests/                  # node:test suite for the commit gates and the preview, with fixtures/
+├── git-hooks/          # the commit gates
+├── probe/              # mod-kit-probe, a separate mod that records payload shapes, with read.mjs
+└── transcript-rows.mjs # counts the row kinds of a session JSONL
+tests/                  # node:test suite for the commit gates, the preview, the probe and the row counter, with fixtures/
 CONTRIBUTING.md         # this file
 SECURITY.md             # how to report a vulnerability
 LICENSE                 # MIT
@@ -49,9 +51,9 @@ The README is the front page. The pages under `docs/knowledge/` hold the detail 
 
 **Every claim carries an evidence label and a build.** A value seen on screen is `OBS`; one read in the build is `CODE`; one only stated by a page is `DOC`. A change keeps the label honest and names the build it was checked on. A look is proven only by a screenshot: the desktop app in light and dark, and the terminal.
 
-**Most reference pages are generated.** The maintainer measures Claude and regenerates `skills/mod-native-guide/references/` from those measurements; `doc-only.md` and `themes.md` are the exceptions, written by hand. A correction to a generated page is welcome as an issue or a pull request, and lands in the next regeneration.
+**The reference pages are edited here.** Each page under `skills/mod-native-guide/references/` is edited in this repository, and each correction names its source, the build it was read or seen on, and its evidence label. A correction is welcome as an issue or a pull request.
 
-**There are no hooks.** Mod Kit ships text the assistant reads, and one script the skill runs on request: the Desktop preview in `scripts/desktop-preview/`. Keep it that way unless an issue agrees otherwise.
+**The package has no hooks.** Mod Kit ships text the assistant reads, and scripts the skill runs on request: the Desktop preview in `scripts/desktop-preview/`, `scripts/transcript-rows.mjs`, and `scripts/probe/`, a mod of its own whose hooks module loads only when someone adds its folder. Keep the package itself free of hooks unless an issue agrees otherwise.
 
 **The preview never ships the app.** It reads the user's installed Claude Desktop on every run, into a cache outside any Git work tree. No file from that cache goes into this repository, a test fixture or an issue. Its settings reader keeps a fixed list of keys, and its server answers only `127.0.0.1`. Test fixtures are written by hand.
 
@@ -76,7 +78,7 @@ One preview test starts a headless Edge, Chrome or Chromium on a page of its own
 
 CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It parses `.claude-plugin/plugin.json`, runs the README nav check and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
 
-Validate the package for Claude Code with `claude plugin validate .`. `claude plugin test .` does not apply, because it needs a hooks module and Mod Kit has none. Mod Kit has no Codex or Antigravity package to validate.
+Validate the package for Claude Code with `claude plugin validate .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`SKILL.md`, Probe mod), and `tests/probe.test.js` covers it. Mod Kit has no Codex or Antigravity package to validate.
 
 ---
 

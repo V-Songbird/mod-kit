@@ -1125,6 +1125,7 @@ setInterval(() => {}, 1000);`);
     const engine = { type: "engine", ref: 2 };
     assert.strictEqual(engineRef({ type: "Box", children: [{ type: "Text", children: ["a"] }, engine] }), 2);
     assert.strictEqual(engineRef({ type: "Box", children: [] }), null);
+    assert.strictEqual(engineRef({ type: "Box", children: [{ type: "Link", children: [engine] }] }), null, "Desktop does not look inside a Link");
     assert.deepStrictEqual([hasInk({ type: "Box", children: [engine, " "] }), hasInk({ type: "Box", children: [{ type: "Text", children: ["a"] }] }), hasInk({ type: "Box", props: { borderStyle: "round" } }), hasInk({ type: "Markdown", props: { text: " " } }), hasInk({ type: "Svg", props: {} })], [false, true, true, false, true]);
   });
 });

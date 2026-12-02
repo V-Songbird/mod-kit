@@ -353,9 +353,9 @@ function hasInk(node) {
   }
 }
 
-/** The ref of the first `engine` node in a tree, where Desktop draws the native row, or null. */
+/** The ref of the first `engine` node in a tree, where Desktop draws the native row, or null, as 18.19841's `ui` (chunk c2719cf1b). */
 function engineRef(node) {
-  if (!node || typeof node !== 'object') return null
+  if (!node || typeof node !== 'object' || ['Button', 'Input', 'Select', 'Code', 'Markdown', 'Svg', 'Client', 'Link'].includes(node.type)) return null
   if (node.type === 'engine') return node.ref ?? 0
   for (const c of node.children ?? []) { const r = engineRef(c); if (r !== null) return r }
   return null

@@ -1,7 +1,7 @@
 {
   "name": "mod-kit",
-  "version": "0.4.1",
-  "description": "Native-look Claude Code mods, themes and shaders: measured Desktop and terminal design tokens, a local light/dark preview for controls, themes and shaders, and a seven-point read-only mod audit.",
+  "version": "0.5.0",
+  "description": "Native-look Claude Code mods, themes and shaders: measured Desktop and terminal design tokens, a local light/dark preview for controls, themes and shaders, and a ten-point read-only mod audit.",
   "author": {
     "name": "Victor Villegas",
     "email": "victor.villegas@tuta.com"

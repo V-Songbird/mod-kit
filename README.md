@@ -21,7 +21,7 @@ Mod Kit is an add-on for Claude Code, the AI assistant that writes code for you.
 
 A mod is an add-on that draws inside Claude Code: a bar, side panel, pop-up note, theme or shader. Without measured rules, buttons touch, raw colors clash in dark mode, and meters look foreign.
 
-With Mod Kit, the assistant uses tokens and spacing measured against Claude Desktop and the terminal. It previews controls, themes and shaders locally in light and dark, then runs a seven-point read-only audit.
+With Mod Kit, the assistant uses tokens and spacing measured against Claude Desktop and the terminal. It previews controls, themes and shaders locally in light and dark, then runs a ten-point read-only audit.
 
 <p align="center"><img src="assets/mascot.svg" alt="Ember holds a crooked panel piece that is too wide for the slot in an app window, and its buttons touch. A ruler measures it. The piece then sits in the slot with its buttons spaced and a round meter, and Ember answers: It fits. Light and dark." width="700"></p>
 
@@ -34,7 +34,7 @@ With Mod Kit, the assistant uses tokens and spacing measured against Claude Desk
 <details>
 <summary>Watch Mod Kit pair measured rules, preview and audit</summary>
 
-<p align="center"><img src="assets/demo.svg" alt="Animated Mod Kit workflow. Guessed styles turn into measured tokens, local light and dark previews, and a seven-point audit." width="700"></p>
+<p align="center"><img src="assets/demo.svg" alt="Animated Mod Kit workflow. Guessed styles turn into measured tokens, local light and dark previews, and a ten-point audit." width="700"></p>
 
 *Illustration of Mod Kit's workflow, not a recorded session.*
 </details>

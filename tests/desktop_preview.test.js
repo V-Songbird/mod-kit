@@ -19,7 +19,7 @@ const load = (name) => import(pathToFileURL(path.join(DIR, name)).href);
 // process ends: a removal that failed on one folder used to stop the rest, and a killed run now leaves one folder.
 let runDir = null;
 const tmp = () => fs.mkdtempSync(path.join(runDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "mod-kit-preview-test-")), "t-"));
-after(() => { if (runDir) fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+after(async () => { if (runDir) await (await load("capture.mjs")).removeDir(runDir, 5000); });
 const get = (port, pathName, host) => new Promise((ok, no) => {
   http.get({ host: "127.0.0.1", port, path: pathName, headers: { host: host ?? `127.0.0.1:${port}` } }, (res) => {
     let body = ""; res.on("data", (d) => { body += d; }); res.on("end", () => ok({ status: res.statusCode, body }));
@@ -1205,7 +1205,9 @@ await runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}
       for (let i = 0; i < 100 && !read(); i++) await new Promise((ok) => setTimeout(ok, 100));
       pid = read();
       assert.ok(pid, "the CLI started its child");
-      assert.strictEqual(fs.readdirSync(temp).filter((f) => f.startsWith("mod-kit-preview-run-")).length, 1, "the run made its temp copy");
+      const roots = fs.readdirSync(temp).filter((f) => f.startsWith(`mod-kit-preview-${run.pid}-`));
+      assert.strictEqual(roots.length, 1, "the run made its parent temp folder");
+      assert.strictEqual(fs.readdirSync(path.join(temp, roots[0])).filter((f) => f.startsWith("mod-kit-preview-run-")).length, 1, "the run made its temp copy");
       run.kill(sig);
       assert.strictEqual(await exited, 128 + os.constants.signals[sig], `the run ends with 128 plus ${sig}'s number`);
       for (let i = 0; i < 20 && alive(pid); i++) await new Promise((ok) => setTimeout(ok, 100));
@@ -1261,6 +1263,7 @@ exit(0);
 
   test("a test run returns its result when a process it left behind still holds its temp copy, in a mod-kit-preview-run- folder", async () => {
     const { runTestTrees } = await load("preview.mjs");
+    const { removeDir } = await load("capture.mjs");
     const root = tmp();
     const mod = path.join(root, "mod");
     fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
@@ -1285,9 +1288,7 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
       seen ??= fs.existsSync(log) ? JSON.parse(fs.readFileSync(log, "utf8")) : null;
       if (seen) {
         try { process.kill(seen.pid); } catch {}
-        for (let i = 0; i < 50 && fs.existsSync(seen.work); i++) {
-          try { fs.rmSync(seen.work, { recursive: true, force: true }); } catch { await new Promise((ok) => setTimeout(ok, 100)); }
-        }
+        await removeDir(seen.work, 5000);
       }
     }
   });
@@ -1383,6 +1384,168 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
     await new Promise((ok) => browser.once("exit", ok));
     await stopBrowser(browser, profile);
     assert.strictEqual(fs.existsSync(profile), false, "the profile is deleted");
+  });
+
+  test("tempDir puts every folder under one parent per process and sweeps only dead-PID parent folders", () => {
+    const root = tmp();
+    const sandbox = path.join(root, "tmp");
+    fs.mkdirSync(sandbox);
+    const deadPid = cp.spawnSync(process.execPath, ["-e", ""]).pid;
+    assert.ok(deadPid);
+    const deadDir = path.join(sandbox, `mod-kit-preview-${deadPid}-abc123`);
+    fs.mkdirSync(path.join(deadDir, "nested"), { recursive: true });
+    fs.writeFileSync(path.join(deadDir, "nested", "a.txt"), "stale");
+    const aliveDir = path.join(sandbox, `mod-kit-preview-${process.pid}-def456`);
+    fs.mkdirSync(aliveDir);
+    const epermDir = path.join(sandbox, "mod-kit-preview-777777-eperm1");
+    fs.mkdirSync(epermDir);
+    const deadFile = path.join(sandbox, `mod-kit-preview-${deadPid}-file01`);
+    fs.writeFileSync(deadFile, "keep");
+    const legacy = ["mod-kit-preview-browser-aaaaaa", "mod-kit-preview-run-bbbbbb", "mod-kit-preview-plugin-cccccc", "mod-kit-preview-shader-dddddd", "mod-kit-preview-test-eeeeee", "mod-kit-desktop-preview"].map((n) => path.join(sandbox, n));
+    for (const d of legacy) fs.mkdirSync(d);
+    const driver = path.join(root, "sweep-driver.mjs");
+    fs.writeFileSync(driver, `
+import path from "node:path";
+const origKill = process.kill.bind(process);
+process.kill = (pid, sig) => {
+  if (pid === 777777 && sig === 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+  return origKill(pid, sig);
+};
+const { tempDir } = await import(${JSON.stringify(pathToFileURL(path.join(DIR, "capture.mjs")).href)});
+const a = tempDir("mod-kit-preview-browser-");
+const b = tempDir("mod-kit-preview-run-");
+console.log(JSON.stringify({ pid: process.pid, a, b, parentA: path.dirname(a), parentB: path.dirname(b) }));
+`);
+    const r = cp.spawnSync(process.execPath, [driver], { encoding: "utf8", env: { ...process.env, TMPDIR: sandbox, TEMP: sandbox, TMP: sandbox } });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const info = JSON.parse(r.stdout.trim());
+    assert.strictEqual(info.parentA, info.parentB, "every temp folder in one process shares one parent");
+    assert.match(path.basename(info.parentA), new RegExp(`^mod-kit-preview-${info.pid}-[A-Za-z0-9]{6}$`));
+    assert.strictEqual(fs.existsSync(info.parentA), false, "the parent folder is removed when the process exits");
+    assert.strictEqual(fs.existsSync(deadDir), false, "a dead-PID parent folder is swept at start");
+    assert.strictEqual(fs.existsSync(aliveDir), true, "an alive-PID parent folder stays");
+    assert.strictEqual(fs.existsSync(epermDir), true, "a folder whose PID check returns EPERM stays");
+    assert.strictEqual(fs.existsSync(deadFile), true, "a non-directory entry stays");
+    for (const d of legacy) assert.strictEqual(fs.existsSync(d), true, `legacy folder stays: ${path.basename(d)}`);
+  });
+
+  test("fetchPlugin and fetchShader survive a busy temp copy without masking the real error", async () => {
+    const { fetchPlugin, fetchShader } = await load("preview.mjs");
+    const { removeDir } = await load("capture.mjs");
+    const fixture = path.join(__dirname, "fixtures", "desktop-preview-shader");
+    const root = tmp();
+    const pluginLog = path.join(root, "plugin-held.json");
+    const pluginCli = path.join(root, "plugin-fail.js");
+    fs.writeFileSync(pluginCli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+child.unref();
+require("node:fs").writeFileSync(${JSON.stringify(pluginLog)}, JSON.stringify({ pid: child.pid, work: process.cwd() }));
+console.error("plugin init failed");
+process.exit(1);
+`);
+    const shaderLog = path.join(root, "shader-held.json");
+    const shaderCli = path.join(root, "shader-fail.js");
+    fs.writeFileSync(shaderCli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+child.unref();
+require("node:fs").writeFileSync(${JSON.stringify(shaderLog)}, JSON.stringify({ pid: child.pid, work: process.cwd() }));
+console.error("shader init failed");
+process.exit(1);
+`);
+    try {
+      await assert.rejects(() => fetchPlugin({ pluginDir: fixture, command: [process.execPath, pluginCli] }), /plugin init failed/);
+      await assert.rejects(() => fetchShader({ pluginDir: fixture, command: [process.execPath, shaderCli] }), /shader init failed/);
+      if (process.platform === "win32") {
+        for (const f of [pluginLog, shaderLog]) assert.strictEqual(fs.existsSync(JSON.parse(fs.readFileSync(f, "utf8")).work), true, "the held temp folder really was busy during cleanup");
+      }
+    } finally {
+      for (const f of [pluginLog, shaderLog]) {
+        if (!fs.existsSync(f)) continue;
+        const held = JSON.parse(fs.readFileSync(f, "utf8"));
+        try { process.kill(held.pid); } catch {}
+        await removeDir(held.work, 5000);
+      }
+    }
+  });
+
+  test("stopBrowser, killTree and onSignal check liveness before killing an already-exited or reused PID", async () => {
+    const { stopBrowser, killTree } = await load("capture.mjs");
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== "ESRCH"; } };
+    const victim = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const root = tmp();
+    let detachedPid = null;
+    try {
+      const profile = tmp();
+      await stopBrowser({ pid: victim.pid, exitCode: 0, signalCode: null, once() {} }, profile);
+      assert.strictEqual(fs.existsSync(profile), false, "the profile is still deleted");
+      assert.strictEqual(alive(victim.pid), true, "stopBrowser never kills a reused PID whose child already exited");
+      killTree({ pid: victim.pid, exitCode: null, signalCode: "SIGTERM" });
+      assert.strictEqual(alive(victim.pid), true, "killTree never kills a child that already exited by signal");
+
+      const deadPid = cp.spawnSync(process.execPath, ["-e", ""]).pid;
+      const probes = [];
+      const origKill = process.kill.bind(process);
+      let killCalled = false;
+      process.kill = (pid, sig) => { probes.push([pid, sig]); return origKill(pid, sig); };
+      try {
+        killTree({ pid: deadPid, exitCode: null, signalCode: null, kill() { killCalled = true; } });
+      } finally {
+        process.kill = origKill;
+      }
+      assert.deepStrictEqual(probes, [[deadPid, 0]], "killTree probes liveness with signal 0 when exitCode is still null");
+      assert.strictEqual(killCalled, false, "killTree does not kill a dead PID");
+
+      // onSignal when p already exited while a detached child still holds stdout open: p is left alone and work is removed.
+      const temp = path.join(root, "temp");
+      fs.mkdirSync(temp);
+      const mod = path.join(root, "mod");
+      fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+      fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "exited" }));
+      fs.writeFileSync(path.join(mod, "view.test.ts"), "import { test } from 'claude-code/testing'\n");
+      const infoFile = path.join(root, "exited.json");
+      const cli = path.join(root, "cli-exit.js");
+      fs.writeFileSync(cli, `
+if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
+const child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: ${JSON.stringify(root)}, stdio: ["ignore", 1, "ignore"], detached: process.platform === "win32" });
+child.unref();
+require("node:fs").writeFileSync(${JSON.stringify(infoFile)}, JSON.stringify({ cliPid: process.pid, childPid: child.pid }));
+process.exit(0);
+`);
+      const driver = path.join(root, "signal-driver.mjs");
+      fs.writeFileSync(driver, `
+import fs from "node:fs";
+const { runTestTrees } = await import(${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)});
+const exit = process.exit.bind(process), exits = [], sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== "ESRCH"; } };
+process.exit = (code) => { exits.push(code); };
+runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}, command: [process.execPath, ${JSON.stringify(cli)}], timeoutMs: 60000 }).catch(() => {});
+let info = null;
+for (let i = 0; i < 100; i++) {
+  if (fs.existsSync(${JSON.stringify(infoFile)})) {
+    info = JSON.parse(fs.readFileSync(${JSON.stringify(infoFile)}, "utf8"));
+    if (!alive(info.cliPid)) break;
+  }
+  await sleep(50);
+}
+await sleep(100);
+process.emit("SIGINT", "SIGINT");
+for (let i = 0; i < 100 && !exits.length; i++) await sleep(50);
+console.log(JSON.stringify({ exits, childAlive: info ? alive(info.childPid) : false }));
+exit(0);
+`);
+      const r = cp.spawnSync(process.execPath, [driver], { encoding: "utf8", timeout: 60000, env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp } });
+      assert.strictEqual(r.status, 0, r.stderr);
+      detachedPid = JSON.parse(fs.readFileSync(infoFile, "utf8")).childPid;
+      const out = JSON.parse(r.stdout.trim().split("\n").pop());
+      assert.deepStrictEqual(out.exits, [128 + os.constants.signals.SIGINT]);
+      assert.strictEqual(out.childAlive, true, "onSignal skips killing an already-exited child's process group/tree");
+      assert.deepStrictEqual(fs.readdirSync(temp), [], "onSignal still cleans up the temp copy and parent folder");
+    } finally {
+      if (victim.exitCode === null) victim.kill("SIGKILL");
+      if (detachedPid && alive(detachedPid)) { try { process.kill(detachedPid); } catch {} }
+    }
   });
 
   test("the page asks for its tree by item and saves under tree-<n>-<mode>", () => {

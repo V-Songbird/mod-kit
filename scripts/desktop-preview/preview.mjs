@@ -33,7 +33,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extractAsar } from './asar.mjs'
-import { capture, removeDir } from './capture.mjs'
+import { capture, killTree, removeDir, tempDir } from './capture.mjs'
 import { LOCATOR_HASH, locate } from './locate.mjs'
 import { settleRows } from './page/answers.mjs'
 import { ROW_COMPONENTS, parseLast, readRows, rowsFromJsonl } from './rows.mjs'
@@ -44,10 +44,6 @@ const PAGE = path.join(here, 'page')
 export const SITES = ['pane', 'rail', 'band', 'footer', 'message', 'tool', 'theme', 'transcript']
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
 const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
-// On Windows a plain kill stops only claude.exe and leaves the processes it started, so taskkill takes the whole tree.
-// Elsewhere `group` kills the process group of a child spawned detached, which holds what it started unless a process
-// left the group; without it only the child is killed.
-const killTree = (p, group = false) => { try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' }) : group ? process.kill(-p.pid, 'SIGKILL') : p.kill('SIGKILL') } catch {} }
 
 /** Fast Windows Store Appx lookup through HKCU AppModel Repository (~25 ms vs ~1 s for PowerShell Get-AppxPackage). */
 function findWindowsStoreAsar() {
@@ -303,7 +299,7 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
   const name = JSON.parse(fs.readFileSync(manifest, 'utf8')).name
   const [cmd, ...pre] = command
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-plugin-'))
+  const work = tempDir('mod-kit-preview-plugin-')
   const copy = path.join(work, name.replace(/[^\w-]/g, '_'))
   fs.cpSync(pluginDir, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
   const runCwd = cwd ? path.resolve(cwd) : work
@@ -500,7 +496,7 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     p.stdin.end()
     killTree(p)
     await waitExit(p, 500)
-    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    await removeDir(work, 1000)
   }
 }
 
@@ -516,7 +512,7 @@ export async function fetchShader({ pluginDir, theme = null, command = ['claude'
   const props = { ...theme?.backdrop, scene: theme?.backdrop?.scene ?? name, plugin: theme?.backdrop?.plugin ?? name }
   const [cmd, ...pre] = command
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-shader-'))
+  const work = tempDir('mod-kit-preview-shader-')
   const copy = path.join(work, name.replace(/[^\w-]/g, '_'))
   fs.cpSync(pluginDir, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
   const p = spawn(cmd, [...pre, '-p', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--plugin-dir', copy], { cwd: work, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -556,7 +552,7 @@ export async function fetchShader({ pluginDir, theme = null, command = ['claude'
     p.stdin.end()
     killTree(p)
     await waitExit(p, 500)
-    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    await removeDir(work, 1000)
   }
 }
 
@@ -898,7 +894,7 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   const name = JSON.parse(fs.readFileSync(path.join(mod, '.claude-plugin', 'plugin.json'), 'utf8')).name ?? 'mod'
   const [cmd, ...pre] = command
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-run-'))
+  const work = tempDir('mod-kit-preview-run-')
   let p = null
   // A terminal's Ctrl-C or hangup reaches only its foreground process group, which a detached run has left, so each of
   // these signals stops the run as a timeout does, and removes the copy, before this process exits. The handlers stay

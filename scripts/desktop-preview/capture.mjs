@@ -49,13 +49,49 @@ export function slices(height, max = 4096) {
 }
 const waitExit = (proc, ms = 500) => proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); proc.once('exit', () => { clearTimeout(t); ok() }) })
 
+const running = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code !== 'ESRCH' } }
+
+/**
+ * Stops a child process with what it started. On Windows a plain kill stops only that process and leaves the processes
+ * it started, so taskkill takes the whole tree. Elsewhere `group` kills the process group of a child spawned detached,
+ * which holds what it started unless a process left the group; without it only the child is killed. A child that has
+ * exited or is no longer running is left alone, as its PID may already name another process.
+ */
+export function killTree(proc, group = false) {
+  if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null || !running(proc.pid)) return
+  try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore' }) : group ? process.kill(-proc.pid, 'SIGKILL') : proc.kill('SIGKILL') } catch {}
+}
+
+let tempRoot = null
+
+/**
+ * A new folder `<prefix>XXXXXX` in this process's own temp folder, `mod-kit-preview-<pid>-XXXXXX` in the system temp
+ * folder, which is removed when this process exits. A process stopped outright (SIGKILL, TerminateProcess) removes
+ * nothing, so making that folder first deletes each folder of this layout whose process is no longer running. A folder
+ * whose process runs or cannot be checked, any other name, and anything that is not a plain folder stay.
+ */
+export function tempDir(prefix) {
+  if (!tempRoot) {
+    const tmp = os.tmpdir()
+    for (const name of fs.readdirSync(tmp)) {
+      const pid = Number(/^mod-kit-preview-(\d+)-[A-Za-z0-9]{6}$/.exec(name)?.[1])
+      if (!pid || pid === process.pid || running(pid)) continue
+      try { if (fs.lstatSync(path.join(tmp, name)).isDirectory()) fs.rmSync(path.join(tmp, name), { recursive: true, force: true }) } catch {}
+    }
+    tempRoot = fs.mkdtempSync(path.join(tmp, `mod-kit-preview-${process.pid}-`))
+    process.once('exit', () => { try { fs.rmSync(tempRoot, { recursive: true, force: true }) } catch {} })
+  }
+  fs.mkdirSync(tempRoot, { recursive: true })
+  return fs.mkdtempSync(path.join(tempRoot, prefix))
+}
+
 /**
  * Stops the browser with every process it started and deletes its profile. On Windows the browser takes up to about
  * 1.5 s to exit after taskkill and holds the profile until then, so this waits up to 10 s for the exit and retries the
  * delete for 5 s more, which also outlasts a process that still holds the profile after the browser is gone.
  */
 export async function stopBrowser(proc, profile) {
-  try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore' }) : proc.kill('SIGKILL') } catch {}
+  killTree(proc)
   await waitExit(proc, 10000)
   await removeDir(profile, 5000)
 }
@@ -83,7 +119,7 @@ export async function removeDir(dir, ms) {
 export async function capture(shots, outDir, width, height, { reducedMotion = false, browserArgs = [], serial = false, concurrency = 4, hover = null, crop = null, retryTimeouts = false } = {}) {
   for (const { url } of shots) if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error(`loopback only: ${url}`)
   fs.mkdirSync(outDir, { recursive: true })
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-browser-'))
+  const profile = tempDir('mod-kit-preview-browser-')
   const proc = spawn(findBrowser(), ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--force-device-scale-factor=1', `--window-size=${width},${height}`, '--hide-scrollbars', ...browserArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const results = new Array(shots.length)
   let ws

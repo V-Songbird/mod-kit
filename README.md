@@ -2,7 +2,7 @@
   <img src="assets/banner-light.png#gh-light-mode-only" alt="Mod Kit" width="900" />
   <img src="assets/banner-dark.png#gh-dark-mode-only" alt="Mod Kit" width="900" />
   <h1>Mod Kit</h1>
-  <p><strong>Mods that look like part of Claude Code.</strong></p>
+  <p><strong>Custom Claude Code panels, bars and themes that match Claude's real look.</strong></p>
 </div>
 
 <p align="center"><strong>Available on</strong></p>
@@ -17,19 +17,19 @@
 
 ## What does it do?
 
-Mod Kit is an add-on for Claude Code, the AI assistant that writes code for you. It teaches the assistant to build mods, themes and shaders that look like Claude Code's own screens.
+Mod Kit is an add-on for Claude Code, the AI assistant that writes code for you. Custom panels, bars and themes (mods) often crowd buttons or clash in dark mode.
 
-A mod is an add-on that draws inside Claude Code: a bar, side panel, pop-up note, theme or shader. Without measured rules, buttons touch, raw colors clash in dark mode, and meters look foreign.
+Asking to "match Claude" rarely works. Mod Kit guides the assistant with Claude's real colors and spacing, light and dark, on desktop and terminal.
 
-With Mod Kit, the assistant uses tokens and spacing measured against Claude Desktop and the terminal. It previews controls, themes and shaders locally in light and dark, then runs a ten-point read-only audit.
+It renders a clean local preview with no leftover temp folders. Then it runs a visual and code review before you use it.
 
 <p align="center"><img src="assets/mascot.svg" alt="Ember holds a crooked panel piece that is too wide for the slot in an app window, and its buttons touch. A ruler measures it. The piece then sits in the slot with its buttons spaced and a round meter, and Ember answers: It fits. Light and dark." width="700"></p>
 
 *Ember is the mascot of the Foundry plugins. The scene is an illustration, not a measurement.*
 
-**You ask:** "Make a band that shows the build status, native on the desktop app and in the terminal."
+**You ask:** "Make a bar that shows the build status and matches Claude in light and dark mode."
 
-**You get:** a band built from a measured recipe, checked in the local preview and audit, plus what still needs a screenshot. This is an illustration, not a recorded session.
+**You get:** a bar matching Claude's real colors and spacing, checked in local light and dark preview and code review. It also lists what needs a screenshot. This is an illustration, not a recorded session.
 
 <details>
 <summary>Watch Mod Kit pair measured rules, preview and audit</summary>
@@ -41,7 +41,7 @@ With Mod Kit, the assistant uses tokens and spacing measured against Claude Desk
 
 ## Install
 
-You need Claude Code 2.1.323 or later. For the optional Desktop preview, you also need Node.js 22.4 or later (a free program that runs its script) and a Chromium browser.
+You need Claude Code 2.1.323 or later. For the optional Desktop preview, you also need Node.js 22.4 or later (a free program that runs the preview) and a Chromium browser.
 
 1. Open Claude Code.
 2. Type these two lines, one at a time:
@@ -59,10 +59,10 @@ To get a new version, follow [Update](docs/knowledge/install.md#update).
 
 ## How to use it
 
-- **"Make a pane that lists open pull requests"** builds a new mod that looks native.
-- **"Make `my-mod` look native in the desktop app and the terminal"** restyles a mod you have.
-- **"Audit the mod in `my-mod/`"** checks a mod before you share it.
-- **"Why do my mod's buttons touch?"** finds why a mod draws wrong.
+- **"Make a side panel for open pull requests"** builds a panel matching Claude's colors and spacing.
+- **"Make `my-mod` match Claude on desktop and terminal"** restyles a panel or theme you have.
+- **"Review the mod in `my-mod/`"** runs a visual and code check before use.
+- **"Why do my mod's buttons touch?"** finds layout or contrast bugs.
 
 Mod Kit has no settings.
 
@@ -74,10 +74,10 @@ The pixel and color values inside Mod Kit describe the app's own screens. They a
 
 ## Good to know
 
-- **Measurements have a build.** On a newer Claude Code, treat a value as likely, not certain.
-- **A look is proven only on screen.** Check the desktop app in light and dark, plus the terminal, with screenshots.
-- **The preview is not the app.** It draws the desktop app only, never the terminal, and skips the window, sound and display scale.
-- **The audit reads source only.** It cannot judge how a mod looks and lists what needs screenshots.
+- **Colors and sizes belong to a tested build.** On newer Claude Code releases, treat values as likely, not guaranteed.
+- **A look is proven only on screen.** Check desktop light and dark mode, plus the terminal, with real screenshots.
+- **The preview is not the full app.** It previews Desktop only, never the terminal. It skips the outer window, sound and display scale.
+- **Code review reads source only.** It catches layout and theme bugs in code and lists what needs screenshots.
 
 [Mod Kit limits](docs/knowledge/limits.md) lists every limit in full.
 

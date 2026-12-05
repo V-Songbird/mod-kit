@@ -1,7 +1,7 @@
 {
   "name": "mod-kit",
   "version": "0.5.0",
-  "description": "Native-look Claude Code mods, themes and shaders: measured Desktop and terminal design tokens, a local light/dark preview for controls, themes and shaders, and a ten-point read-only mod audit.",
+  "description": "Build custom Claude Code panels, bars and themes that match Claude's real colors and spacing in light and dark mode, with a clean local preview and visual and code review before you use them.",
   "author": {
     "name": "Victor Villegas",
     "email": "victor.villegas@tuta.com"
@@ -11,5 +11,5 @@
   "repository": "https://github.com/V-Songbird/mod-kit",
   "icon": "./assets/icon-on-light.png",
   "engines": { "claude-code": ">=2.1.323" },
-  "keywords": ["mods", "design-system", "themes", "audit", "plugin-authoring", "claude-code"]
+  "keywords": ["claude-code", "mods", "themes", "ui", "preview", "design-system", "review"]
 }

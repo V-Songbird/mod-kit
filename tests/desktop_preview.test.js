@@ -111,7 +111,9 @@ function fakeBundle({ drop, shader, layout } = {}) {
     '({"data-plugin-drawn":a,...b,className:"host-cls"});',
     "let{shapeTree:p,x}=e,q=p===void 0?Yf:p;",
     'function band(e){let s=e.shapeTree??fh;return {component:"AbovePrompt",className:Sm,surfaceCss:xm}}',
-    '({component:"Pane",instanceId:i,className:"pane-cls"});',
+    layout === "18.35363"
+      ? 'let pc=`pane-base ${pl==="full"?"pane-full":"pane-cls"}`,pe=({component:"Pane",instanceId:i,className:pc});'
+      : '({component:"Pane",instanceId:i,className:"pane-cls"});',
   ].filter((_, i) => i !== drop).join("\n");
   fs.writeFileSync(path.join(v1, "engine.js"), engine);
   fs.writeFileSync(path.join(v1, "sites.js"), [
@@ -157,6 +159,16 @@ describe("locator", () => {
     const theme = path.join(bundle, "assets", "v1", "theme.js");
     fs.writeFileSync(theme, fs.readFileSync(theme, "utf8").replace("r.target;", ""));
     assert.strictEqual(locate(bundle).names.applyTheme.value, "t", "the bare target read before the default is optional");
+  });
+
+  test("reads the Desktop 18.35363 template-literal paneClass layout", async () => {
+    const { locate } = await load("locate.mjs");
+    const r = locate(fakeBundle({ layout: "18.35363" }));
+    assert.strictEqual(r.names.paneClass.value, "pane-base pane-cls");
+    const flipped = fakeBundle({ layout: "18.35363" });
+    const eng = path.join(flipped, "assets", "v1", "engine.js");
+    fs.writeFileSync(eng, fs.readFileSync(eng, "utf8").replace('pl==="full"?"pane-full":"pane-cls"', 'pl!=="full"?"pane-cls":"pane-full"'));
+    assert.strictEqual(locate(flipped).names.paneClass.value, "pane-base pane-cls");
   });
 
   // Desktop 18.19841 binds the tree to a local before its checks, then runs the schema's safeParse.

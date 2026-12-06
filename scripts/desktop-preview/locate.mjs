@@ -17,6 +17,18 @@ function find(file, src, key, re, groups) {
   return Object.fromEntries(groups.map((g, i) => [g, { value: m[i + 1], file, offset: m.index }]))
 }
 
+/** Pane className: a plain string through 18.19841, or a template literal branching on full placement in 18.35363+. */
+function findPaneClass(file, src) {
+  const plain = new RegExp(`component:"Pane",instanceId:[^}]*?className:"([^"]+)"\\}`, 's').exec(src)
+  if (plain) return { paneClass: { value: plain[1], file, offset: plain.index } }
+  const tpl = new RegExp(`(${ID})=\\\`([^\\\`$]*)\\$\\{([^?]+)\\?"([^"]*)":"([^"]*)"\\}([^\\\`$]*)\\\`[^;]{0,240}?component:"Pane",instanceId:[^}]*?className:\\1\\}`, 's').exec(src)
+  if (tpl) {
+    const side = /!==\s*["']full["']/.test(tpl[3]) ? tpl[4] : tpl[5]
+    return { paneClass: { value: `${tpl[2]}${side}${tpl[6]}`.replace(/\s+/g, ' ').trim(), file, offset: tpl.index } }
+  }
+  throw new Error(`anchor "paneClass" not found in ${file}; this Desktop build changed the code the preview reads`)
+}
+
 /** Optional anchor: present on verified Desktop builds, omitted on minimal synthetic test bundles. */
 function opt(file, src, re, groups) {
   const m = new RegExp(re, 's').exec(src)
@@ -89,7 +101,7 @@ export function locate(bundle) {
     ...find(engineFile, E, 'hostClass', `"data-plugin-drawn":${ID},\\.\\.\\.${ID},className:"([^"]+)"`, ['hostClass']),
     ...find(engineFile, E, 'defaultShaper', `shapeTree:(${ID}),[^}]*\\}=e,${ID}=\\1===void 0\\?(${ID}):\\1`, ['_p', 'defaultShaper']),
     ...find(engineFile, E, 'band', `e\\.shapeTree\\?\\?(${ID});return.{0,300}?component:"AbovePrompt".{0,200}?className:(${ID}),surfaceCss:(${ID})`, ['bandShaper', 'bandClass', 'bandCss']),
-    ...find(engineFile, E, 'paneClass', `component:"Pane",instanceId:[^}]*?className:"([^"]+)"\\}`, ['paneClass']),
+    ...findPaneClass(engineFile, E),
     ...find(sitesFile, S, 'glass', `function (${ID})\\(e,t,n\\)\\{let r=${ID}\\(e,"data-engine-glass"\\)`, ['glass']),
     ...find(sitesFile, S, 'backdropSite', `,(${ID})=\\{surfaceCss:${ID},shapeTree:${ID}\\(${ID}\\)\\}(?:,${ID}=\\{type:"Box",children:\\[\\]\\})?;function ${ID}\\(e\\)\\{return\\{matchMedia`, ['backdropSite']),
     ...find(sitesFile, S, 'backdropLayer', `function (${ID})\\(e\\)\\{let t=e\\.createElement\\("div"\\);return t\\.setAttribute\\("aria-hidden","true"\\),t\\.setAttribute\\("inert",""\\)`, ['backdropLayer']),

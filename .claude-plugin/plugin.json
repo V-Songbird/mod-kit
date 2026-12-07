@@ -1,7 +1,7 @@
 {
   "name": "mod-kit",
   "version": "0.5.1",
-  "description": "Build custom Claude Code panels, bars and themes that match Claude's real colors and spacing in light and dark mode, with a clean local preview and visual and code review before you use them.",
+  "description": "Build custom Claude Code panels, bars and themes that actually fit light and dark mode—using Claude's real colors and spacing, a clean local Desktop preview, and a 10-point UI check.",
   "author": {
     "name": "Victor Villegas",
     "email": "victor.villegas@tuta.com"

@@ -2,7 +2,7 @@
   <img src="assets/banner-light.png#gh-light-mode-only" alt="Mod Kit" width="900" />
   <img src="assets/banner-dark.png#gh-dark-mode-only" alt="Mod Kit" width="900" />
   <h1>Mod Kit</h1>
-  <p><strong>Custom Claude Code panels, bars and themes that match Claude's real look.</strong></p>
+  <p><strong>Build custom Claude Code panels, bars and themes that actually fit light and dark mode.</strong></p>
 </div>
 
 <p align="center"><strong>Available on</strong></p>
@@ -17,31 +17,21 @@
 
 ## What does it do?
 
-Mod Kit is an add-on for Claude Code, the AI assistant that writes code for you. Custom panels, bars and themes (mods) often crowd buttons or clash in dark mode.
+Ask an AI assistant to build a custom Claude Code panel, status bar or theme (a mod) and it guesses raw colors and spacing. Buttons touch, text vanishes when switching to dark mode, and panels overflow their slot.
 
-Asking to "match Claude" rarely works. Mod Kit guides the assistant with Claude's real colors and spacing, light and dark, on desktop and terminal.
+Telling a prompt to "match Claude" rarely works because the assistant cannot see how Desktop draws. Mod Kit gives it Claude's measured theme colors, spacing steps and ready UI recipes for both Desktop and terminal.
 
-It renders a clean local preview with no leftover temp folders. Then it runs a visual and code review before you use it.
+It renders a local Desktop preview in light and dark mode with zero leftover temp folders. Then it runs a 10-point read-only check before you load the mod.
 
-<p align="center"><img src="assets/mascot.svg" alt="Ember holds a crooked panel piece that is too wide for the slot in an app window, and its buttons touch. A ruler measures it. The piece then sits in the slot with its buttons spaced and a round meter, and Ember answers: It fits. Light and dark." width="700"></p>
+<p align="center"><img src="assets/mascot.svg" alt="An AI bot tries to ship guessed colors and touching buttons. Ember holds the Mod Kit line and stamps a native fit." width="700"></p>
 
-*Ember is the mascot of the Foundry plugins. The scene is an illustration, not a measurement.*
+*Ember and the Foundry workbench. Illustration, not a timing measurement.*
 
-**You ask:** "Make a bar that shows the build status and matches Claude in light and dark mode."
-
-**You get:** a bar matching Claude's real colors and spacing, checked in local light and dark preview and code review. It also lists what needs a screenshot. This is an illustration, not a recorded session.
-
-<details>
-<summary>Watch Mod Kit pair measured rules, preview and audit</summary>
-
-<p align="center"><img src="assets/demo.svg" alt="Animated Mod Kit workflow. Guessed styles turn into measured tokens, local light and dark previews, and a ten-point audit." width="700"></p>
-
-*Illustration of Mod Kit's workflow, not a recorded session.*
-</details>
+<p align="center"><img src="assets/demo.svg" alt="Visual preview of a custom PR bar built with Mod Kit. Shown side by side in Light Mode and Dark Mode." width="700"></p>
 
 ## Install
 
-You need Claude Code 2.1.323 or later. For the optional Desktop preview, you also need Node.js 22.4 or later (a free program that runs the preview) and a Chromium browser.
+You need Claude Code 2.1.323 or later. For the optional local Desktop preview, you also need [Node.js](https://nodejs.org) 22.4 or later and a Chromium browser.
 
 1. Open Claude Code.
 2. Type these two lines, one at a time:
@@ -53,33 +43,33 @@ You need Claude Code 2.1.323 or later. For the optional Desktop preview, you als
 
 3. Start a new session.
 
-To check that it worked, run `claude plugin list` in a terminal. The list names `mod-kit`.
-
-To get a new version, follow [Update](docs/knowledge/install.md#update).
+To check that it worked, run `claude plugin list` in a terminal. The list names `mod-kit`. To get a new version, follow [Update](docs/knowledge/install.md#update).
 
 ## How to use it
 
-- **"Make a side panel for open pull requests"** builds a panel matching Claude's colors and spacing.
-- **"Make `my-mod` match Claude on desktop and terminal"** restyles a panel or theme you have.
-- **"Review the mod in `my-mod/`"** runs a visual and code check before use.
-- **"Why do my mod's buttons touch?"** finds layout or contrast bugs.
+- **"Make a status bar for open pull requests"** builds a mod using Claude's real theme keys and spacing.
+- **"Make `my-mod` match Claude on desktop and terminal"** restyles an existing panel, bar or theme.
+- **"Review the mod in `my-mod/`"** runs a read-only 10-point source check and lists what needs screenshots.
+- **"Why do my mod's buttons touch?"** diagnoses spacing, contrast or slot-size traps.
 
 Mod Kit has no settings.
 
 ## Does it work?
 
-Not measured yet. No recorded session has compared a mod built with Mod Kit against one built without it.
+Not measured yet. No controlled session batch has compared mods built with Mod Kit against mods built without it.
 
-The pixel and color values inside Mod Kit describe the app's own screens. They are not results of Mod Kit. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) explains the difference.
+The pixel and color figures inside Mod Kit are measurements of Claude's own screens, not benchmark scores of Mod Kit. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) explains the difference.
 
 ## Good to know
 
-- **Colors and sizes belong to a tested build.** On newer Claude Code releases, treat values as likely, not guaranteed.
-- **A look is proven only on screen.** Check desktop light and dark mode, plus the terminal, with real screenshots.
-- **The preview is not the full app.** It previews Desktop only, never the terminal. It skips the outer window, sound and display scale.
-- **Code review reads source only.** It catches layout and theme bugs in code and lists what needs screenshots.
+- **Measured on specific app builds.** Newer Claude Desktop releases can shift colors or spacing.
+- **Real screenshots are the final word.** Always check Desktop light, Desktop dark and terminal screens yourself.
+- **The local preview covers Desktop inner slots only.** It does not draw the terminal, outer window frame or OS scaling.
+- **Source checks read code only.** Visual confirmation still requires screenshots.
 
 [Mod Kit limits](docs/knowledge/limits.md) lists every limit in full.
+
+**Next on the Foundry workbench:** Building a mod or plugin repo? Pair Mod Kit with [Razor](https://github.com/V-Songbird/razor) to keep code lean and [Hush](https://github.com/V-Songbird/hush) for concise, linked replies.
 
 ## Learn more
 

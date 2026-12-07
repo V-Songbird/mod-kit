@@ -36,3 +36,11 @@ In Claude Code, run these. Then start a new session:
 /plugin marketplace update mod-kit
 /plugin update mod-kit@mod-kit
 ```
+
+If you installed Mod Kit from the 1.x Foundry marketplace (`mod-kit@foundry`), remove that copy first and install from `V-Songbird/mod-kit`:
+
+```text
+/plugin uninstall mod-kit@foundry
+/plugin marketplace add V-Songbird/mod-kit
+/plugin install mod-kit@mod-kit
+```

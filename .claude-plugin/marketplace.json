@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "mod-kit",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Measured Claude Desktop and terminal design rules, local Desktop preview, color/drift checks, and read-only UI auditor for Claude Code mods.",
   "owner": {
     "name": "Victor Villegas",
@@ -11,7 +11,7 @@
     {
       "name": "mod-kit",
       "description": "Build custom Claude Code panels, bars and themes that actually fit light and dark mode—using Claude's real colors and spacing, a clean local Desktop preview, and a 10-point UI check.",
-      "version": "0.5.2",
+      "version": "0.6.0",
       "author": {
         "name": "Victor Villegas",
         "email": "victor.villegas@tuta.com"

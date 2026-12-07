@@ -41,6 +41,11 @@ jobs:
             if (p.version !== m.plugins?.[0]?.version) throw new Error("plugin.json and marketplace.json version mismatch");
           '
 
+      - name: Validate Claude Code directory plugin and catalog
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.332
+          claude plugin validate --profile directory .
+
       - name: Markdown anchors and README nav
         run: node scripts/git-hooks/check-readme-nav.js
 

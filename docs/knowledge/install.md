@@ -4,6 +4,7 @@ summary: "How to install Mod Kit in Claude Code, check that it worked and update
 related_files:
   - README.md
   - .claude-plugin/plugin.json
+  - .claude-plugin/marketplace.json
 ---
 
 # Install and update Mod Kit
@@ -19,8 +20,8 @@ You need Claude Code 2.1.323 or later. To run the optional Desktop preview, you 
 Inside Claude Code, run:
 
 ```text
-/plugin marketplace add V-Songbird/foundry
-/plugin install mod-kit@foundry
+/plugin marketplace add V-Songbird/mod-kit
+/plugin install mod-kit@mod-kit
 ```
 
 Then start a new session.
@@ -32,6 +33,6 @@ To check that it worked, run `claude plugin list` in a terminal. The list names 
 In Claude Code, run these. Then start a new session:
 
 ```text
-/plugin marketplace update foundry
-/plugin update mod-kit@foundry
+/plugin marketplace update mod-kit
+/plugin update mod-kit@mod-kit
 ```

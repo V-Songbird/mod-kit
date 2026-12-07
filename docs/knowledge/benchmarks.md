@@ -16,7 +16,6 @@ No batch has been recorded. No session has compared a mod built with Mod Kit aga
 
 ### Claude Code results
 
-<!-- foundry:evidence {"platform":"Claude","status":"pending","reason":"No session measurement of Mod Kit exists.","source":"docs/knowledge/benchmarks.md"} -->
 | Model | Setup | Mods that looked native |
 | --- | --- | --- |
 | Not measured | Not measured | Not measured |

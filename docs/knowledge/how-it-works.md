@@ -7,6 +7,8 @@ related_files:
   - skills/mod-native-guide/SKILL.md
   - skills/mod-native-guide/references/
   - scripts/desktop-preview/preview.mjs
+  - scripts/check-mod-colors.js
+  - scripts/mod-drift.mjs
   - agents/mod-auditor.md
 ---
 
@@ -22,7 +24,7 @@ This page explains each part of Mod Kit and what it adds to a session. It extend
 - [The reference pages](#the-reference-pages)
 - [The audit](#the-audit)
 
-Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere; the Desktop preview's `--plugin` and `--shader` run `claude --version`, then start `claude -p --setting-sources project`. With `--plugin --cwd <dir>` that process starts in that folder, so that project's settings and hooks also run. Its `--test` runs `claude --version`, then `claude plugin test` on a temporary copy of the mod, which starts no model turn, and its `--measure` also runs `claude plugin validate <mod>`. Its `--site transcript` reads one rows file (`--rows`) or one session transcript (`--from-jsonl`), and hands each row's text to the mod's hooks in that local `claude -p` process. Claude Code may send what [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) describes, such as usage metrics and error reports.
+Mod Kit ships one skill and one agent that the assistant reads, plus scripts the assistant starts: the Desktop preview, the theme-color checker (`scripts/check-mod-colors.js`), the Claude Desktop and engine drift detector (`scripts/mod-drift.mjs`), the probe mod and its reader, and a row counter for session transcripts. The package has no hooks and no settings, so nothing runs unless the assistant starts it; the probe runs only when someone loads its folder. Mod Kit itself sends nothing anywhere; the Desktop preview's `--plugin` and `--shader` run `claude --version`, then start `claude -p --setting-sources project`. With `--plugin --cwd <dir>` that process starts in that folder, so that project's settings and hooks also run. Its `--test` runs `claude --version`, then `claude plugin test` on a temporary copy of the mod, which starts no model turn, and its `--measure` also runs `claude plugin validate <mod>`. Its `--site transcript` reads one rows file (`--rows`) or one session transcript (`--from-jsonl`), and hands each row's text to the mod's hooks in that local `claude -p` process. Claude Code may send what [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) describes, such as usage metrics and error reports.
 
 ## What you can do
 
@@ -95,10 +97,13 @@ Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5
 
 ## The reference pages
 
-The skill keeps its detail in 19 pages under [references/](../../skills/mod-native-guide/references/). The assistant opens only the page a task needs.
+The skill keeps a compact router index in `SKILL.md` (`<5 KB`) and its full detail in 22 pages under [references/](../../skills/mod-native-guide/references/). The assistant opens only the page a task needs.
 
 | Page | Holds |
 | --- | --- |
+| `builds-and-rules.md` | Measured builds, evidence labels, the 22 review rules, spacing/text/color quick tables, and theme changes |
+| `desktop-preview.md` | Running `scripts/desktop-preview/preview.mjs`, `preview-<mode>.json` wire/DOM diagnostics, and test triggers |
+| `verification-and-probe.md` | `validate`/`test`/`tsc`/`check-mod-colors.js`/`mod-drift.mjs`, `scripts/probe/` payload capture, and live screenshot steps |
 | `doc-only.md` | What Anthropic's mods pages add to the bundled skill, and where a page and a measurement disagree |
 | `traps.md` | Places where the types promise one look and the app draws another |
 | `recipes.md` | Meters, tooltips, sections, rows, cards, toggles, fields, the footer chip and empty states |

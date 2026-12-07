@@ -32,8 +32,14 @@ jobs:
         with:
           node-version: 22
 
-      - name: Manifest parses
-        run: node -e 'JSON.parse(require("fs").readFileSync(".claude-plugin/plugin.json","utf-8"))'
+      - name: Manifests parse
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync(".claude-plugin/plugin.json", "utf-8"));
+            const m = JSON.parse(fs.readFileSync(".claude-plugin/marketplace.json", "utf-8"));
+            if (p.version !== m.plugins?.[0]?.version) throw new Error("plugin.json and marketplace.json version mismatch");
+          '
 
       - name: Markdown anchors and README nav
         run: node scripts/git-hooks/check-readme-nav.js

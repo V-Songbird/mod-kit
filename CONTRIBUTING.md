@@ -1,6 +1,6 @@
 # Contributing
 
-Mod Kit is part of the [Foundry marketplace](https://github.com/V-Songbird/foundry) and has a single maintainer. Contributions are welcome as bug reports, suggestions and pull requests.
+Mod Kit is a standalone Claude Code plugin with a single maintainer. Contributions are welcome as bug reports, suggestions and pull requests.
 
 One package serves Claude Code. Mod Kit has no Codex or Antigravity package, because mods are a Claude Code feature.
 
@@ -18,6 +18,7 @@ One package serves Claude Code. Mod Kit has no Codex or Antigravity package, bec
 
 ```text
 .claude-plugin/
+├── marketplace.json    # standalone self-hosted directory catalog (source: "./")
 └── plugin.json         # name, version, description, author, keywords
 .github/
 └── workflows/
@@ -26,18 +27,20 @@ agents/
 └── mod-auditor.md      # the read-only audit of one mod
 skills/
 └── mod-native-guide/
-    ├── SKILL.md        # the workflow, the rules and the quick tables
-    └── references/     # 19 detail pages the skill opens on demand
+    ├── SKILL.md        # compact (<5 KB) router index, workflow and reference map
+    └── references/     # 22 detail pages the skill opens on demand
 scripts/
+├── check-mod-colors.js # checks that mod JSX modules paint with ThemeKeys rather than raw colors
 ├── desktop-preview/    # the Desktop preview the skill runs on request
 ├── git-hooks/          # the commit gates
+├── mod-drift.mjs       # detects Claude Desktop, engine types and docs drift against baselines
 ├── probe/              # mod-kit-probe, a separate mod that records payload shapes, with read.mjs
 └── transcript-rows.mjs # counts the row kinds of a session JSONL
-tests/                  # node:test suite for the commit gates, the preview, the probe and the row counter, with fixtures/
+tests/                  # node:test suite for the commit gates, preview, probe, color/drift checks and row counter, with fixtures/
 CONTRIBUTING.md         # this file
 SECURITY.md             # how to report a vulnerability
 LICENSE                 # MIT
-assets/                 # the README art, copied from the Foundry brand kit
+assets/                 # the README banners, edition badge and illustrations
 docs/
 └── knowledge/          # how-it-works.md, install.md, limits.md and benchmarks.md
 README.md               # the front page: what Mod Kit does, install, limits and the evidence
@@ -78,7 +81,7 @@ One preview test starts a headless Edge, Chrome or Chromium on a page of its own
 
 CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It parses `.claude-plugin/plugin.json`, runs the README nav check and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
 
-Validate the package for Claude Code with `claude plugin validate .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`SKILL.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line. Mod Kit has no Codex or Antigravity package to validate.
+Validate the package for Claude Code with `claude plugin validate --profile directory .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`references/verification-and-probe.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line. Mod Kit has no Codex or Antigravity package to validate.
 
 ---
 
@@ -92,8 +95,6 @@ git config core.hooksPath scripts/git-hooks
 
 This enables a `pre-commit` hook that runs `node --test tests/*.test.js` and blocks the commit on failure. It also blocks a commit that stages a Markdown file while the root `README.md` lacks its navigation line, or while a link to a heading anchor in any tracked Markdown file no longer resolves.
 
-Every Foundry plugin keeps byte-identical copies of the commit gates under `scripts/git-hooks/` and of the tests that cover them. A change to one goes into all of them.
-
 Keep credentials and personal session data out of commits.
 
 ---
@@ -102,7 +103,7 @@ Keep credentials and personal session data out of commits.
 
 Release notes live on the [releases page](https://github.com/V-Songbird/mod-kit/releases). Describe every user-visible change in your pull request, so it can go into the next release's notes.
 
-The release commit bumps the version in `.claude-plugin/plugin.json`. The [Foundry](https://github.com/V-Songbird/foundry) catalog pins the released `main` commit and repeats that version.
+The release commit bumps the version in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` together.
 
 A pull request never changes a contributor's installed plugins or personal configuration.
 

@@ -6,7 +6,7 @@ tools: Read, Grep, Glob
 
 You audit one mod. You never edit, run or install anything.
 
-Read first, in this order: the `mod-native-guide` skill of this plugin (its SKILL.md, then `references/traps.md`, `references/doc-only.md` and whichever reference a finding needs), and the bundled `plugin-authoring` skill (`reference.md`, `look.md` for a theme). Note the Claude Code version the mod's README or manifest names, if any.
+Read first, in this order: the `mod-native-guide` skill of this plugin (its `SKILL.md`, `references/builds-and-rules.md`, `references/traps.md`, `references/doc-only.md` and whichever reference a finding needs), and the bundled `plugin-authoring` skill (`reference.md`, `look.md` for a theme). Note the Claude Code version the mod's README or manifest names, if any.
 
 Then read the mod: `.claude-plugin/plugin.json`, `hooks/hooks.json`, every module it names and what they import, `types/index.d.ts` if present, and its tests.
 

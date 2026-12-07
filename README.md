@@ -25,7 +25,7 @@ It renders a local Desktop preview in light and dark mode with zero leftover tem
 
 <p align="center"><img src="assets/mascot.svg" alt="An AI bot tries to ship guessed colors and touching buttons. Ember holds the Mod Kit line and stamps a native fit." width="700"></p>
 
-*Ember and the Foundry workbench. Illustration, not a timing measurement.*
+*Illustration, not a timing measurement.*
 
 <p align="center"><img src="assets/demo.svg" alt="Visual preview of a custom PR bar built with Mod Kit. Shown side by side in Light Mode and Dark Mode." width="700"></p>
 
@@ -37,8 +37,8 @@ You need Claude Code 2.1.323 or later. For the optional local Desktop preview, y
 2. Type these two lines, one at a time:
 
    ```text
-   /plugin marketplace add V-Songbird/foundry
-   /plugin install mod-kit@foundry
+   /plugin marketplace add V-Songbird/mod-kit
+   /plugin install mod-kit@mod-kit
    ```
 
 3. Start a new session.
@@ -69,13 +69,11 @@ The pixel and color figures inside Mod Kit are measurements of Claude's own scre
 
 [Mod Kit limits](docs/knowledge/limits.md) lists every limit in full.
 
-**Next on the Foundry workbench:** Building a mod or plugin repo? Pair Mod Kit with [Razor](https://github.com/V-Songbird/razor) to keep code lean and [Hush](https://github.com/V-Songbird/hush) for concise, linked replies.
-
 ## Learn more
 
 [How Mod Kit works](docs/knowledge/how-it-works.md) · [Install and update](docs/knowledge/install.md) · [Mod Kit limits](docs/knowledge/limits.md) · [Mod Kit benchmarks](docs/knowledge/benchmarks.md)
 
-Release notes are on the [Mod Kit releases page](https://github.com/V-Songbird/mod-kit/releases). Report a bug on [Mod Kit's issue tracker](https://github.com/V-Songbird/mod-kit/issues), a vulnerability as [SECURITY.md](SECURITY.md) says. To change Mod Kit, read [CONTRIBUTING.md](CONTRIBUTING.md). [Foundry](https://github.com/V-Songbird/foundry) lists the whole family.
+Release notes are on the [Mod Kit releases page](https://github.com/V-Songbird/mod-kit/releases). Report a bug on [Mod Kit's issue tracker](https://github.com/V-Songbird/mod-kit/issues), a vulnerability as [SECURITY.md](SECURITY.md) says. To change Mod Kit, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

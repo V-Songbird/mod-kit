@@ -1,0 +1,35 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "mod-kit",
+  "version": "0.5.2",
+  "description": "Measured Claude Desktop and terminal design rules, local Desktop preview, color/drift checks, and read-only UI auditor for Claude Code mods.",
+  "owner": {
+    "name": "Victor Villegas",
+    "email": "victor.villegas@tuta.com"
+  },
+  "plugins": [
+    {
+      "name": "mod-kit",
+      "description": "Build custom Claude Code panels, bars and themes that actually fit light and dark mode—using Claude's real colors and spacing, a clean local Desktop preview, and a 10-point UI check.",
+      "version": "0.5.2",
+      "author": {
+        "name": "Victor Villegas",
+        "email": "victor.villegas@tuta.com"
+      },
+      "source": "./",
+      "category": "development",
+      "homepage": "https://github.com/V-Songbird/mod-kit",
+      "repository": "https://github.com/V-Songbird/mod-kit",
+      "license": "MIT",
+      "keywords": [
+        "claude-code",
+        "mods",
+        "themes",
+        "ui",
+        "preview",
+        "design-system",
+        "review"
+      ]
+    }
+  ]
+}

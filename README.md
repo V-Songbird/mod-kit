@@ -23,7 +23,7 @@ Telling a prompt to "match Claude" rarely works because the assistant cannot see
 
 It renders a local Desktop preview in light and dark mode with zero leftover temp folders. Then it runs a 10-point read-only check before you load the mod.
 
-<p align="center"><img src="assets/mascot.svg" alt="An AI bot tries to ship guessed colors and touching buttons. Ember holds the Mod Kit line and stamps a native fit." width="700"></p>
+<p align="center"><img src="assets/mascot.svg" alt="An AI bot tries to ship guessed colors and touching buttons. Mod Kit holds the guard line and stamps a native fit." width="700"></p>
 
 *Illustration, not a timing measurement.*
 

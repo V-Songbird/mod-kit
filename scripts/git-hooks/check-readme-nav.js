@@ -79,7 +79,7 @@ function linesOutsideFences(markdown) {
   return lines;
 }
 
-// A link written in code is an example, not a link -- hush's voice shows the
+// A link written in code is an example, not a link -- documentation may show an
 // app's `[title](#terminal/<id>)` form, which no heading could ever match.
 // An inline span opens on a whole backtick run and closes on a run of exactly
 // its length, within a paragraph. A backslash-escaped backtick is text, and a

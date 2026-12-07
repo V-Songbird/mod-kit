@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 410" role="img" aria-labelledby="title desc">
-  <title id="title">Mod Kit — Ember stops the Unruly AI Bot from guessing clashing UI styles</title>
-  <desc id="desc">An over-eager AI bot tries to ship guessed hex colors, touching buttons and broken dark mode. Ember holds the Mod Kit guard line and points to a native panel checked in light and dark mode. At the end, the Mod Kit seal stamps onto the answer. Illustrative animation, not benchmark timing.</desc>
+  <title id="title">Mod Kit stops the Unruly AI Bot from guessing clashing UI styles</title>
+  <desc id="desc">An over-eager AI bot tries to ship guessed hex colors, touching buttons and broken dark mode. The Mod Kit mascot holds the guard line and points to a native panel checked in light and dark mode. At the end, the Mod Kit seal stamps onto the answer. Illustrative animation, not benchmark timing.</desc>
   <style>
     :root{--stock:#F6F1E7;--card:#FBF8F2;--ink:#1E1C19;--muted:#5E584F;--rule:#D5CBB8;--forge:#C85A22;--gold:#F2AE49;--badBg:#F9E5E2;--badInk:#8F291D;--goodBg:#E6F2E8;--goodInk:#1F5E32;--bot:#D5DCE2;--screen:#262B30;--glow:#FF5E4D}
     @media(prefers-color-scheme:dark){:root{--stock:#191816;--card:#201E1B;--ink:#F3EDE2;--muted:#B5ACA0;--rule:#3B3731;--forge:#EB7A3E;--gold:#F5B855;--badBg:#3B201E;--badInk:#F4978C;--goodBg:#1E3524;--goodInk:#8FD6A1;--bot:#9AA4AE;--screen:#121518;--glow:#FF7B6B}.seal{stroke:#F3EDE2}}
@@ -62,7 +62,7 @@
   </style>
 
   <path d="M28 8 Q393.91999999999996 6.2 792 8 Q813 8 812 28 Q813.5 212.88 812 382 Q813 403 792 402 Q393.91999999999996 403.8 28 402 Q7 403 8 382 Q6.5 212.88 8 28 Q7 8 28 8Z" fill="var(--stock)" class="edge"/>
-  <text x="30" y="38" class="disp" font-size="14" letter-spacing="2" fill="var(--muted)">FOUNDRY WORKBENCH · MOD KIT IN ACTION</text>
+  <text x="30" y="38" class="disp" font-size="14" letter-spacing="2" fill="var(--muted)">CLAUDE CODE · MOD KIT IN ACTION</text>
   <path d="M28 340 Q240 337 440 340 T792 339" fill="none" stroke="var(--rule)" stroke-width="3" stroke-linecap="round"/>
 
   <g transform="translate(104, 248)">

@@ -1,100 +1,136 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 404" role="img" aria-label="Visual UI preview of a custom Claude Code status bar built with Mod Kit, shown side by side in Claude Desktop Light Mode and Dark Mode with matched surfaces, spaced buttons and a rounded coverage meter.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 418" role="img" aria-label="Side-by-side Claude Desktop Light Mode and Dark Mode preview of a custom PR status bar built with Mod Kit, using real measured Claude tokens, 28px controls and 8px spacing.">
   <style>
-    :root{--stock:#F6F1E7;--card:#FBF8F2;--ink:#1E1C19;--muted:#5E584F;--rule:#D5CBB8;--forge:#C85A22;--goodBg:#E6F2E8;--goodInk:#1F5E32}
-    @media(prefers-color-scheme:dark){:root{--stock:#191816;--card:#201E1B;--ink:#F3EDE2;--muted:#B5ACA0;--rule:#3B3731;--forge:#EB7A3E;--goodBg:#1E3524;--goodInk:#8FD6A1}}
-    text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;text-rendering:optimizeLegibility}
-    .disp{font-family:'Bahnschrift','DIN Alternate','Franklin Gothic Medium','Arial Narrow',system-ui,sans-serif;font-weight:900}
-  .bg{fill:#F6F1E7}.card{fill:#FBF8F2}.ink-frame{stroke:#1E1C19;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.seal{stroke:#1E1C19}text{font-kerning:normal;text-rendering:optimizeLegibility}@media(prefers-color-scheme:dark){.bg{fill:#191816}.card{fill:#201E1B}.ink-frame{stroke:#F3EDE2}.seal{stroke:#F3EDE2}}</style>
-  <path d="M26 8 Q344 6.2 674 8 Q693 8 692 26 Q693.5 202 692 378 Q693 397 674 396 Q344 397.8 26 396 Q7 397 8 378 Q6.5 202 8 26 Q7 8 26 8Z" fill="var(--stock)" stroke="var(--ink)" stroke-width="3"/>
+    :root {
+      --canvas: #F8F9FA;
+      --card: #FFFFFF;
+      --ink: #111318;
+      --muted: #5A6273;
+      --border: #D8DDE6;
+      --blue: #2A78D6;
+      --blueBg: #E8F2FC;
+      --green: #1F7A4C;
+      --greenBg: #E6F5EC;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #111318;
+        --card: #181B22;
+        --ink: #F3F5F8;
+        --muted: #9AA3B5;
+        --border: #2A303D;
+        --blue: #4D96EE;
+        --blueBg: #132640;
+        --green: #4ADE80;
+        --greenBg: #122D20;
+      }
+    }
+    text {
+      font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      text-rendering: geometricPrecision;
+    }
+    .mono {
+      font-family: 'Cascadia Code', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+    }
+  </style>
 
-  <text x="28" y="44" class="disp" font-size="24" fill="var(--ink)">CUSTOM PANELS THAT LOOK BUILT INTO CLAUDE.</text>
-  <text x="28" y="68" font-size="14" font-weight="600" fill="var(--muted)">Local Desktop preview in Light &amp; Dark mode — real Claude tokens and clean spacing</text>
+  <!-- Outer Precision Frame -->
+  <rect x="2" y="2" width="756" height="414" rx="14" fill="var(--canvas)" stroke="var(--border)" stroke-width="1.5" />
 
-  <!-- LEFT WINDOW: CLAUDE DESKTOP LIGHT PREVIEW -->
-  <g transform="translate(24, 90)">
-    <rect x="0" y="0" width="318" height="224" rx="16" fill="#FAF9F5" stroke="#1E1C19" stroke-width="2.6"/>
+  <!-- Header -->
+  <text x="28" y="38" font-size="20" font-weight="700" letter-spacing="-0.3" fill="var(--ink)">Measured Desktop Preview — Light &amp; Dark</text>
+  <text x="28" y="59" font-size="13" font-weight="500" fill="var(--muted)">Custom AbovePrompt bar rendered with real Claude Desktop tokens and spacing steps</text>
+
+  <!-- Mini Modular Split-Frame Mod Kit Mark (top-right) -->
+  <g transform="translate(698, 22)" aria-hidden="true">
+    <rect x="0" y="0" width="34" height="34" rx="8" fill="#F8F9FA" stroke="var(--border)" stroke-width="1.2" />
+    <path d="M17 0 H26 A8 8 0 0 1 34 8 V26 A8 8 0 0 1 26 34 H17 Z" fill="#111318" />
+    <rect x="5" y="7" width="8" height="8" rx="2" fill="#111318" />
+    <rect x="5" y="19" width="8" height="8" rx="2" fill="#D8DDE6" />
+    <rect x="21" y="7" width="8" height="8" rx="2" fill="#F8F9FA" />
+    <rect x="21" y="19" width="8" height="8" rx="2" fill="#2A303D" />
+    <line x1="17" y1="0" x2="17" y2="34" stroke="#2A78D6" stroke-width="2" />
+    <circle cx="17" cy="17" r="3" fill="#4ADE80" stroke="#111318" stroke-width="1" />
+  </g>
+
+  <!-- LEFT WINDOW: CLAUDE DESKTOP LIGHT PREVIEW (#F9F9F9 page-bg, #FFFFFF surface-1) -->
+  <g transform="translate(28, 82)">
+    <rect x="0" y="0" width="340" height="236" rx="14" fill="#F9F9F9" stroke="#D8DDE6" stroke-width="1.4" />
     <!-- Window title strip -->
-    <circle cx="20" cy="20" r="4.5" fill="#D5CBB8"/>
-    <circle cx="34" cy="20" r="4.5" fill="#D5CBB8"/>
-    <circle cx="48" cy="20" r="4.5" fill="#D5CBB8"/>
-    <text x="159" y="24" text-anchor="middle" font-size="11.5" font-weight="800" letter-spacing="1" fill="#6E685F">LIGHT PREVIEW</text>
-    <line x1="0" x2="318" y1="36" y2="36" stroke="#E5E0D5" stroke-width="1.5"/>
+    <circle cx="18" cy="19" r="4" fill="#D4D4D8" />
+    <circle cx="31" cy="19" r="4" fill="#D4D4D8" />
+    <circle cx="44" cy="19" r="4" fill="#D4D4D8" />
+    <text x="170" y="23" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.6" fill="#52514E">LIGHT · #F9F9F9</text>
+    <line x1="0" x2="340" y1="36" y2="36" stroke="#000000" stroke-opacity="0.08" stroke-width="1" />
 
     <!-- Native Mod Band docked above prompt -->
     <g transform="translate(16, 52)">
-      <rect x="0" y="0" width="286" height="106" rx="12" fill="#F2EFE8" stroke="#D8D2C5" stroke-width="1.8"/>
-      <circle cx="18" cy="22" r="5" fill="#237A43"/>
-      <text x="30" y="26" font-size="13.5" font-weight="800" fill="#1E1C19">PR #42 · Checks passing</text>
-      <text x="270" y="26" text-anchor="end" font-size="12" font-weight="700" fill="#6E685F">84%</text>
+      <rect x="0" y="0" width="308" height="110" rx="12" fill="#FFFFFF" stroke="#000000" stroke-opacity="0.10" stroke-width="1" />
+      <circle cx="18" cy="22" r="4.5" fill="#10A122" />
+      <text x="30" y="26" font-size="13.5" font-weight="600" fill="#0B0B0B">PR #42 · Checks passing</text>
+      <text x="292" y="26" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#52514E">84%</text>
 
-      <!-- Rounded native progress meter -->
-      <rect x="14" y="40" width="258" height="10" rx="5" fill="#DFD9CC"/>
-      <rect x="14" y="40" width="216" height="10" rx="5" fill="#C85A22"/>
+      <!-- Rounded native progress meter (fill-accent #2A78D6) -->
+      <rect x="14" y="42" width="280" height="6" rx="3" fill="#000000" fill-opacity="0.06" />
+      <rect x="14" y="42" width="235" height="6" rx="3" fill="#2A78D6" />
 
-      <!-- Properly spaced buttons (10px clean step gap!) -->
-      <rect x="14" y="64" width="124" height="28" rx="8" fill="#FFFFFF" stroke="#C8C1B4" stroke-width="1.5"/>
-      <text x="76" y="82" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1E1C19">Run checks</text>
+      <!-- Properly spaced buttons: h=28px (--cds-h-control), gap=8px (--cds-gap-xs), r=8px -->
+      <rect x="14" y="66" width="136" height="28" rx="8" fill="#000000" fill-opacity="0.05" stroke="#000000" stroke-opacity="0.10" stroke-width="1" />
+      <text x="82" y="84" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0B0B0B">Run checks</text>
 
-      <rect x="148" y="64" width="124" height="28" rx="8" fill="#C85A22"/>
-      <text x="210" y="82" text-anchor="middle" font-size="12.5" font-weight="700" fill="#FFF9F2">Open diff</text>
+      <rect x="158" y="66" width="136" height="28" rx="8" fill="#191919" />
+      <text x="226" y="84" text-anchor="middle" font-size="12.5" font-weight="600" fill="#FFFFFF">Open diff</text>
     </g>
 
     <!-- Composer input bar below -->
-    <rect x="16" y="172" width="286" height="36" rx="10" fill="#FFFFFF" stroke="#D8D2C5" stroke-width="1.5"/>
-    <text x="30" y="195" font-size="12.5" fill="#8C857B">Reply to Claude...</text>
+    <rect x="16" y="178" width="308" height="40" rx="10" fill="#FFFFFF" stroke="#000000" stroke-opacity="0.12" stroke-width="1" />
+    <text x="30" y="202" font-size="12.5" fill="#898781">Reply to Claude...</text>
   </g>
 
-  <!-- RIGHT WINDOW: CLAUDE DESKTOP DARK PREVIEW -->
-  <g transform="translate(358, 90)">
-    <rect x="0" y="0" width="318" height="224" rx="16" fill="#1F1E1B" stroke="var(--ink)" stroke-width="2.6"/>
-    <circle cx="20" cy="20" r="4.5" fill="#4A463F"/>
-    <circle cx="34" cy="20" r="4.5" fill="#4A463F"/>
-    <circle cx="48" cy="20" r="4.5" fill="#4A463F"/>
-    <text x="159" y="24" text-anchor="middle" font-size="11.5" font-weight="800" letter-spacing="1" fill="#A8A095">DARK PREVIEW</text>
-    <line x1="0" x2="318" y1="36" y2="36" stroke="#33302B" stroke-width="1.5"/>
+  <!-- RIGHT WINDOW: CLAUDE DESKTOP DARK PREVIEW (#0B0B0B surface-0, #191919 surface-1) -->
+  <g transform="translate(392, 82)">
+    <rect x="0" y="0" width="340" height="236" rx="14" fill="#0B0B0B" stroke="#2A303D" stroke-width="1.4" />
+    <!-- Window title strip -->
+    <circle cx="18" cy="19" r="4" fill="#323232" />
+    <circle cx="31" cy="19" r="4" fill="#323232" />
+    <circle cx="44" cy="19" r="4" fill="#323232" />
+    <text x="170" y="23" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.6" fill="#C3C2B7">DARK · #0B0B0B</text>
+    <line x1="0" x2="340" y1="36" y2="36" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1" />
 
-    <!-- Native Mod Band in Dark Theme -->
+    <!-- Native Mod Band in Dark Theme (#191919 surface-1) -->
     <g transform="translate(16, 52)">
-      <rect x="0" y="0" width="286" height="106" rx="12" fill="#2A2824" stroke="#3E3A34" stroke-width="1.8"/>
-      <circle cx="18" cy="22" r="5" fill="#6FD08C"/>
-      <text x="30" y="26" font-size="13.5" font-weight="800" fill="#F3EDE2">PR #42 · Checks passing</text>
-      <text x="270" y="26" text-anchor="end" font-size="12" font-weight="700" fill="#B5ACA0">84%</text>
+      <rect x="0" y="0" width="308" height="110" rx="12" fill="#191919" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1" />
+      <circle cx="18" cy="22" r="4.5" fill="#53C556" />
+      <text x="30" y="26" font-size="13.5" font-weight="600" fill="#F0EFEC">PR #42 · Checks passing</text>
+      <text x="292" y="26" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#C3C2B7">84%</text>
 
-      <rect x="14" y="40" width="258" height="10" rx="5" fill="#171614"/>
-      <rect x="14" y="40" width="216" height="10" rx="5" fill="#EB7A3E"/>
+      <!-- Rounded native progress meter (fill-accent #2A78D6) -->
+      <rect x="14" y="42" width="280" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.10" />
+      <rect x="14" y="42" width="235" height="6" rx="3" fill="#2A78D6" />
 
-      <rect x="14" y="64" width="124" height="28" rx="8" fill="#35322D" stroke="#4D4840" stroke-width="1.5"/>
-      <text x="76" y="82" text-anchor="middle" font-size="12.5" font-weight="700" fill="#F3EDE2">Run checks</text>
+      <!-- Properly spaced buttons: h=28px, gap=8px, fill-secondary / fill-primary -->
+      <rect x="14" y="66" width="136" height="28" rx="8" fill="#FFFFFF" fill-opacity="0.15" />
+      <text x="82" y="84" text-anchor="middle" font-size="12.5" font-weight="600" fill="#F0EFEC">Run checks</text>
 
-      <rect x="148" y="64" width="124" height="28" rx="8" fill="#EB7A3E"/>
-      <text x="210" y="82" text-anchor="middle" font-size="12.5" font-weight="800" fill="#191816">Open diff</text>
+      <rect x="158" y="66" width="136" height="28" rx="8" fill="#EFEFEF" />
+      <text x="226" y="84" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0B0B0B">Open diff</text>
     </g>
 
-    <rect x="16" y="172" width="286" height="36" rx="10" fill="#171614" stroke="#3E3A34" stroke-width="1.5"/>
-    <text x="30" y="195" font-size="12.5" fill="#7D766C">Reply to Claude...</text>
+    <!-- Composer input bar below -->
+    <rect x="16" y="178" width="308" height="40" rx="10" fill="#191919" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1" />
+    <text x="30" y="202" font-size="12.5" fill="#898781">Reply to Claude...</text>
   </g>
 
-  <!-- 3 VISUAL FEATURE PILLS -->
-  <g transform="translate(24, 328)">
-    <rect x="0" y="0" width="206" height="32" rx="8" fill="var(--goodBg)"/>
-    <text x="103" y="21" text-anchor="middle" font-size="12.5" font-weight="800" fill="var(--goodInk)">✓ Real Claude colors</text>
+  <!-- 3 PRECISION VERIFICATION PILLS -->
+  <g transform="translate(28, 336)">
+    <rect x="0" y="0" width="224" height="32" rx="8" fill="var(--greenBg)" />
+    <text x="112" y="20" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="var(--green)">✓ Measured Claude tokens</text>
 
-    <rect x="223" y="0" width="206" height="32" rx="8" fill="var(--goodBg)"/>
-    <text x="326" y="21" text-anchor="middle" font-size="12.5" font-weight="800" fill="var(--goodInk)">✓ Clean button spacing</text>
+    <rect x="240" y="0" width="224" height="32" rx="8" fill="var(--blueBg)" />
+    <text x="352" y="20" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="var(--blue)">28px controls · 8px gap</text>
 
-    <rect x="446" y="0" width="206" height="32" rx="8" fill="var(--goodBg)"/>
-    <text x="549" y="21" text-anchor="middle" font-size="12.5" font-weight="800" fill="var(--goodInk)">✓ 10-point UI check</text>
+    <rect x="480" y="0" width="224" height="32" rx="8" fill="var(--greenBg)" />
+    <text x="592" y="20" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="var(--green)">✓ 10-point source check</text>
   </g>
 
-  <text x="28" y="380" font-size="12" font-weight="600" fill="var(--muted)">Illustrative UI preview · Final look is always confirmed with real app screenshots.</text>
-<g transform="translate(654 42) rotate(-6) translate(-21 -21) scale(0.328125)" aria-hidden="true"><g class="seal" stroke="#1E1C19" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M34 10 Q64 8 94 10 L118 34 Q120 64 118 94 L94 118 Q64 120 34 118 L10 94 Q8 64 10 34 Z" fill="#282522" stroke="none"/>
-    <path d="M68 10 L94 10 L118 34 L118 60 Z" fill="#C85A22" stroke="none"/>
-    <path d="M69 11 L117 59" fill="none" stroke="#1E1C19" stroke-width="4"/>
-    <rect x="30" y="31" width="69" height="22" rx="4" fill="#DCE6F0" stroke="#1E1C19" stroke-width="4.5"/>
-    <path d="M60 31 V41 M74 31 V44 M88 31 V41" fill="none" stroke="#1E1C19" stroke-width="4"/>
-    <rect x="30" y="31" width="23" height="68" rx="4" fill="#F2AE49" stroke="#1E1C19" stroke-width="4.5"/>
-    <circle cx="41.5" cy="42" r="3.5" fill="#1E1C19" stroke="none"/>
-    <circle cx="41.5" cy="85" r="3.5" fill="#1E1C19" stroke="none"/>
-    <path d="M34 10 Q64 8 94 10 L118 34 Q120 64 118 94 L94 118 Q64 120 34 118 L10 94 Q8 64 10 34 Z" fill="none"/>
-  </g></g></svg>
+  <text x="28" y="394" font-size="12" font-weight="500" fill="var(--muted)">Illustrative UI preview · Final look is always confirmed with real app screenshots.</text>
+</svg>

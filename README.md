@@ -2,7 +2,7 @@
   <img src="assets/banner-light.png#gh-light-mode-only" alt="Mod Kit" width="900" />
   <img src="assets/banner-dark.png#gh-dark-mode-only" alt="Mod Kit" width="900" />
   <h1>Mod Kit</h1>
-  <p><strong>Build custom Claude Code panels, bars and themes that actually fit light and dark mode.</strong></p>
+  <p><strong>Measured UI for Claude Code mods — real tokens, local light &amp; dark preview, and a 10-point source check.</strong></p>
 </div>
 
 <p align="center"><strong>Available on</strong></p>
@@ -23,11 +23,11 @@ Telling a prompt to "match Claude" rarely works because the assistant cannot see
 
 It renders a local Desktop preview in light and dark mode with zero leftover temp folders. Then it runs a 10-point read-only check before you load the mod.
 
-<p align="center"><img src="assets/mascot.svg" alt="An AI bot tries to ship guessed colors and touching buttons. Mod Kit holds the guard line and stamps a native fit." width="700"></p>
+<p align="center"><img src="assets/comparison.svg" alt="Guessed vs. Measured UI comparison: raw hex colors, touching buttons and broken dark-mode contrast on the left versus Mod Kit theme keys, 8px spacing, 28px controls and verified contrast on the right." width="760"></p>
 
-*Illustration, not a timing measurement.*
+*Illustrative comparison — final look is always confirmed with real app screenshots.*
 
-<p align="center"><img src="assets/demo.svg" alt="Visual preview of a custom PR bar built with Mod Kit. Shown side by side in Light Mode and Dark Mode." width="700"></p>
+<p align="center"><img src="assets/demo.svg" alt="Side-by-side Claude Desktop Light Mode and Dark Mode preview of a custom PR status bar built with Mod Kit, using real measured Claude tokens and spacing." width="760"></p>
 
 ## Install
 

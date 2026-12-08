@@ -1,4 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Claude">
-  <style>.ink{stroke:#1E1C19}@media(prefers-color-scheme:dark){.ink{stroke:#F3EDE2}}</style>
-  <path class="ink" d="M60 19L67 18 68 46 81 22 88 26 77 51 101 36 106 42 83 59 111 57 112 65 84 70 108 81 104 88 78 78 94 101 87 106 69 83 70 111 62 112 58 84 46 108 39 104 50 79 27 95 22 88 45 70 17 72 16 64 44 59 20 48 24 41 50 51 34 28 41 23 58 46Z" fill="#C85A22" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Claude Code">
+  <style>
+    :root {
+      --bg: #F8F9FA;
+      --border: #D8DDE6;
+      --tick: #94A3B8;
+      --claude: #BA5B3C;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #181B22;
+        --border: #2A303D;
+        --tick: #475569;
+        --claude: #D97757;
+      }
+    }
+  </style>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="var(--bg)" stroke="var(--border)" stroke-width="2" />
+  <g stroke="var(--tick)" stroke-width="1.5" stroke-linecap="round" opacity="0.7">
+    <path d="M22 28 V22 H28" fill="none" />
+    <path d="M100 22 H106 V28" fill="none" />
+    <path d="M22 100 V106 H28" fill="none" />
+    <path d="M100 106 H106 V100" fill="none" />
+  </g>
+  <g transform="translate(64 64) scale(0.76) translate(-64 -64)">
+    <path d="M60 19 L67 18 L68 46 L81 22 L88 26 L77 51 L101 36 L106 42 L83 59 L111 57 L112 65 L84 70 L108 81 L104 88 L78 78 L94 101 L87 106 L69 83 L70 111 L62 112 L58 84 L46 108 L39 104 L50 79 L27 95 L22 88 L45 70 L17 72 L16 64 L44 59 L20 48 L24 41 L50 51 L34 28 L41 23 L58 46 Z" fill="var(--claude)" />
+  </g>
 </svg>

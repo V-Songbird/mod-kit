@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 398" role="img" aria-labelledby="title desc">
+  <title id="title">Guessed UI vs. Measured UI with Mod Kit</title>
+  <desc id="desc">Technical comparison showing a guessed mod with raw hex colors, touching buttons and broken dark-mode contrast on the left, versus a Mod Kit measured mod with theme keys, 8px button spacing, 28px control height and verified light and dark contrast on the right.</desc>
+  <style>
+    :root {
+      --canvas: #F8F9FA;
+      --card: #FFFFFF;
+      --well: #EEF1F5;
+      --ink: #111318;
+      --muted: #5A6273;
+      --border: #D8DDE6;
+      --blue: #2A78D6;
+      --blueBg: #E8F2FC;
+      --green: #1F7A4C;
+      --greenBg: #E6F5EC;
+      --red: #B42318;
+      --redBg: #FDECEC;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #111318;
+        --card: #181B22;
+        --well: #20242E;
+        --ink: #F3F5F8;
+        --muted: #9AA3B5;
+        --border: #2A303D;
+        --blue: #4D96EE;
+        --blueBg: #132640;
+        --green: #4ADE80;
+        --greenBg: #122D20;
+        --red: #F87171;
+        --redBg: #331718;
+      }
+    }
+    text {
+      font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      text-rendering: geometricPrecision;
+    }
+    .mono {
+      font-family: 'Cascadia Code', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+    }
+  </style>
+
+  <!-- Outer Precision Frame -->
+  <rect x="2" y="2" width="816" height="394" rx="14" fill="var(--canvas)" stroke="var(--border)" stroke-width="1.5" />
+
+  <!-- Header strip -->
+  <line x1="2" y1="44" x2="818" y2="44" stroke="var(--border)" stroke-width="1" />
+  <circle cx="22" cy="23" r="4" fill="var(--blue)" />
+  <text x="34" y="27" class="mono" font-size="11" font-weight="600" letter-spacing="0.8" fill="var(--ink)">GUESSED VS. MEASURED</text>
+  <text x="798" y="27" text-anchor="end" class="mono" font-size="10.5" fill="var(--muted)">CLAUDE DESKTOP TOKENS · LIGHT → DARK</text>
+
+  <!-- LEFT PANEL: GUESSED -->
+  <g transform="translate(24, 62)">
+    <rect x="0" y="0" width="348" height="312" rx="12" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+
+    <!-- Header badge -->
+    <rect x="16" y="14" width="96" height="24" rx="6" fill="var(--redBg)" />
+    <text x="64" y="30" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="var(--red)">✕ GUESSED</text>
+    <text x="122" y="30" font-size="12" font-weight="600" fill="var(--muted)">&quot;Match Claude&quot; prompt</text>
+
+    <!-- Simulated broken dark-mode panel (180px tall for clean annotation strip below card) -->
+    <g transform="translate(16, 52)">
+      <rect x="0" y="0" width="316" height="182" rx="10" fill="#191919" stroke="#3A3A3A" stroke-width="1" />
+      <text x="12" y="20" class="mono" font-size="9.5" fill="#8A8A8A">LIGHT → DARK · CONTRAST BREAKS</text>
+      <circle cx="300" cy="16" r="4" fill="#F87171" />
+
+      <!-- Card with raw hardcoded light-mode hex pasted into dark mode (y=30..136) -->
+      <rect x="12" y="30" width="292" height="106" rx="6" fill="#232323" stroke="#525252" stroke-width="1" />
+
+      <!-- Unreadable low-contrast text (hardcoded dark ink on dark card) -->
+      <text x="24" y="54" font-size="13" font-weight="700" fill="#3B3D42">PR #42 · Checks passing</text>
+      <text x="292" y="54" text-anchor="end" class="mono" font-size="11.5" fill="#3B3D42">84%</text>
+
+      <!-- Clashing raw hex progress bar -->
+      <rect x="24" y="68" width="268" height="10" rx="2" fill="#3F3F46" />
+      <rect x="24" y="68" width="224" height="10" rx="2" fill="#9333EA" />
+
+      <!-- Touching buttons (0px gap!) and oversized 32px height -->
+      <rect x="24" y="92" width="134" height="32" rx="4" fill="#FFFFFF" />
+      <text x="91" y="112" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">Run checks</text>
+      <rect x="158" y="92" width="134" height="32" rx="4" fill="#2563EB" />
+      <text x="225" y="112" text-anchor="middle" font-size="12" font-weight="600" fill="#FFFFFF">Open diff</text>
+
+      <!-- Red seam caliper on touching buttons (x=158) -->
+      <line x1="158" y1="88" x2="158" y2="148" stroke="#F87171" stroke-width="1.8" />
+
+      <!-- Dedicated defect annotation strip cleanly below the card (y=148..168) -->
+      <rect x="12" y="148" width="98" height="20" rx="4" fill="#451A1A" stroke="#F87171" stroke-width="1" />
+      <text x="61" y="161" text-anchor="middle" class="mono" font-size="9" font-weight="700" fill="#FCA5A5">contrast fail</text>
+
+      <rect x="118" y="148" width="80" height="20" rx="4" fill="#451A1A" stroke="#F87171" stroke-width="1" />
+      <text x="158" y="161" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#FCA5A5">gap: 0px</text>
+
+      <rect x="206" y="148" width="98" height="20" rx="4" fill="#451A1A" stroke="#F87171" stroke-width="1" />
+      <text x="255" y="161" text-anchor="middle" class="mono" font-size="9" font-weight="700" fill="#FCA5A5">raw #9333EA</text>
+    </g>
+
+    <!-- Defect summary box -->
+    <g transform="translate(16, 248)">
+      <rect x="0" y="0" width="316" height="48" rx="8" fill="var(--redBg)" />
+      <text x="12" y="20" font-size="11.5" font-weight="700" fill="var(--red)">Guessed raw hex &amp; arbitrary px</text>
+      <text x="12" y="37" class="mono" font-size="10" fill="var(--muted)">Text vanishes in dark · buttons collide</text>
+    </g>
+  </g>
+
+  <!-- CENTER CONNECTOR (dashed line cleanly broken around box + label) -->
+  <g transform="translate(382, 182)">
+    <line x1="28" y1="-112" x2="28" y2="-8" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4" />
+    <line x1="28" y1="84" x2="28" y2="184" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4" />
+    <rect x="0" y="0" width="56" height="56" rx="12" fill="var(--blueBg)" stroke="var(--blue)" stroke-width="1.5" />
+    <path d="M19 28 H37 M31 22 L37 28 L31 34" fill="none" stroke="var(--blue)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="28" y="74" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="var(--blue)">MOD KIT</text>
+  </g>
+
+  <!-- RIGHT PANEL: MEASURED -->
+  <g transform="translate(448, 62)">
+    <rect x="0" y="0" width="348" height="312" rx="12" fill="var(--card)" stroke="var(--blue)" stroke-width="1.5" />
+
+    <!-- Header badge -->
+    <rect x="16" y="14" width="106" height="24" rx="6" fill="var(--greenBg)" />
+    <text x="69" y="30" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="var(--green)">✓ MEASURED</text>
+    <text x="132" y="30" font-size="12" font-weight="600" fill="var(--muted)">Theme keys &amp; steps</text>
+
+    <!-- Simulated native dark-mode panel with Light/Dark surface swatches & measured tokens -->
+    <g transform="translate(16, 52)">
+      <rect x="0" y="0" width="316" height="182" rx="10" fill="#0B0B0B" stroke="#262626" stroke-width="1" />
+      <text x="12" y="20" class="mono" font-size="9.5" fill="#9AA3B5">ADAPTS LIGHT + DARK</text>
+      <!-- Mini Light (#F9F9F9) + Dark (#191919) surface swatches -->
+      <rect x="242" y="10" width="22" height="12" rx="3" fill="#F9F9F9" stroke="#525252" stroke-width="0.8" />
+      <rect x="268" y="10" width="22" height="12" rx="3" fill="#191919" stroke="#525252" stroke-width="0.8" />
+      <circle cx="300" cy="16" r="4" fill="#4ADE80" />
+
+      <!-- Native Mod Band (#191919 surface-1, hairline border, y=30..136) -->
+      <rect x="12" y="30" width="292" height="106" rx="12" fill="#191919" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1" />
+
+      <!-- High-contrast measured text-primary (#F0EFEC) & text-secondary (#C3C2B7) -->
+      <circle cx="28" cy="50" r="4.5" fill="#53C556" />
+      <text x="40" y="54" font-size="13" font-weight="600" fill="#F0EFEC">PR #42 · Checks passing</text>
+      <text x="292" y="54" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#C3C2B7">84%</text>
+
+      <!-- Measured fill-accent (#2A78D6) meter -->
+      <rect x="24" y="68" width="268" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.10" />
+      <rect x="24" y="68" width="225" height="6" rx="3" fill="#2A78D6" />
+
+      <!-- Properly spaced buttons: height 28px (--cds-h-control), 8px gap (--cds-gap-xs), radius 8px -->
+      <rect x="24" y="92" width="130" height="28" rx="8" fill="#FFFFFF" fill-opacity="0.15" />
+      <text x="89" y="110" text-anchor="middle" font-size="12" font-weight="600" fill="#F0EFEC">Run checks</text>
+
+      <rect x="162" y="92" width="130" height="28" rx="8" fill="#EFEFEF" />
+      <text x="227" y="110" text-anchor="middle" font-size="12" font-weight="600" fill="#0B0B0B">Open diff</text>
+
+      <!-- Precision caliper measurement marks -->
+      <!-- 1. 8px gap caliper -->
+      <line x1="154" y1="88" x2="154" y2="148" stroke="#4ADE80" stroke-width="1.2" />
+      <line x1="162" y1="88" x2="162" y2="148" stroke="#4ADE80" stroke-width="1.2" />
+
+      <!-- 2. 28px height caliper on right edge -->
+      <line x1="298" y1="92" x2="298" y2="120" stroke="#4D96EE" stroke-width="1.4" />
+      <line x1="294" y1="92" x2="302" y2="92" stroke="#4D96EE" stroke-width="1.2" />
+      <line x1="294" y1="120" x2="302" y2="120" stroke="#4D96EE" stroke-width="1.2" />
+      <line x1="298" y1="120" x2="298" y2="148" stroke="#4D96EE" stroke-width="1" stroke-dasharray="2 2" />
+
+      <!-- Dedicated verification annotation strip cleanly below the card (y=148..168) -->
+      <rect x="12" y="148" width="98" height="20" rx="4" fill="#132640" stroke="#4D96EE" stroke-width="1" />
+      <text x="61" y="161" text-anchor="middle" class="mono" font-size="9" font-weight="700" fill="#93C5FD">ThemeKeys</text>
+
+      <rect x="118" y="148" width="80" height="20" rx="4" fill="#122D20" stroke="#4ADE80" stroke-width="1" />
+      <text x="158" y="161" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#86EFAC">gap: 8px</text>
+
+      <rect x="206" y="148" width="98" height="20" rx="4" fill="#132640" stroke="#4D96EE" stroke-width="1" />
+      <text x="255" y="161" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#93C5FD">h: 28px</text>
+    </g>
+
+    <!-- Verified summary box -->
+    <g transform="translate(16, 248)">
+      <rect x="0" y="0" width="316" height="48" rx="8" fill="var(--greenBg)" />
+      <text x="12" y="20" font-size="11.5" font-weight="700" fill="var(--green)">ThemeKeys + Desktop spacing steps</text>
+      <text x="12" y="37" class="mono" font-size="10" fill="var(--muted)">fill-primary · --cds-gap-xs · 10-pt audit</text>
+    </g>
+  </g>
+</svg>

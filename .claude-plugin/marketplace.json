@@ -10,7 +10,7 @@
   "plugins": [
     {
       "name": "mod-kit",
-      "description": "Build custom Claude Code panels, bars and themes that actually fit light and dark mode—using Claude's real colors and spacing, a clean local Desktop preview, and a 10-point UI check.",
+      "description": "Measured UI toolkit for Claude Code mods—real Claude Desktop and terminal tokens, a clean local light & dark preview, and a 10-point UI audit.",
       "version": "0.6.0",
       "author": {
         "name": "Victor Villegas",

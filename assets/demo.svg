@@ -73,7 +73,7 @@
       <rect x="14" y="42" width="280" height="6" rx="3" fill="#000000" fill-opacity="0.06" />
       <rect x="14" y="42" width="235" height="6" rx="3" fill="#2A78D6" />
 
-      <!-- Properly spaced buttons: h=28px (--cds-h-control), gap=8px (--cds-gap-xs), r=8px -->
+      <!-- Properly spaced buttons: h=28px (cds-h-control), gap=8px (cds-gap-xs), r=8px -->
       <rect x="14" y="66" width="136" height="28" rx="8" fill="#000000" fill-opacity="0.05" stroke="#000000" stroke-opacity="0.10" stroke-width="1" />
       <text x="82" y="84" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0B0B0B">Run checks</text>
 

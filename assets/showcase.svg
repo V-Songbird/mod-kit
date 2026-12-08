@@ -1,0 +1,291 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 536" role="img" aria-labelledby="title desc">
+  <title id="title">Built with Mod Kit: six real Claude Code mod archetypes</title>
+  <desc id="desc">Precision Metrology overview of real Claude Code mods built with Mod Kit across every surface: usage-ribbon AbovePrompt band, git-pane side pane with SVG commit graph, loom generative GPU shader backdrop theme, hush Desktop transcript progress compactor, foreman live roadmap side pane, and agents-pane pixel crew with decision-guard safety band.</desc>
+  <style>
+    :root {
+      --canvas: #F8F9FA;
+      --card: #FFFFFF;
+      --well: #F1F3F6;
+      --ink: #111318;
+      --muted: #5A6273;
+      --border: #D8DDE6;
+      --blue: #2A78D6;
+      --blueBg: #E8F2FC;
+      --green: #1F7A4C;
+      --greenBg: #E6F5EC;
+      --amber: #B45309;
+      --amberBg: #FEF3C7;
+      --purple: #6D28D9;
+      --purpleBg: #F3E8FF;
+      --red: #B42318;
+      --redBg: #FDECEC;
+      --screenBg: #14161A;
+      --screenPanel: #1E2128;
+      --screenBorder: #2D323E;
+      --screenInk: #F0EFEC;
+      --screenMuted: #9CA3AF;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #111318;
+        --card: #181B22;
+        --well: #20242E;
+        --ink: #F3F5F8;
+        --muted: #9AA3B5;
+        --border: #2A303D;
+        --blue: #4D96EE;
+        --blueBg: #132640;
+        --green: #4ADE80;
+        --greenBg: #122D20;
+        --amber: #FBBF24;
+        --amberBg: #33230A;
+        --purple: #C084FC;
+        --purpleBg: #2A1642;
+        --red: #F87171;
+        --redBg: #331718;
+      }
+    }
+    text {
+      font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      text-rendering: geometricPrecision;
+    }
+    .mono {
+      font-family: 'Cascadia Code', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+    }
+  </style>
+
+  <!-- Outer Precision Frame -->
+  <rect x="2" y="2" width="816" height="532" rx="14" fill="var(--canvas)" stroke="var(--border)" stroke-width="1.5" />
+
+  <!-- Header strip -->
+  <line x1="2" y1="54" x2="818" y2="54" stroke="var(--border)" stroke-width="1" />
+  <circle cx="24" cy="27" r="4.5" fill="var(--blue)" />
+  <text x="38" y="25" font-size="15.5" font-weight="700" letter-spacing="-0.2" fill="var(--ink)">Built with Mod Kit</text>
+  <text x="38" y="42" font-size="11.5" font-weight="500" fill="var(--muted)">Real Claude Code mods across bands, side panes, transcript folding, GPU themes and hooks</text>
+  <text x="796" y="31" text-anchor="end" class="mono" font-size="10" font-weight="600" letter-spacing="0.6" fill="var(--muted)">6 ARCHETYPES · 8 CASE STUDIES</text>
+
+  <!-- ROW 1, COL 1: usage-ribbon (AbovePrompt band) -->
+  <g transform="translate(20, 70)">
+    <rect x="0" y="0" width="250" height="202" rx="11" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+    <rect x="12" y="12" width="90" height="20" rx="5" fill="var(--blueBg)" />
+    <text x="57" y="25" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="var(--blue)">AbovePrompt</text>
+    <text x="238" y="25" text-anchor="end" class="mono" font-size="9.5" font-weight="600" fill="var(--muted)">BAND</text>
+
+    <text x="12" y="52" font-size="14" font-weight="700" fill="var(--ink)">usage-ribbon</text>
+    <text x="12" y="68" font-size="11" fill="var(--muted)">Usage meters, cache timer &amp; effort pill</text>
+
+    <!-- Mockup: Desktop AbovePrompt band -->
+    <g transform="translate(12, 80)">
+      <rect x="0" y="0" width="226" height="86" rx="8" fill="var(--screenBg)" stroke="var(--screenBorder)" stroke-width="1" />
+      <!-- Band pill -->
+      <rect x="8" y="12" width="210" height="28" rx="6" fill="#252525" stroke="#363636" stroke-width="0.8" />
+      <text x="16" y="30" class="mono" font-size="10" font-weight="700" fill="#4D96EE">⇊</text>
+      <!-- 6px meter -->
+      <rect x="30" y="23" width="38" height="6" rx="3" fill="#4A4A4A" />
+      <rect x="30" y="23" width="24" height="6" rx="3" fill="#2A78D6" />
+      <text x="73" y="29" class="mono" font-size="8.5" fill="#C3C2B7">62%</text>
+      <!-- Cache indicator -->
+      <text x="104" y="29" class="mono" font-size="8.5" fill="#4ADE80">4m</text>
+      <text x="123" y="29" class="mono" font-size="9.5" fill="#4D96EE">◉</text>
+      <!-- 5-segment effort pill -->
+      <rect x="142" y="23" width="11" height="6" rx="2" fill="#2A78D6" />
+      <rect x="155" y="23" width="11" height="6" rx="2" fill="#2A78D6" />
+      <rect x="168" y="23" width="11" height="6" rx="2" fill="#2A78D6" />
+      <rect x="181" y="23" width="11" height="6" rx="2" fill="#4A4A4A" />
+      <rect x="194" y="23" width="11" height="6" rx="2" fill="#4A4A4A" />
+      <!-- Composer below -->
+      <rect x="8" y="48" width="210" height="28" rx="7" fill="#1F1F1F" stroke="#353535" stroke-width="0.8" />
+      <text x="18" y="65" font-size="9.5" fill="#7D7B75">Reply to Claude...</text>
+    </g>
+
+    <text x="12" y="186" class="mono" font-size="9" fill="var(--muted)">6px meters · Alt+1–5 · EN/ES</text>
+  </g>
+
+  <!-- ROW 1, COL 2: git-pane (Side Pane + SVG Graph) -->
+  <g transform="translate(285, 70)">
+    <rect x="0" y="0" width="250" height="202" rx="11" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+    <rect x="12" y="12" width="108" height="20" rx="5" fill="var(--greenBg)" />
+    <text x="66" y="25" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="var(--green)">Pane + Footer</text>
+    <text x="238" y="25" text-anchor="end" class="mono" font-size="9.5" font-weight="600" fill="var(--muted)">SVG</text>
+
+    <text x="12" y="52" font-size="14" font-weight="700" fill="var(--ink)">git-pane</text>
+    <text x="12" y="68" font-size="11" fill="var(--muted)">Stage/Unstage, conflicts &amp; lane graph</text>
+
+    <!-- Mockup: Git side pane with SVG commit lanes -->
+    <g transform="translate(12, 80)">
+      <rect x="0" y="0" width="226" height="86" rx="8" fill="var(--screenBg)" stroke="var(--screenBorder)" stroke-width="1" />
+      <text x="10" y="17" class="mono" font-size="9" font-weight="700" fill="#F0EFEC">main</text>
+      <text x="42" y="17" class="mono" font-size="8.5" fill="#4D96EE">↑2 ↓0</text>
+      <rect x="166" y="7" width="50" height="14" rx="4" fill="#2A2E38" />
+      <text x="191" y="17" text-anchor="middle" class="mono" font-size="8" fill="#C3C2B7">Stage (2)</text>
+      <line x1="8" y1="25" x2="218" y2="25" stroke="#282C36" stroke-width="0.8" />
+      <!-- Commit graph lanes -->
+      <line x1="18" y1="34" x2="18" y2="76" stroke="#2A78D6" stroke-width="1.8" />
+      <path d="M18 46 C 18 54, 30 50, 30 58 L 30 76" fill="none" stroke="#6E7681" stroke-width="1.4" />
+      <circle cx="18" cy="36" r="3.2" fill="#2A78D6" />
+      <circle cx="18" cy="54" r="2.8" fill="#14161A" stroke="#2A78D6" stroke-width="1.6" />
+      <circle cx="30" cy="68" r="2.8" fill="#14161A" stroke="#8B949E" stroke-width="1.5" />
+      <!-- Commit rows -->
+      <text x="42" y="39" class="mono" font-size="8.5" fill="#F0EFEC">fix: lane straight edges</text>
+      <text x="42" y="57" class="mono" font-size="8.5" fill="#C3C2B7">feat: opaque legend card</text>
+      <text x="42" y="71" class="mono" font-size="8.5" fill="#8B949E">chore: terminal glyphs</text>
+    </g>
+
+    <text x="12" y="186" class="mono" font-size="9" fill="var(--muted)">Haiku Commit · prompt.fill · EN/ES</text>
+  </g>
+
+  <!-- ROW 1, COL 3: loom (Telar — Theme + GPU Shader + Sound) -->
+  <g transform="translate(550, 70)">
+    <rect x="0" y="0" width="250" height="202" rx="11" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+    <rect x="12" y="12" width="118" height="20" rx="5" fill="var(--purpleBg)" />
+    <text x="71" y="25" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="var(--purple)">Theme + Shader</text>
+    <text x="238" y="25" text-anchor="end" class="mono" font-size="9.5" font-weight="600" fill="var(--muted)">SOUND</text>
+
+    <text x="12" y="52" font-size="14" font-weight="700" fill="var(--ink)">loom (Telar)</text>
+    <text x="12" y="68" font-size="11" fill="var(--muted)">Woven GPU backdrop, OKLCH &amp; audio</text>
+
+    <!-- Mockup: Continuous backstrap loom behind frosted chat column -->
+    <g transform="translate(12, 80)">
+      <rect x="0" y="0" width="226" height="86" rx="8" fill="#1A1E2E" stroke="var(--screenBorder)" stroke-width="1" />
+      <!-- Warp vertical threads across full width -->
+      <g stroke="#394466" stroke-width="1" opacity="0.6">
+        <line x1="16" y1="4" x2="16" y2="82" />
+        <line x1="28" y1="4" x2="28" y2="82" />
+        <line x1="40" y1="4" x2="40" y2="82" />
+        <line x1="88" y1="4" x2="88" y2="82" />
+        <line x1="138" y1="4" x2="138" y2="82" />
+        <line x1="186" y1="4" x2="186" y2="82" />
+        <line x1="198" y1="4" x2="198" y2="82" />
+        <line x1="210" y1="4" x2="210" y2="82" />
+      </g>
+      <!-- Continuous woven cloth running edge-to-edge behind glass -->
+      <rect x="6" y="16" width="214" height="44" rx="2" fill="#2B3660" />
+      <rect x="6" y="22" width="214" height="4" fill="#E2C17A" />
+      <rect x="14" y="32" width="6" height="6" fill="#E2C17A" />
+      <rect x="26" y="32" width="6" height="6" fill="#E2C17A" />
+      <rect x="38" y="32" width="6" height="6" fill="#E2C17A" />
+      <rect x="182" y="32" width="6" height="6" fill="#E2C17A" />
+      <rect x="194" y="32" width="6" height="6" fill="#E2C17A" />
+      <rect x="206" y="32" width="6" height="6" fill="#E2C17A" />
+      <rect x="6" y="46" width="214" height="4" fill="#B5573A" />
+
+      <!-- Loose fluttering weft thread below woven edge -->
+      <path d="M6 68 Q 56 64, 113 68 T 220 68" fill="none" stroke="#E2C17A" stroke-width="1.3" />
+
+      <!-- Translucent frosted chat column over continuous cloth (opacity 0.87) -->
+      <rect x="54" y="6" width="118" height="74" rx="7" fill="#181B24" fill-opacity="0.86" stroke="#3B4258" stroke-width="0.9" />
+      <rect x="64" y="16" width="84" height="6" rx="3" fill="#D5D8E2" />
+      <rect x="64" y="28" width="96" height="5" rx="2.5" fill="#7D859B" />
+      <rect x="64" y="39" width="72" height="5" rx="2.5" fill="#7D859B" />
+      <rect x="64" y="56" width="98" height="16" rx="4" fill="#232836" stroke="#3D465E" stroke-width="0.8" />
+      <text x="72" y="67" class="mono" font-size="7.5" fill="#E2C17A">/loom seed 42</text>
+    </g>
+
+    <text x="12" y="186" class="mono" font-size="9" fill="var(--muted)">16+4 themes · GPU cloth · pentatonic</text>
+  </g>
+
+  <!-- ROW 2, COL 1: hush (Foundry 1.x — AssistantMessage Fold) -->
+  <g transform="translate(20, 288)">
+    <rect x="0" y="0" width="250" height="202" rx="11" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+    <rect x="12" y="12" width="124" height="20" rx="5" fill="var(--amberBg)" />
+    <text x="74" y="25" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="var(--amber)">AssistantMessage</text>
+    <text x="238" y="25" text-anchor="end" class="mono" font-size="9" font-weight="600" fill="var(--muted)">FOUNDRY 1.x</text>
+
+    <text x="12" y="52" font-size="14" font-weight="700" fill="var(--ink)">hush (v2.13.1)</text>
+    <text x="12" y="68" font-size="11" fill="var(--muted)">Folds progress chatter into one row</text>
+
+    <!-- Mockup: Folded progress line above crisp final reply -->
+    <g transform="translate(12, 80)">
+      <rect x="0" y="0" width="226" height="86" rx="8" fill="var(--screenBg)" stroke="var(--screenBorder)" stroke-width="1" />
+      <!-- Folded disclosure row (inline sibling error ink beside dim Button) -->
+      <rect x="8" y="10" width="210" height="22" rx="5" fill="#20242D" stroke="#323846" stroke-width="0.8" />
+      <text x="14" y="24" class="mono" font-size="8" fill="#9CA3AF">▸ Show 4 progress messages <tspan fill="#F87171">· 1 err</tspan></text>
+      <!-- Final structured Hush reply kept visible -->
+      <rect x="8" y="38" width="210" height="40" rx="5" fill="#1A1D24" stroke="#2A303D" stroke-width="0.8" />
+      <text x="16" y="52" font-size="9.5" font-weight="700" fill="#F0EFEC">Fixed token check in auth.js</text>
+      <text x="16" y="67" class="mono" font-size="8" fill="#4D96EE">Next: run tests/auth.test.js</text>
+    </g>
+
+    <text x="12" y="186" class="mono" font-size="9" fill="var(--muted)">Shape-based · 32 sessions · EN/ES</text>
+  </g>
+
+  <!-- ROW 2, COL 2: foreman (Foundry 1.x — Live Roadmap Side Pane) -->
+  <g transform="translate(285, 288)">
+    <rect x="0" y="0" width="250" height="202" rx="11" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+    <rect x="12" y="12" width="108" height="20" rx="5" fill="var(--greenBg)" />
+    <text x="66" y="25" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="var(--green)">Pane + Footer</text>
+    <text x="238" y="25" text-anchor="end" class="mono" font-size="9" font-weight="600" fill="var(--muted)">FOUNDRY 1.x</text>
+
+    <text x="12" y="52" font-size="14" font-weight="700" fill="var(--ink)">foreman (v4.9.0)</text>
+    <text x="12" y="68" font-size="11" fill="var(--muted)">Live ROADMAP.jsonl board &amp; picker</text>
+
+    <!-- Mockup: Roadmap side pane with sections & task card -->
+    <g transform="translate(12, 80)">
+      <rect x="0" y="0" width="226" height="86" rx="8" fill="var(--screenBg)" stroke="var(--screenBorder)" stroke-width="1" />
+      <!-- Section 1: In progress -->
+      <rect x="10" y="11" width="7" height="7" rx="1.5" fill="#2A78D6" />
+      <text x="22" y="18" font-size="9" font-weight="600" fill="#9CA3AF">In progress</text>
+      <text x="214" y="18" text-anchor="end" class="mono" font-size="8.5" fill="#7D8590">1</text>
+      <text x="14" y="33" class="mono" font-size="8.5" fill="#F0EFEC">020  Sync theme token table</text>
+      <!-- Section 2: Ready -->
+      <rect x="10" y="43" width="7" height="7" rx="1.5" fill="#4ADE80" />
+      <text x="22" y="50" font-size="9" font-weight="600" fill="#9CA3AF">Ready</text>
+      <text x="214" y="50" text-anchor="end" class="mono" font-size="8.5" fill="#7D8590">3</text>
+      <!-- Action buttons (quiet To prompt left, main Pick right — matches Foreman & Recipe 9) -->
+      <rect x="10" y="59" width="64" height="18" rx="4" fill="#2A2F3A" />
+      <text x="42" y="71" text-anchor="middle" font-size="8.5" font-weight="600" fill="#C3C2B7">To prompt</text>
+      <rect x="80" y="59" width="54" height="18" rx="4" fill="#EFEFEF" />
+      <text x="107" y="71" text-anchor="middle" font-size="8.5" font-weight="700" fill="#111318">Pick</text>
+      <text x="214" y="71" text-anchor="end" class="mono" font-size="8" fill="#7D8590">4 sections</text>
+    </g>
+
+    <text x="12" y="186" class="mono" font-size="9" fill="var(--muted)">Read-only · SAFE_ID · 110+ col dock</text>
+  </g>
+
+  <!-- ROW 2, COL 3: agents-pane + decision-guard + task-note-keeper -->
+  <g transform="translate(550, 288)">
+    <rect x="0" y="0" width="250" height="202" rx="11" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+    <rect x="12" y="12" width="128" height="20" rx="5" fill="var(--redBg)" />
+    <text x="76" y="25" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="var(--red)">Pane · Band · Hook</text>
+    <text x="238" y="25" text-anchor="end" class="mono" font-size="9" font-weight="600" fill="var(--muted)">3 MORE</text>
+
+    <text x="12" y="52" font-size="14" font-weight="700" fill="var(--ink)">agents · guard · keeper</text>
+    <text x="12" y="68" font-size="11" fill="var(--muted)">Pixel crew replay, &lt;5s guard &amp; 0-UI hook</text>
+
+    <!-- Mockup: Pixel crew strip + decision-guard hold band -->
+    <g transform="translate(12, 80)">
+      <rect x="0" y="0" width="226" height="86" rx="8" fill="var(--screenBg)" stroke="var(--screenBorder)" stroke-width="1" />
+      <!-- Top half: agents-pane pixel crew -->
+      <text x="10" y="15" class="mono" font-size="8" fill="#9CA3AF">agents-pane · Overview / Graph</text>
+      <!-- Mini pixel creatures (crown, antenna, ears, hat) -->
+      <rect x="14" y="22" width="12" height="10" rx="2" fill="#F0EFEC" />
+      <rect x="17" y="19" width="6" height="3" fill="#FBBF24" />
+      <rect x="34" y="22" width="12" height="10" rx="2" fill="#378ADD" />
+      <rect x="39" y="18" width="2" height="4" fill="#378ADD" />
+      <rect x="54" y="22" width="12" height="10" rx="2" fill="#1D9E75" />
+      <rect x="54" y="19" width="3" height="3" fill="#1D9E75" />
+      <rect x="63" y="19" width="3" height="3" fill="#1D9E75" />
+      <rect x="74" y="22" width="12" height="10" rx="2" fill="#D85A30" />
+      <rect x="72" y="20" width="16" height="2.5" fill="#D85A30" />
+      <text x="98" y="30" class="mono" font-size="8" fill="#4ADE80">✓ 2</text>
+      <text x="124" y="30" class="mono" font-size="8" fill="#4D96EE">● 1</text>
+      <text x="214" y="30" text-anchor="end" class="mono" font-size="8" fill="#9CA3AF">▶ Replay</text>
+
+      <line x1="8" y1="40" x2="218" y2="40" stroke="#282C36" stroke-width="0.8" />
+
+      <!-- Bottom half: decision-guard hold bar -->
+      <text x="10" y="53" font-size="8.5" font-weight="600" fill="#FBBF24">decision-guard · fast yes (&lt;5s)</text>
+      <rect x="10" y="60" width="92" height="18" rx="4" fill="#EFEFEF" />
+      <text x="56" y="72" text-anchor="middle" font-size="8" font-weight="700" fill="#111318">Wait while you read</text>
+      <rect x="108" y="60" width="50" height="18" rx="4" fill="#2A2F3A" />
+      <text x="133" y="72" text-anchor="middle" font-size="8" font-weight="600" fill="#F0EFEC">Continue</text>
+      <text x="214" y="72" text-anchor="end" class="mono" font-size="7.5" fill="#8B949E">0-UI hook</text>
+    </g>
+
+    <text x="12" y="186" class="mono" font-size="9" fill="var(--muted)">Reduced motion · &lt;200t · 15 edits</text>
+  </g>
+
+  <!-- Footer note -->
+  <text x="22" y="516" font-size="11" font-weight="500" fill="var(--muted)">Illustrative overview of real mods built with Mod Kit · Final look is always confirmed with real app screenshots.</text>
+  <text x="798" y="516" text-anchor="end" class="mono" font-size="10" fill="var(--muted)">docs/knowledge/examples.md</text>
+</svg>

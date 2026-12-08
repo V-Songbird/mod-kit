@@ -5,6 +5,8 @@ related_files:
   - README.md
   - assets/comparison.svg
   - assets/demo.svg
+  - assets/showcase.svg
+  - docs/knowledge/examples.md
   - skills/mod-native-guide/SKILL.md
   - skills/mod-native-guide/references/
   - scripts/desktop-preview/preview.mjs
@@ -40,7 +42,7 @@ Mod Kit ships one skill and one agent that the assistant reads, plus scripts the
 | See what a fold leaves in the chat | "Preview my mod on the last 30 rows of this session transcript" |
 | See what a compaction or a turn changes | "Fire a compaction in my mod's test and show me every effect" |
 
-Mod Kit has no settings.
+Mod Kit has no settings. To see eight real mods built across every Claude Code surface — six installable from [mod-works](https://github.com/V-Songbird/mod-works) plus two archived Foundry 1.x mods — read [Built with Mod Kit: case studies](examples.md).
 
 Why you would want it:
 

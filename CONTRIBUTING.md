@@ -40,9 +40,9 @@ tests/                  # node:test suite for the commit gates, preview, probe, 
 CONTRIBUTING.md         # this file
 SECURITY.md             # how to report a vulnerability
 LICENSE                 # MIT
-assets/                 # README banners, plugin icon, edition badge and UI diagrams
+assets/                 # README banners, plugin icon, edition badge, UI diagrams and mod showcase
 docs/
-└── knowledge/          # how-it-works.md, install.md, limits.md and benchmarks.md
+└── knowledge/          # how-it-works.md, examples.md, install.md, limits.md and benchmarks.md
 README.md               # the front page: what Mod Kit does, install, limits and the evidence
 ```
 

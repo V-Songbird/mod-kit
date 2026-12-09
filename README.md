@@ -99,6 +99,8 @@ You can. Claude Code ships a short guide to the mod API, and Claude can write a 
 
 *Illustration of the difference, not a measurement.*
 
+**Already have a theme pack or a status line plugin?** Those are finished mods. Mod Kit is for making your own: none of the mod and theme plugins we checked gives Claude the app's measured colors, a light and dark preview, or one command that checks a mod.
+
 ## Does it work?
 
 Not measured yet. No controlled batch of sessions has compared mods built with Mod Kit against mods built without it. What is measured are Claude's own screens: the colors, sizes and behaviors Mod Kit hands to Claude. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) explains the difference.

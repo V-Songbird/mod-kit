@@ -74,6 +74,8 @@ Mod Buttons transition at `dur-fast ease-out`; reduced motion removes it.
 
 `a N%` means the ink (`#0b0b0b` light, `#fff` dark) at that alpha.
 
+From 18.35363 a `.cds-root` without the color layer resolves to the second-layer values below, so this table is the 6.28899 base, kept for history (HARNESS 18.35363 and 18.57950: each single-hex token here resolved by that build's main stylesheet in Edge, light and dark).
+
 | Token | Light | Dark |
 |---|---|---|
 | `text-primary` | `#0b0b0b` | `#f0efec` |
@@ -121,9 +123,9 @@ The native session panel's Context legend uses `chart-categorical-1` (Messages),
 |---|---|---|
 | `text-primary` | `#000000e6` | `#ffffffed` |
 | `text-secondary` | `#0009` | `#ffffff91` |
-| `text-muted` | `#0007` | `#fff6` |
+| `text-muted` | `#00000089` | `#ffffff74` (HARNESS 18.57950; `#0007` / `#fff6` through 18.35363) |
 | `text-accent` | `#1757ac` | `#6aabf1` |
-| `text-danger` | `#a42528` | `#fa8080` (was `#f17778` in 5.11492). A mod's `error` ink and a native destructive Button's label both draw these (OBS 6.28899.6). Under a mod theme the `error` ink drew `#8e2626` and `#f09595` instead (OBS 6.28899.6, one theme) |
+| `text-danger` | `#a42528` | `#f49090` (HARNESS 18.35363 and 18.57950; `#fa8080` in 6.28899, `#f17778` in 5.11492). A mod's `error` ink and a native destructive Button's label both draw these (OBS 6.28899.6). Under a mod theme the `error` ink drew `#8e2626` and `#f09595` instead (OBS 6.28899.6, one theme) |
 | `text-success` | `#006c10` | `#53c556` |
 | `text-warning` | `#895902` | `#e49c06` |
 | `fill-primary` / hover | `#191919` / `#3c3c3c` | `#efefef` / `#d7d7d7` |

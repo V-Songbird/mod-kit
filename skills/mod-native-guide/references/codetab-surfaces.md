@@ -31,7 +31,7 @@ So footnote leading = 15 compact (16 when the font is the system font), 17 comfo
 | Class | Rule | Resolves to (light / dark, default tokens) |
 |---|---|---|
 | `text-text-300`, `text-text-200` | `color:var(--cds-text-secondary)` | `#52514e` / `#c3c2b7` (fizzy `#0009` / `#ffffff91`) |
-| `text-text-500`, `text-text-400` | `color:var(--muted-as-secondary,var(--cds-text-muted))` | `#898781` / dark = `--cds-text-muted` dark (fizzy `#0007` / `#fff6`) |
+| `text-text-500`, `text-text-400` | `color:var(--muted-as-secondary,var(--cds-text-muted))` | `#898781` / dark = `--cds-text-muted` dark (fizzy `#00000089` / `#ffffff74` from 18.57950, `#0007` / `#fff6` before) |
 | `border-border-300`, `-400` | `border-color:var(--cds-border)` | `hsl(from #0b0b0b h s l / 10%)` / `hsl(from #fff h s l / 10%)` (fizzy `#00000014` / `#ffffff0a`) |
 | `bg-bg-000` | `background-color:var(--cds-surface-3)` | `#fff` / `#20201f` (fizzy `#fff` / `#1f1f1f`) |
 | `bg-bg-100` | `var(--cds-surface-1)` | `#fcfcfb` / `#151515` |

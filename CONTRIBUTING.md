@@ -26,21 +26,24 @@ One package serves Claude Code. Mod Kit has no Codex or Antigravity package, bec
 agents/
 └── mod-auditor.md      # the read-only audit of one mod
 skills/
+├── check/
+│   └── SKILL.md        # /mod-kit:check, user-only: runs mod-check.mjs and explains the report
 └── mod-native-guide/
-    ├── SKILL.md        # compact (<5 KB) router index, workflow and reference map
+    ├── SKILL.md        # compact router index, one-call check, workflow and reference map
     └── references/     # 22 detail pages the skill opens on demand
 scripts/
 ├── check-mod-colors.js # checks that mod JSX modules paint with ThemeKeys rather than raw colors
+├── mod-check.mjs       # every source check of a mod in one call: validate, test, colors, look, types; --json
 ├── desktop-preview/    # the Desktop preview the skill runs on request
 ├── git-hooks/          # the commit gates
 ├── mod-drift.mjs       # detects Claude Desktop, engine types and docs drift against baselines
 ├── probe/              # mod-kit-probe, a separate mod that records payload shapes, with read.mjs
 └── transcript-rows.mjs # counts the row kinds of a session JSONL
-tests/                  # node:test suite for the commit gates, preview, probe, color/drift checks and row counter, with fixtures/
+tests/                  # node:test suite for the commit gates, preview, probe, mod-check, color/drift checks and row counter, with fixtures/
 CONTRIBUTING.md         # this file
 SECURITY.md             # how to report a vulnerability
 LICENSE                 # MIT
-assets/                 # README banners, plugin icon, edition badge, UI diagrams and mod showcase
+assets/                 # README banners, plugin icon, edition badge, UI diagrams, mod showcase and preview renders
 docs/
 └── knowledge/          # how-it-works.md, examples.md, install.md, limits.md and benchmarks.md
 README.md               # the front page: what Mod Kit does, install, limits and the evidence
@@ -56,7 +59,7 @@ The README is the front page. The pages under `docs/knowledge/` hold the detail 
 
 **The reference pages are edited here.** Each page under `skills/mod-native-guide/references/` is edited in this repository, and each correction names its source, the build it was read or seen on, and its evidence label. A correction is welcome as an issue or a pull request.
 
-**The package has no hooks.** Mod Kit ships text the assistant reads, and scripts the skill runs on request: the Desktop preview in `scripts/desktop-preview/`, `scripts/transcript-rows.mjs`, and `scripts/probe/`, a mod of its own whose hooks module loads only when someone adds its folder. Keep the package itself free of hooks unless an issue agrees otherwise.
+**The package has no hooks.** Mod Kit ships text the assistant reads, and scripts the skill runs on request: `scripts/mod-check.mjs` (the one source check the skill may run without a permission prompt, through its `allowed-tools`), the Desktop preview in `scripts/desktop-preview/`, `scripts/transcript-rows.mjs`, and `scripts/probe/`, a mod of its own whose hooks module loads only when someone adds its folder. Keep the package itself free of hooks unless an issue agrees otherwise.
 
 **The preview never ships the app.** It reads the user's installed Claude Desktop on every run, into a cache outside any Git work tree. No file from that cache goes into this repository, a test fixture or an issue. Its settings reader keeps a fixed list of keys, and its server answers only `127.0.0.1`. Test fixtures are written by hand.
 

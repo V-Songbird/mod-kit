@@ -235,14 +235,16 @@ export function makeVideo(files, times, out) {
 /** Walks rendered site trees to find a pressable/input/select element by its `props.key` (or exact `props.label`). */
 function findControl(sites, want) {
   let byLabel = null
-  for (const { component, instanceId, tree } of sites) {
+  for (const { site, component, instanceId, tree } of sites) {
+    // The "matched no control" error lists keys as site:key, so take that form back.
+    const key = want.startsWith(`${site}:`) ? want.slice(site.length + 1) : want
     const stack = [tree]
     while (stack.length) {
       const node = stack.pop()
       if (!node || typeof node !== 'object') continue
       if (node.press?.plugin && typeof node.press?.handle === 'number') {
         const hit = { type: node.type, key: node.props?.key, label: node.props?.label, value: node.props?.value, plugin: node.press.plugin, handle: node.press.handle, component, instanceId }
-        if (node.props?.key === want || node.key === want) return hit
+        if (node.props?.key === key || node.key === key) return hit
         if (!byLabel && node.props?.label === want) byLabel = hit
       }
       if (Array.isArray(node.children)) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i])

@@ -362,7 +362,8 @@ process.stdin.on("data", (d) => {
   }
 });
 setInterval(() => {}, 1000);`);
-    const actions = parseActions(["--press", "open-btn", "--input", "filter=hello"]);
+    // A bare key and a site-qualified one (the form the "matched no control" error lists) both match.
+    const actions = parseActions(["--press", "open-btn", "--input", "pane:filter=hello"]);
     const res = await fetchPlugin({ pluginDir: fixture, actions, stepFrames: true, command: [process.execPath, cliFile] });
     assert.strictEqual(res.site, "pane");
     assert.strictEqual(res.frames.length, 3);
@@ -373,7 +374,7 @@ setInterval(() => {}, 1000);`);
     assert.strictEqual(res.live.statuses["preview-shader-fixture"], "ready");
     assert.strictEqual(res.live.promptFills[0].text, "/check");
     assert.strictEqual(res.live.copies[0].text, "copied-id");
-    assert.deepStrictEqual(res.live.actions.map((a) => [a.kind, a.key, a.handled]), [["press", "open-btn", true], ["input", "filter", true]]);
+    assert.deepStrictEqual(res.live.actions.map((a) => [a.kind, a.key, a.handled]), [["press", "open-btn", true], ["input", "pane:filter", true]]);
   });
 
   test("fetchPlugin seats a listed pane at the rail only for placement rail, and draws a widget as a dock tile", async () => {

@@ -49,6 +49,9 @@ jobs:
       - name: Markdown anchors and README nav
         run: node scripts/git-hooks/check-readme-nav.js
 
+      - name: TypeScript for the mod-check types tests
+        run: npm install -g typescript@6.0.2
+
       - name: Tests
         run: node --test tests/*.test.js
 

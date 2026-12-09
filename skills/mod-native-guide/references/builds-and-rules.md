@@ -6,6 +6,7 @@
 |---|---|---|
 | Claude Desktop (Code tab) | 6.28899.6 (first read on 5.11492.5) | its renderer bundle, read and drawn on a test page; tokens rebuilt and about 60 engine values re-read on 6.28899 (2026-11-26) |
 | Claude Desktop renderer (code reads only) | 18.19841.1.0 | its renderer bundle: the transcript-row asks (`mounts-and-transcript.md` section 2a), the message ids of the topic index (`native-components.md`), the Workflow, StructuredOutput and `start_session` rows (`agents-and-sessions.md`), and the command list with `/reload-plugins`; nothing drawn or seen on screen |
+| Claude Desktop renderer (code reads only) | 18.57950.1.0, against 18.35363.2.0 | design tokens and stylesheet selectors compared with `scripts/mod-drift.mjs`'s comparator (2026-12-09): 9 tokens added, the dark `focus-shadow` family lost its `--cds-focus-halo` hook with the same default, 224 selectors added or removed; `mod-drift stale` found none of them named in these references. The Desktop preview's anchors read on this build |
 | Engine inside Desktop | 2.1.330 (first read on 2.1.325) | its binary and its bundled `plugin-authoring` types; themes, validators and limits re-read on 2.1.330; the 2.1.332 types for agents, workflows and transcript rows; the files of one Workflow run of 2.1.334 |
 | Native app and mods on screen | Desktop 4.16336 and 5.11492.5; spot checks on 6.28899.6 and engine 2.1.330 | 51 screenshots, light and dark, measured to the pixel; on 6.28899.6, 11 more for the values the re-measure changed |
 | Desktop preview | Loopback page, drawing and size limits: 6.28899.6, engine 2.1.330 / 2.1.332. Validator refusal rules: read in 18.19841.1.0 code only, never run | the installed app's own code and wire validator on a loopback page, fed live from `claude -p` or JSON ([Desktop preview](desktop-preview.md#desktop-preview)) |
@@ -43,7 +44,7 @@ A mod cannot write CSS, fonts, pixels or DOM. It returns a tree of `Box`, `Text`
 5. **Space with steps, color with keys, size with roles** (tables below). No raw px, no hex, no all-caps.
 6. **Write every state**: loading, empty, zero, error, narrow, both themes, both surfaces.
 7. **Word it natively**: sentence case, "…", curly apostrophes, the interface language.
-8. **Run the checks** under [Verification](verification-and-probe.md#verification), `scripts/check-mod-colors.js`, and the [Desktop preview](desktop-preview.md#desktop-preview) for a Desktop look. Tests, checks and the preview never prove a look.
+8. **Run the checks** under [Verification](verification-and-probe.md#verification) (`scripts/mod-check.mjs`, one call), and the [Desktop preview](desktop-preview.md#desktop-preview) for a Desktop look. Tests, checks and the preview never prove a look.
 9. **Get screenshots**: Desktop light and dark, and the terminal. Record what was and was not seen.
 
 For a new control, layout or theme look nobody has approved, show three mockups first, or one sheet that compares the options, and let the person choose. Building one theme, the looks nobody asked for were undone, and the ones picked from a mockup or a comparison sheet stayed (OBS 6.28899.6). For a material or a texture, ask for a reference photo before the first draft.

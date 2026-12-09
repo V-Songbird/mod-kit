@@ -78,6 +78,26 @@ test("an exception without approval is pending, and one the source no longer hol
   );
 });
 
+test("a flat exceptions list, the format mod-check's --allow takes, approves the same values", () => {
+  const file = path.join(tempDir("mod-colors-flat-"), "allow.json");
+  const entry = (value) => ({ file: "mods/pass-mod/hooks/register.tsx", value, reason: "Svg icon fill", by: "fixture owner", approved: "2026-11-03" });
+  fs.writeFileSync(file, JSON.stringify([entry("#184f95"), entry("#6da7ec"), { ...entry("#123456"), file: "other-mod/hooks/register.tsx" }]));
+  const r = run(["--exceptions", file, path.join(FIX, "pass-mod")]);
+  assert.equal(r.status, 0, JSON.stringify(r.report));
+  assert.equal(r.report.findings.length, 0);
+});
+
+test("a flat rgba() entry excuses rgba(, and an unused entry is stale only once its file no longer holds the value", () => {
+  const mod = path.join(tempDir("mod-colors-named-"), "named-mod");
+  fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+  fs.writeFileSync(path.join(mod, "hooks", "register.tsx"), "const FILL = 'meter_fill'\nconst SHADE = 'rgba(0, 0, 0, 0.5)'\nexport const fill = FILL + SHADE\n");
+  const file = path.join(tempDir("mod-colors-named-ex-"), "allow.json");
+  const entry = (value) => ({ file: "named-mod/hooks/register.tsx", value, reason: "test", by: "fixture owner", approved: "2026-11-03" });
+  fs.writeFileSync(file, JSON.stringify([entry("rgba()"), entry("meter_fill"), entry("gone_fill")]));
+  const r = run(["--exceptions", file, mod]);
+  assert.deepEqual(r.report.findings.map((f) => `${f.rule}:${f.value}`), ["stale-exception:gone_fill"]);
+});
+
 test("a types file with no ThemeKey union is a usage error", () => {
   const bad = spawnSync(process.execPath, [SCRIPT, "--types", EXCEPTIONS, path.join(FIX, "pass-mod")], { encoding: "utf8" });
   assert.equal(bad.status, 2);

@@ -6,9 +6,12 @@
 // a painting prop takes a ThemeKey, which follows the person's theme. A raw color
 // (hex, rgb(), hsl() or a CSS color name) in a mod's source is a violation unless the
 // exceptions file lists that file and value with the owner's approval and its date.
-// ThemeKey is read from the engine's own types file, never from a copy kept here.
-// Usage: node scripts/check-mod-colors.js --types <claude-code.d.ts> [--exceptions <json>] [--json <out>] <mod dir>...
-// Exit 0: no violations. 1: violations, unapproved or stale exceptions. 2: bad arguments.
+// A value passed by name (a constant holding a key or color) is not followed, so it is never a finding, and its
+// exception is stale only once the file no longer holds the value at all.
+// ThemeKey is read from the engine's own types file, never from a copy kept here: --types, or else the
+// .claude-plugin/types/claude-code/index.d.ts the engine lays in the first mod named that has one.
+// Usage: node scripts/check-mod-colors.js [--types <claude-code.d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...
+// Exit 0: no violations. 1: violations, unapproved or stale exceptions. 2: bad arguments or no types file.
 const fs = require('node:fs')
 const path = require('node:path')
 
@@ -21,11 +24,19 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--json') jsonOut = args[++i]
   else mods.push(args[i])
 }
-if (!types || !mods.length) { console.error('usage: --types <d.ts> [--exceptions <json>] <mod dir>...'); process.exit(2) }
+if (!mods.length) { console.error('usage: [--types <d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...'); process.exit(2) }
+types ??= mods.map(m => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find(p => fs.existsSync(p))
+if (!types) { console.error('no engine types: open a Claude Code session with the mod loaded once so it lays .claude-plugin/types/, or pass --types <claude-code.d.ts>'); process.exit(2) }
 const union = fs.readFileSync(types, 'utf8').match(/export type ThemeKey\s*=\s*([^;]+);/)
 if (!union) { console.error(`no ThemeKey union in ${types}`); process.exit(2) }
 const THEME = new Set([...union[1].matchAll(/'([^']+)'/g)].map(m => m[1]))
-const exceptions = exceptionsFile ? JSON.parse(fs.readFileSync(exceptionsFile, 'utf8')).exceptions ?? [] : []
+const rawExceptions = exceptionsFile ? JSON.parse(fs.readFileSync(exceptionsFile, 'utf8')) : {}
+// A flat list ({file, value, reason, by, approved}, file from any folder above the mod) is the format --allow takes in mod-check.
+const names = mods.map(m => path.basename(path.resolve(m)))
+const exceptions = !Array.isArray(rawExceptions) ? rawExceptions.exceptions ?? [] : rawExceptions.map(e => {
+  const parts = String(e.file ?? '').split('/'), at = parts.findIndex(p => names.includes(p))
+  return { mod: parts[at] ?? null, file: parts.slice(at + 1).join('/'), values: [String(e.value).replace(/\(\)$/, '')], reason: e.reason, approvedBy: e.by, approvedOn: e.approved }
+})
 const CSS_NAMES = new Set('black white red green blue yellow cyan magenta gray grey orange purple pink brown silver gold navy teal maroon olive lime aqua fuchsia transparent'.split(' '))
 
 function files(d, out = []) {
@@ -67,7 +78,10 @@ for (const mod of mods) {
     })
   }
 }
-const stale = exceptions.filter(e => !used.has(e) && mods.some(m => path.basename(path.resolve(m)) === e.mod))
+// Stale: no finding used it and its file no longer holds the value (a value passed by name is never a finding).
+const dirOf = Object.fromEntries(mods.map(m => [path.basename(path.resolve(m)), path.resolve(m)]))
+const holds = e => { try { const s = fs.readFileSync(path.join(dirOf[e.mod], e.file), 'utf8'); return (e.values ?? []).some(v => s.includes(v)) } catch { return false } }
+const stale = exceptions.filter(e => !used.has(e) && e.mod in dirOf && !holds(e))
 for (const e of stale) findings.push({ mod: e.mod, file: e.file, line: 0, rule: 'stale-exception', value: (e.values ?? []).join(','), status: 'violation' })
 const count = s => findings.filter(f => f.status === s).length
 const summary = { mods: mods.length, themeKeys: THEME.size, violations: count('violation'), pending: count('exception-pending-approval') }

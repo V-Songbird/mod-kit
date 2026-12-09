@@ -17,7 +17,11 @@ related_files:
 
 These eight Claude Code mods were built with Mod Kit and directly shaped its recipes, traps and checks. Together they cover every Claude Code mod surface: status bands above the prompt, side panes with footer chips, transcript row folding, a full backdrop theme with a GPU shader and procedural sound, a safety guard, and a headless hook-only mod.
 
-Six active mods are published and installable from the [`V-Songbird/mod-works`](https://github.com/V-Songbird/mod-works) marketplace (`usage-ribbon`, `decision-guard`, `git-pane`, `agents-pane`, `loom` — originally *Telar* — and `task-note-keeper`). Two come from archived public Foundry 1.x repositories ([`V-Songbird/hush`](https://github.com/V-Songbird/hush) 2.13.1 and [`V-Songbird/foreman`](https://github.com/V-Songbird/foreman) 4.9.0), kept here because they demonstrate transcript folding and live roadmap panels and contributed measured rules to Mod Kit.
+Six active mods are published and installable from the [`V-Songbird/mod-works`](https://github.com/V-Songbird/mod-works) marketplace (`usage-ribbon`, `decision-guard`, `git-pane`, `agents-pane`, `loom` — originally *Telar* — and `task-note-keeper`). Two come from archived public Foundry 1.x repositories ([`V-Songbird/hush`](https://github.com/V-Songbird/hush) 2.13.1 and [`V-Songbird/foreman`](https://github.com/V-Songbird/foreman) 4.9.0), kept here because they demonstrate transcript folding and live roadmap panels and contributed measured rules to Mod Kit. Their non-UI duties, output compression and the `ROADMAP.jsonl` task ledger, now live in [Foundry 2.0](https://github.com/V-Songbird/foundry).
+
+<p align="center"><img src="../../assets/showcase.svg" alt="Overview of real Claude Code mod archetypes built with Mod Kit: usage-ribbon AbovePrompt band, git-pane side pane with SVG commit lanes, loom generative GPU shader backdrop theme, hush Desktop transcript progress compactor, foreman live roadmap side pane, and agents-pane pixel crew with decision-guard safety band." width="760"></p>
+
+*Illustrative overview. Real renders of each installable mod are in the [mod-works README](https://github.com/V-Songbird/mod-works#readme).*
 
 To try any active mod yourself in Claude Code:
 

@@ -125,13 +125,17 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
   let ws
   try {
     // A cold start on a CI runner takes close to 20 s, so the wait is 60 s.
-    let timer
+    let timer, poll
     const wsUrl = await new Promise((ok, no) => {
       let buf = ''
       proc.stderr.on('data', (d) => { buf += d; const m = /ws:\/\/\S+/.exec(buf); if (m) ok(m[0]) })
-      proc.on('exit', (code, signal) => no(new Error(`browser exited with ${code ?? signal} before DevTools started: ${buf.trim().slice(-400)}`)))
+      proc.on('exit', (code, signal) => {
+        if (code !== 0) return no(new Error(`browser exited with ${code ?? signal} before DevTools started: ${buf.trim().slice(-400)}`))
+        // Edge 158 on Windows hands the run to a process it starts and exits 0; that process writes the port to the profile.
+        poll = setInterval(() => { try { const [port, at] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n').map((s) => s.trim()); if (port && at) ok(`ws://127.0.0.1:${port}${at}`) } catch {} }, 100)
+      })
       timer = setTimeout(() => no(new Error(`no DevTools URL within 60 s: ${buf.trim().slice(-400)}`)), 60000)
-    }).finally(() => clearTimeout(timer))
+    }).finally(() => { clearTimeout(timer); clearInterval(poll) })
     ws = new WebSocket(wsUrl)
     await new Promise((ok, no) => { ws.addEventListener('open', ok); ws.addEventListener('error', no) })
     let id = 0

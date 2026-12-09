@@ -111,9 +111,10 @@ export function locate(bundle) {
   }
   delete n._p
   const local = n.applyThemeLocal.value.replace(/\$/g, '\\$')
-  const alias = new RegExp(`export\\{[^}]*\\b${local} as (${ID})`).exec(T)
+  // `export{ie as Qe}`, or from 18.57950 the bare local name, `export{ie,rP}`.
+  const alias = new RegExp(`export\\{(?:[^}]*,)?${local}(?: as (${ID}))?(?=[,}])`).exec(T)
   if (!alias) throw new Error(`anchor "applyTheme export" not found in ${themeFile}; this Desktop build changed the code the preview reads`)
-  n.applyTheme = { value: alias[1], file: themeFile, offset: alias.index }
+  n.applyTheme = { value: alias[1] ?? n.applyThemeLocal.value, file: themeFile, offset: alias.index }
   const extraE = {
     ...opt(engineFile, E, `,\\s*(${ID})=\\{surfaceCss:(${ID}),shapeTree:(${ID})\\};function ${ID}\\([^)]*\\)\\{let [^;]*scrollWidth>[^;]*clientWidth.{0,300}?component:"SessionMode"`, ['footerSite', 'footerCss', 'footerShaper']),
   }

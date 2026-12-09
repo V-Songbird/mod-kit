@@ -15,7 +15,7 @@ Mod Kit works in Claude Code only. It has no Codex package and no Antigravity pa
 
 ## Claude Code
 
-You need Claude Code 2.1.323 or later. To run the optional Desktop preview, you also need Node.js 22.4 or later and an installed Chromium browser.
+You need Claude Code 2.1.323 or later. To run the checks (`/mod-kit:check`) and the optional Desktop preview, you also need Node.js 22.4 or later; the preview also needs an installed Chromium browser, such as Microsoft Edge or Chrome.
 
 Inside Claude Code, run:
 

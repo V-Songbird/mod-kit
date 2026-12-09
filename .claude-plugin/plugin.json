@@ -1,6 +1,6 @@
 {
   "name": "mod-kit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Build Claude Code mods that look native: Claude Desktop and terminal rules measured from the app, a local light & dark preview, one-command checks with fixes, and a 10-point UI audit.",
   "author": {
     "name": "Victor Villegas",

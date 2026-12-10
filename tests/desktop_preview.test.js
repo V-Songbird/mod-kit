@@ -602,9 +602,17 @@ describe("hover-card diagnostics", () => {
     const left = { meterTrack: 0, cardAtRest: 200, cardHovered: 500 };
     const win = {};
     const shadowRoot = { querySelectorAll: (s) => sr.querySelectorAll(s).map((n) => ({ computed: n.computed, getBoundingClientRect: () => ({ left: left[n.name], top: 0, right: left[n.name] + 10, bottom: 10 }) })) };
-    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
-      win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 0, right: 110, bottom: 10 }) }, { shadowRoot }, (el) => el.computed, 1000, 1000);
+    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", "paneHeadRef", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
+      win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 0, right: 110, bottom: 10 }) }, { shadowRoot }, (el) => el.computed, 1000, 1000, null);
     assert.deepStrictEqual(win.__cropClip(), { x: 76, y: 0, width: 458, height: 34 });
+  });
+
+  test("the crop clip takes in the stand-in head over a dock pane", () => {
+    const win = {};
+    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", "paneHeadRef", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
+      win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 100, right: 400, bottom: 300 }) }, null, (el) => el.computed, 1000, 1000,
+      { getBoundingClientRect: () => ({ left: 90, top: 56, right: 410, bottom: 100 }) });
+    assert.deepStrictEqual(win.__cropClip(), { x: 66, y: 32, width: 368, height: 292 });
   });
 });
 
@@ -1358,6 +1366,7 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
     const { startServer } = await load("preview.mjs");
     const saveDir = tmp();
     fs.writeFileSync(path.join(saveDir, "contact-sheet.html"), "SHEET");
+    fs.writeFileSync(path.join(saveDir, "preview.html"), "PAIR");
     fs.writeFileSync(path.join(saveDir, "tree-0000-light.png"), "PNG");
     fs.writeFileSync(path.join(saveDir, "trees.json"), "{}");
     fs.mkdirSync(path.join(saveDir, "sub"));
@@ -1377,12 +1386,39 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
       const plain = JSON.parse((await get(port, "/__input.json")).body);
       assert.deepStrictEqual([plain.site, plain.tree, plain.items], ["band", null, undefined]);
       assert.strictEqual((await get(port, "/__out/contact-sheet.html")).body, "SHEET");
+      assert.strictEqual((await get(port, "/__out/preview.html")).body, "PAIR");
       assert.strictEqual((await get(port, "/__out/tree-0000-light.png")).body, "PNG");
       for (const p of ["/__out/trees.json", "/__out/sub/a.png", "/__out/sub%2fa.png", "/__out/..%2ftrees.json", "/__out/none.png"]) assert.strictEqual((await get(port, p)).status, 404, p);
       assert.strictEqual((await get(port, "/__out/contact-sheet.html", "attacker.example")).status, 403);
     } finally {
       server.close();
     }
+  });
+
+  test("a mod that only sets a theme is reported as a theme, not as a site drawn by none", async () => {
+    const { themeOnly } = await load("preview.mjs");
+    const live = (site, hooked, theme) => ({ site, theme, live: { hooked } });
+    assert.strictEqual(themeOnly(live("theme", false, { colors: {}, backdrop: {} })), true);
+    assert.strictEqual(themeOnly(live("theme", false, null)), false, "no theme set: the old line, drawn by none, is the truth");
+    assert.strictEqual(themeOnly(live("theme", true, { colors: {} })), false, "a theme mod that also hooks a site keeps the hooked line");
+    assert.strictEqual(themeOnly(live("band", false, { colors: {} })), false);
+  });
+
+  test("each mode prints its diagnostics, or none, so a clean run says so", async () => {
+    const { diagnosticsLine } = await load("preview.mjs");
+    assert.strictEqual(diagnosticsLine("light", []), "diagnostics light: none");
+    assert.strictEqual(diagnosticsLine("dark", undefined), "diagnostics dark: none");
+    assert.strictEqual(diagnosticsLine("dark", [{ code: "TOUCHING_BUTTONS", message: "a and b touch" }, { code: "ZERO_SIZE_ELEMENT", message: "z" }]), "diagnostics dark: TOUCHING_BUTTONS (a and b touch); ZERO_SIZE_ELEMENT (z)");
+  });
+
+  test("the light-and-dark page shows each PNG once, fitted side by side, and crops to them", async () => {
+    const { pairPage } = await load("preview.mjs");
+    const html = pairPage(["preview-light.png", "preview-dark.png"]);
+    assert.deepStrictEqual([...html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]), ["preview-light.png", "preview-dark.png"]);
+    assert.match(html, /max-width:calc\(\(100vw - 16px\) \/ 2\)/);
+    assert.match(html, /window\.__cropClip = /);
+    assert.match(html, /window\.__done = true/);
+    assert.doesNotMatch(pairPage(['a"<b>.png']), /<b>|"<b/);
   });
 
   test("the contact sheet escapes names, shows each mode's PNG and lists what was not drawn", async () => {

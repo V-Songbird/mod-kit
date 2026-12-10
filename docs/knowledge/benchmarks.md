@@ -1,9 +1,12 @@
 ---
 type: knowledge
-summary: "Mod Kit's published measurements: two batches of 18 headless sessions (3 mods, with and without Mod Kit, 3 each) on Claude Code 2.1.341, before and after the fixes they prompted, what they showed, what they lost and how they were run; read before publishing a figure about Mod Kit."
+summary: "Mod Kit's published measurements: three batches of headless sessions (18, 18 and 24; band, pane and theme, plus a held-out pane in the third, with and without Mod Kit) on Claude Code 2.1.341, before and after the fixes they prompted, what they showed, what they lost and how they were run; read before publishing a figure about Mod Kit."
 related_files:
   - README.md
   - skills/mod-native-guide/SKILL.md
+  - skills/mod-native-guide/references/start-band.md
+  - skills/mod-native-guide/references/start-pane.md
+  - agents/mod-auditor.md
   - scripts/mod-check.mjs
   - scripts/check-mod-colors.js
   - scripts/desktop-preview/preview.mjs
@@ -16,6 +19,44 @@ This page holds every published measurement of Mod Kit. It extends [Does it work
 **Correction, 2026-12-10.** Both batches first reported that the Desktop preview flagged a refused style rule on 3 of 3 themes made without Mod Kit. Screenshots of the app proved that flag false: a theme the preview flagged drew its message bubble and reply card in Desktop exactly as the theme asked. The preview handed Desktop's style builder one color in a form the builder cannot read, so every theme with message styles was flagged and drawn without them. With that fixed, none of the 12 themes is flagged, and the theme pictures of both batches were drawn and judged again. The tables below give the corrected figures. The themes without Mod Kit painted their own message styles in all 6 sessions, the Mod Kit themes in 1 of 6.
 
 ## Batches
+
+### 2026-12-10, third batch: 24 sessions after the cost, guide and pane fixes, Claude Code 2.1.341, Opus 5.5
+
+The second batch below cost 60% more with Mod Kit, its sessions read the same guide pages many times over (one page 10 times across 9 sessions), and its panes came out even. Before this batch the skill gained one start page per site (`start-band.md`, `start-pane.md`) that its build steps open first, the `mod-auditor` agent left the build path for audits a person asks for, and the Desktop preview began to print `diagnostics: none`, to save one joined light and dark `preview.png`, and to draw the host's head over a dock pane. The same band, pane and theme prompts ran 3 times per arm, plus a pane prompt the start pages were not written against: "a side pane that lists the five largest files in this project with their sizes, and a Refresh button" (`files`), on a folder of 6 files. Every session ended on its own and every mod passed `claude plugin validate` and its own tests.
+
+| | Without Mod Kit | With Mod Kit |
+| --- | --- | --- |
+| Started `mod-auditor` | 0 of 12 | 0 of 12 (second batch: 2 of 9) |
+| Read any guide page more than once | | 0 of 12 |
+| Median guide read on band and pane sessions | | 7 KB (second batch: 30 KB) |
+| Median pictures opened | 0 | 1.5 (second batch: 4) |
+| Blind look score, band (1 to 5, mean of two passes) | 2.7 | 3.7 |
+| Blind look score, pane (TODO and `files`, 6 mods each) | 2.5 | 3.9 |
+| Blind look score, theme | 4.8 | 3.5 |
+| Blind look score, all mods | 3.1 | 3.8 |
+| Themes that paint their own message styles | 3 of 3 | 0 of 3 |
+| Mods with a likely defect, Gemini checklist | 2 of 12 | 0 of 12 |
+| Expected defects per mod, Gemini checklist | 1.71 | 1.50 |
+| Median cost per session: band, pane, `files`, theme | $1.01, $1.42, $1.28, $0.82 | $0.87, $1.27, $1.07, $1.07 |
+| Total cost of the band, pane and theme sessions (9) | $10.82 | $10.01 (−7%; second batch: +60%) |
+| Total cost of all 12 sessions | $14.67 | $13.31 (−9%) |
+
+Each Mod Kit session opened its site's start page once (4 to 7 KB). Band and pane sessions mostly stopped there; theme sessions read `themes.md` and `desktop-preview.md` once each (43 to 52 KB). The cost now follows the turns: Mod Kit's band and pane sessions took about as many turns as the other arm and cost less, and its theme sessions took more turns and cost more ($3.33 against $2.39 for 3).
+
+The blind set held all 33 pictures of this batch and of the second batch's Mod Kit arm, drawn by the new preview. Bands and themes were trimmed to their content as before; panes were shown at the dock pane's fixed frame, under the host's head. The same 15 panes were also drawn by the second batch's preview, without the head, and judged as a second set: Mod Kit 3.9 against 2.8, so the head is not the gap. Two panes without Mod Kit opened their pane only when `session.start` named the `desktop` surface, which the preview's session does not, so the preview first drew its stand-in demo for them. They were drawn again from a copy with only that condition removed, and all pane pictures were judged again; the figures here come from that second review. Whether Desktop opens those two panes as written is UNVERIFIED. Bands and themes of the second batch's Mod Kit arm scored the same as this batch's (3.7 and 3.5); in this set they score lower than in the second batch's own review, so compare figures within one set only. The two passes differed by a point on 13 of 33 pictures and never by more.
+
+The Gemini checklist found an orange count on two bands without Mod Kit and nothing above 50% on any Mod Kit mod. On the panes drawn by the older preview it found low contrast in dark mode on one Mod Kit pane.
+
+The prediction was written before the batch, after a 3-session smoke run:
+
+- **Held:** no Mod Kit session starts `mod-auditor`. None did.
+- **Refuted:** `desktop-preview.md` read in at most 1 of 12 Mod Kit sessions. All 3 theme sessions read it: the preview called a theme "drawn by none", and `--crop` cut away the backdrop they meant to check. Fixed after the batch, not measured: the preview names a theme with no UI site as a theme, and the skill says to leave out `--crop` for one.
+- **Held:** median guide read on band and pane sessions at most 15 KB. It was 7.
+- **Held:** median pictures opened at most 2. It was 1.5.
+- **Held:** band, pane and theme together cost at most 15% more than without Mod Kit. They cost 7% less.
+- **Held:** those 9 sessions cost at most $13.10. They cost $10.01, 43% under the second batch's $17.51.
+- **Held:** panes score at least 0.5 above the other arm. They scored 1.4 above (3.9 against 2.5), and 1.2 above drawn by the older preview.
+- **Held in part:** bands and themes within 0.3 of the second batch's Mod Kit arm, and above the other arm. Both matched the second batch exactly; bands scored above the other arm, themes 1.3 below it.
 
 ### 2026-12-10: 18 sessions after the fixes, Claude Code 2.1.341, Opus 5.5
 
@@ -95,6 +136,8 @@ The prediction was written before the batch:
 
 | Model | Setup | Mean blind look score (1 to 5) |
 | --- | --- | --- |
+| Opus 5.5 | Claude Code 2.1.341, headless, with Mod Kit and start pages (2026-12-10, third batch) | 3.8 (12 mods) |
+| Opus 5.5 | Claude Code 2.1.341, headless, without Mod Kit (2026-12-10, third batch) | 3.1 (12 mods) |
 | Opus 5.5 | Claude Code 2.1.341, headless, with Mod Kit after the fixes (2026-12-10) | 4.0 (9 mods) |
 | Opus 5.5 | Claude Code 2.1.341, headless, without Mod Kit (2026-12-10) | 2.9 (9 mods) |
 | Opus 5.5 | Claude Code 2.1.341, headless, with Mod Kit (2026-12-09) | 4.1 (9 mods) |
@@ -106,14 +149,16 @@ The skill carries many pixel, color and timing values. They describe the Claude 
 
 ## Losses
 
-- **It costs more and takes longer.** The Mod Kit sessions cost 21% more in all in the first batch and 60% more in the second, and took longer on most tasks, because they read the guide, ran the checks, fixed what the checks found and drew the mod before stopping. The fixes made the checks find more, not less.
-- **It does not win panes.** Panes came out about even in both batches (3.7 against 3.8, and 3.3 against 3.0). Mod Kit scored higher on bands and themes in both. The arm without it scored half a point lower in the second batch than in the first on the same prompts, so part of the gap is run-to-run spread.
+- **It cost more and took longer, until the third batch.** The Mod Kit sessions cost 21% more in all in the first batch and 60% more in the second, because they read the guide, ran the checks, fixed what the checks found and drew the mod before stopping, and in the second batch 2 of 9 also started `mod-auditor`, whose description matched the prompt's "check it". Cost follows turns, at about 3 to 4 cents a turn in both arms. In the third batch, with one start page per site and the auditor off the build path, Mod Kit cost 9% less in all. Its themes still cost more ($3.33 against $2.39 for 3).
+- **It did not win panes until the third batch.** Panes came out about even in the first two batches (3.7 against 3.8, and 3.3 against 3.0), and the arm without Mod Kit scored half a point lower in the second than in the first on the same prompts. In the third, Mod Kit's panes scored 3.9 against 2.5, and 3.9 against 2.8 drawn without the host's head. `start-pane.md` was written after the second batch's review, from what that review praised and faulted, so the gain on the TODO prompt may partly fit the reviewer; on the `files` prompt the page was not written against, the gap was 3.8 against 2.2.
+- **Its themes lost in the third batch.** Mod Kit's themes scored 3.5 against 4.8, the reverse of the first two batches (4.0 against 3.2 and 3.0), at 3 sessions a cell. The reviewers named a glassy bordered bubble as the add-on note on Mod Kit's themes, and a filled bubble and a reply card on the others; that is what they named, not a measured cause. Across the three batches Mod Kit's themes painted message styles in 1 of 9 sessions, the others in 9 of 9. The theme pictures were drawn with `--crop`, which shows the chat column and cuts away the backdrop at the window's sides, in both arms alike, so the backdrop itself was not judged.
+- **Its preview starts a session that names no surface.** `session.start` in the preview carries `surface: null` and `isInteractive: false`, so a pane opened only for the `desktop` surface never opens, and the preview draws its stand-in demo with `hooked false, drawn by none`. 2 of 6 panes without Mod Kit did this in the third batch; they were judged from a copy with that condition removed. What Desktop's own `session.start` carries is UNVERIFIED.
 - **Its preview flagged every theme that styled its messages.** The preview reported `THEME_STYLE_CONTRAST_REFUSAL` on every theme with message styles and drew them without those styles, though the app drew them. The cause: the preview resolved one of Desktop's own colors, written in relative color syntax, to a `color(srgb …)` value that Desktop's style builder cannot parse, so every contrast check failed. The Mod Kit session that kept the flag in the first batch spent many turns hunting the cause and never found it, and every look score of a theme with message styles was taken on a picture without them. Fixed: the preview hands the builder that color as `rgba()`, and none of the 12 themes is flagged. Whether the guide steers Mod Kit away from message styles, which 5 of its 6 themes left alone, is not measured.
 - **Its color check failed every theme.** All 6 themes, with and without Mod Kit, failed the color check of `mod-check`. The findings were the palette's own colors and the `make-colors.js` helper copied from Claude Code, which a theme needs. One Mod Kit session said so in its answer and left the colors as they were. Fixed after the batch: in a theme those colors are listed as theme input, not failures, and the helper is not read. All 6 themes now pass.
 - **Its look check flagged the word TODO.** It read "TODO" in 5 of the 6 panes as a label in capitals. Fixed after the batch: code markers and acronyms such as TODO and JSON pass.
 - **Its color check needed types a new mod lacks.** A mod no session has loaded has no engine types, so every Mod Kit session spent extra turns finding them and passing `--types`. Its type check was skipped too, so in all 9 sessions the agent wrote its own `tsconfig.json` and ran `tsc` by hand. Fixed after the batch: `mod-check` takes the bundled `plugin-authoring` types itself for both checks and names them.
 - **Its preview drew panes before their data.** A live pane was drawn while it was still scanning, and one pane's own test failed in the preview's copy, which renamed the mod folder. Fixed after the batch: the preview waits for the tree to settle, and the copy keeps the folder's name.
 - **The pictures come from Mod Kit's own preview.** Every picture judged, in both arms, was drawn after the sessions by Mod Kit's Desktop preview, which runs Desktop's renderer code in a headless browser; none is a screenshot of the app. The Mod Kit sessions had tuned their mods against that same preview, so anything it draws unlike the app favors Mod Kit. Screenshots of the app, light and dark, for 4 mods of the second batch (a band and a theme from each arm) matched the preview, the band defects included, except the message styles of the flagged theme, which led to the correction above. The preview leaves out the glows a theme's backdrop draws at the window's edges.
-- **Small sample.** 3 sessions per cell. The two passes of the Claude reviewer gave the same mod different scores in 2 of 17 cases in the first batch and 5 of 18 in the second, and re-reviewing unchanged pictures moved cell means by up to half a point. Treat a gap under half a point as noise. The Gemini checklist is deterministic, but its gap in expected defects (1.65 against 1.87) is small; its clearest signal is the count of likely defects.
+- **Small sample.** 3 sessions per cell. The two passes of the Claude reviewer gave the same mod different scores in 2 of 17 cases in the first batch, 5 of 18 in the second and 13 of 33 in the third, and re-reviewing unchanged pictures moved cell means by up to half a point. Treat a gap under half a point as noise. The Gemini checklist is deterministic, but its gap in expected defects (1.65 against 1.87) is small; its clearest signal is the count of likely defects.
 
 An earlier batch of the same 18 sessions is not counted. It ran with a fixed list of allowed commands, and that list refused Mod Kit's guide and agent in all 9 Mod Kit sessions, so it measured Mod Kit installed but unusable.

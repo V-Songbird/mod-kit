@@ -964,6 +964,23 @@ export function clearTestShots(dir) {
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
+// A mod that only sets a theme hooks no UI site, so "hooked false, drawn by none" would read as a failure.
+export const themeOnly = (live) => live.site === 'theme' && !live.live.hooked && Boolean(live.theme && Object.keys(live.theme).length)
+
+// One line per mode, so a run with nothing to fix says so.
+export function diagnosticsLine(mode, diagnostics) {
+  return `diagnostics ${mode}: ${diagnostics?.length ? diagnostics.map((d) => `${d.code} (${d.message})`).join('; ') : 'none'}`
+}
+
+// The mode PNGs side by side on a gray ground, each scaled to fit the window, cropped to the pictures.
+export function pairPage(files) {
+  const gap = 16, n = files.length
+  const imgs = files.map((f) => `<img src="${encodeURIComponent(f)}" alt="${escapeHtml(f)}">`).join('')
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#808080}body{display:inline-flex;gap:${gap}px;align-items:flex-start}img{display:block;max-width:calc((100vw - ${gap * (n - 1)}px) / ${n});max-height:100vh}</style></head><body>${imgs}<script>
+window.__cropClip = () => { const b = document.body.getBoundingClientRect(); return { x: 0, y: 0, width: Math.ceil(b.width), height: Math.ceil(b.height) } }
+addEventListener('load', () => { window.__done = true })</script></body></html>`
+}
+
 /**
  * --test: the contact sheet, one row per drawn mount with its PNG in each mode, then the skipped mounts, then each step
  * in order: its trigger, its theme calls, its rows, the mounts it left unchanged, its notes and the PNGs of its items,
@@ -1025,11 +1042,11 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
       const one = it && { ...rest, site: it.site, tree: it.tree ?? null, ...('theme' in it && { theme: it.theme }), ...(it.rows && { rows: it.rows }) }
       return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(one || (f ? { ...rest, ...f } : rest)))
     }
-    // --test's contact sheet and the PNGs it shows: only those names, straight inside the save folder.
+    // --test's contact sheet, the light-and-dark page and the PNGs they show: only those names, straight inside the save folder.
     if (url.pathname.startsWith('/__out/')) {
       let name
       try { name = decodeURIComponent(url.pathname.slice('/__out/'.length)) } catch { return res.writeHead(400).end() }
-      if (!/^(contact-sheet\.html|[\w-]+\.png)$/.test(name)) return res.writeHead(404).end()
+      if (!/^(contact-sheet\.html|preview\.html|[\w-]+\.png)$/.test(name)) return res.writeHead(404).end()
       return fs.readFile(path.join(saveDir, name), (err, buf) => {
         if (err) return res.writeHead(404).end('not found')
         res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-store' }).end(buf)
@@ -1140,7 +1157,7 @@ async function main(argv) {
     input.wireSource = 'cli'
     if (live.frames) input.frames = live.frames
     else if (arg('times')) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: arg('times').split(',').map((s) => ({ t: Number(s) })) })
-    console.log(`plugin ${live.plugin} (${live.cli}): site ${live.site}, hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}${live.live.settle?.redraws ? `, settled after ${live.live.settle.waitedMs} ms (${live.live.settle.redraws} redraw${live.live.settle.redraws > 1 ? 's' : ''})` : ''}`)
+    console.log(`plugin ${live.plugin} (${live.cli}): site ${live.site}, ${themeOnly(live) ? `a theme with no UI site of its own; it set ${Object.keys(live.theme).join(', ')}` : `hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}`}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}${live.live.settle?.redraws ? `, settled after ${live.live.settle.waitedMs} ms (${live.live.settle.redraws} redraw${live.live.settle.redraws > 1 ? 's' : ''})` : ''}`)
     if (live.shader && !has('no-shader') && !input.frames && found.shader) {
       const measure = arg('measure') ? parseMeasure(arg('measure')) : null
       if (measure && !found.shader.metrics) throw new Error(found.shader.metricsMissing)
@@ -1213,7 +1230,15 @@ async function main(argv) {
         const before = input.live?.rows?.find((r) => r.n === e.n)
         if (before && (before.state !== e.state || before.unanswered !== e.unanswered)) console.log(`row ${e.n} ${e.component ?? e.native} ${e.requestId}: ${e.state} in ${m} after the page's wire check${e.unanswered ? ` (unanswered: ${e.unanswered})` : ''}`)
       }
-      if (rep.diagnostics?.length) console.log(`diagnostics ${m}:${rep.diagnostics.map((d) => `${d.code} (${d.message})`).join('; ')}`)
+      console.log(diagnosticsLine(m, rep.diagnostics))
+    }
+    // Light and dark side by side in one preview.png, so one picture shows both modes. A convenience: its failure
+    // is printed, and the run's result stays that of the mode PNGs.
+    if (!input.frames && !input.items && !input.rows && modes.length > 1 && results.every((r) => r.status === 'ok')) {
+      fs.writeFileSync(path.join(out, 'preview.html'), pairPage(results.map((r) => path.basename(r.file))))
+      const [both] = await capture([{ url: `${base}/__out/preview.html`, name: 'preview', mode: 'light', crop: 0 }], out, w, h)
+      fs.rmSync(path.join(out, 'preview.html'), { force: true })
+      console.log(both.status === 'ok' ? `${both.file}\tok\t${both.sha256}\t(${modes.join(' | ')})` : `preview.png not saved (${both.status}); the mode PNGs above stand`)
     }
     if (input.shader) for (const m of modes) {
       const s = JSON.parse(fs.readFileSync(path.join(out, `preview-${m}.json`), 'utf8')).shader

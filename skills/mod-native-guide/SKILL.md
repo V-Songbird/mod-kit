@@ -11,6 +11,23 @@ Measured design rules, recipes, traps and checks for Claude Code mods on Desktop
 Plugin root: `${CLAUDE_PLUGIN_ROOT}`. Wherever a reference page writes `<plugin root>` or `scripts/…`, it means this folder.
 Reference pages: `${CLAUDE_SKILL_DIR}/references/`.
 
+## Build a mod
+
+1. **Read one start page, for your site**, and nothing else until it sends you on. Each holds the host's frame, a skeleton, the rules that decide that site's review and the check steps.
+
+   | Building | Read |
+   |---|---|
+   | a band above the prompt (`AbovePrompt`) | [references/start-band.md](references/start-band.md) |
+   | a pane beside the chat (`Pane`, `$.ui.open`) | [references/start-pane.md](references/start-pane.md) |
+   | a theme (`$.theme.set`: colors, backdrop, style, sound) | [references/themes.md](references/themes.md), with `look.md` of `plugin-authoring` |
+   | any other site (footer chip, status, toast, transcript row) | [references/builds-and-rules.md](references/builds-and-rules.md), then the recipe it names |
+
+2. **Write the mod and its tests** against the bundled `plugin-authoring` types, with a `README.md` of at least 40 words in the mod folder and a `license` in `plugin.json` (or a `LICENSE` file): in a Git repository `claude plugin validate` fails without them (`README_TRIVIAL`, `LICENSE_MISSING`, CLI 2.1.341). A missing icon is only a warning.
+3. **Check it in one call**, below, until it passes. It runs `claude plugin validate`, `claude plugin test` and `tsc` itself: do not run them again by hand.
+4. **Look at it once** in the Desktop preview, below, and fix what the picture or a diagnostic shows.
+
+The `mod-auditor` agent is for a person who asks for an audit or review of a mod. Building one does not need it: the check and the preview cover a build.
+
 ## Check a mod in one call
 
 ```text
@@ -19,18 +36,20 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" --json <mod dir>...
 
 Runs `claude plugin validate`, `claude plugin test` (when `hooks/hooks.json` exists), the theme-color check (rule 1), the look check (rules 2, 3, 4, 6, 9, 14, 15, 17 and the site table) and `tsc` with `skipLibCheck` off (through the mod's `tsconfig.json`, or else the engine-laid or bundled types, named in `types_from`). Each check reports `pass`, `fail`, `skipped` with a reason, or `error` with a `fix_hint`; each finding carries `file`, `line`, `rule`, `value`, `message` and `fix`. In a theme, `colors` counts the palette's own raw colors as `theme_inputs`, not findings. Exit 0 nothing failed, 1 a finding, 2 a check could not run. Narrow with `--only` / `--skip validate,test,colors,look,types`; approved raw colors go in `--exceptions <json>` (its `{exceptions: [...]}` form or the same flat `{file, value, reason, by, approved}` list `--allow` takes), approved look values in `--allow <json>`; `--timeout <s>` (default 300) bounds each spawned tool. It reads source only: it never proves a look.
 
-## Workflow
+## Look at a mod in one call
 
-1. **Core rules:** Read [references/builds-and-rules.md](references/builds-and-rules.md) first (measured builds, labels `OBS > HARNESS > CODE > DOC > MOD > INF > UNVERIFIED`, 22 review rules, spacing steps, text roles, safe `ThemeKey`s).
-2. **Native twins:** Check [references/native-components.md](references/native-components.md); never duplicate native UI.
-3. **One site:** `AbovePrompt` band, `Pane` (dock/rail), `SessionMode` chip, `$.ui.status`, `$.ui.toast`, transcript row (`AssistantMessage`/`ToolUse`), or `$.theme.set`.
-4. **Recipes & traps:** Start from [references/recipes.md](references/recipes.md) and [references/traps.md](references/traps.md). Use steps (`xs`–`xl`), `ThemeKey`s, text roles, explicit Button `columnGap`, and `$.state` atoms.
-5. **Verify:** `mod-check.mjs` above, then the Desktop preview, `node "${CLAUDE_PLUGIN_ROOT}/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --crop --shots <dir>` (0 model tokens; [references/desktop-preview.md](references/desktop-preview.md)), and the `mod-auditor` agent for what a script cannot judge. Settle visuals with real light/dark Desktop and terminal screenshots ([references/verification-and-probe.md](references/verification-and-probe.md)).
+```text
+node "${CLAUDE_PLUGIN_ROOT}/scripts/desktop-preview/preview.mjs" --plugin <mod dir> --cwd . --crop --shots <dir>
+```
+
+Starts the mod in a local `claude -p` with no model turn (0 tokens), draws the site it hooks, the pane it opens or the theme it sets with the installed Claude Desktop's own code, in light and dark. It prints one `diagnostics <mode>:` line per mode, `none` or each code with its message, and saves `<dir>/preview.png` (light and dark side by side), one PNG and one JSON report per mode. Read `preview.png` once; open a JSON report only for a diagnostic's detail. For a theme, leave out `--crop`: the backdrop fills the window, and the crop keeps only the conversation sample. Add `--press <key>` to press a Button first (a pane opened from the footer), `--hover <key>` to open a hover card. Other flags, the diagnostic codes and `--test` for states that need mocked turns: [references/desktop-preview.md](references/desktop-preview.md). The preview is HARNESS, not the app: settle a look with real light and dark Desktop and terminal screenshots ([references/verification-and-probe.md](references/verification-and-probe.md)).
 
 ## Reference files
 
 | File | Read when |
 |---|---|
+| `references/start-band.md` | building a band: the one page a standard band needs |
+| `references/start-pane.md` | building a dock pane: the one page a standard pane needs |
 | `references/builds-and-rules.md` | starting any build or review: measured builds, labels, 22 rules, quick tables, theme summary |
 | `references/desktop-preview.md` | running `scripts/desktop-preview/preview.mjs`, `preview-<mode>.json` diagnostics, or `--test` triggers |
 | `references/verification-and-probe.md` | running `mod-check.mjs` or its parts (`validate`/`test`/`tsc`/`check-mod-colors.js`), `mod-drift.mjs`, `scripts/probe/`, or live screenshots |

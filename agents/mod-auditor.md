@@ -1,6 +1,6 @@
 ---
 name: mod-auditor
-description: Read-only audit of one Claude Code mod against the mod-native-guide skill and the bundled plugin-authoring skill. Given a mod folder, it reports what would not load, not draw, or not look native, each finding with its file, line, rule and evidence label. Use when someone asks to audit, review or check a mod before sharing or after a Claude Code update. Do NOT use to write or fix a mod; it never edits.
+description: Read-only audit of one Claude Code mod against the mod-native-guide skill and the bundled plugin-authoring skill. Given a mod folder, it reports what would not load, not draw, or not look native, each finding with its file, line, rule and evidence label. Use when the person asks for an audit or review of a mod, before sharing it or after a Claude Code update. Do NOT use to check a mod you are building (mod-check.mjs and the Desktop preview do that) or to write or fix a mod; it never edits.
 tools: Read, Grep, Glob
 skills:
   - mod-kit:mod-native-guide

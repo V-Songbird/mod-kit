@@ -427,7 +427,7 @@ function rowWrapper(attr, value, child) {
 }
 
 const saveName = () =>`${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : 'preview'}-${mode}`
-let hostRef = null, regionRef = null, liftsRef = false, leavesRef = []
+let hostRef = null, regionRef = null, liftsRef = false, leavesRef = [], paneHeadRef = null
 const rowHosts = [], rowBoxes = []
 const baseDiags = []
 
@@ -747,6 +747,23 @@ try {
       const strip = document.createElement('span'); strip.setAttribute('data-engine-footer-strip', ''); strip.className = 'flex min-w-0 items-center gap-sm'
       strip.appendChild(region); bar.append(strip, label)
     } else {
+      // The host's head over a dock pane, as a plain stand-in from the owner's measurements (OBS 5.11492, light and
+      // dark, native-screens.md): 44 px to a hairline, the pane's title in primary ink at 14 px, 20 px in, and a close
+      // X at the right. Drawn only when the live session names the shown pane's title.
+      const title = site === 'pane' && input.live?.panes?.find((p) => p.id === input.live.shownPaneId)?.title
+      if (title) {
+        const head = document.createElement('div')
+        head.setAttribute('data-preview-pane-head', '')
+        head.style.cssText = `display:flex;align-items:center;justify-content:space-between;box-sizing:border-box;height:44px;padding:0 13px 0 20px;border-bottom:1px solid ${mode === 'dark' ? '#353535' : '#e0e0e0'};font-size:14px;line-height:20px;color:var(--cds-text-primary)`
+        const name = document.createElement('span'); name.textContent = title
+        const close = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+        close.setAttribute('viewBox', '0 0 16 16'); close.setAttribute('width', '16'); close.setAttribute('height', '16')
+        close.innerHTML = '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/>'
+        close.style.color = 'var(--cds-text-secondary)'
+        head.append(name, close)
+        column.appendChild(head)
+        paneHeadRef = head
+      }
       column.appendChild(region)
     }
     const surfaceCss = isBand ? E('bandCss') : isFooter ? (E('footerCss') ?? '') : ''
@@ -851,7 +868,7 @@ window.__remeasure = async () => {
 window.__cropClip = (pad = 24) => {
   const base = (input.site === 'footer' ? document.getElementById('footer-bar') : input.site === 'rail' ? document.getElementById('rail') : regionRef)
   if (!base) return null
-  const boxes = [base.getBoundingClientRect()]
+  const boxes = [base.getBoundingClientRect(), ...(paneHeadRef ? [paneHeadRef.getBoundingClientRect()] : [])]
   for (const p of document.querySelectorAll('[popover]')) if (p.matches(':popover-open')) boxes.push(p.getBoundingClientRect())
   if (hostRef?.shadowRoot) for (const c of hostRef.shadowRoot.querySelectorAll('[data-hover-box] > [data-hover-card-box]')) if (cs(c).display !== 'none') boxes.push(c.getBoundingClientRect())
   const left = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.left)) - pad))

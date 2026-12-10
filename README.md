@@ -103,13 +103,14 @@ You can. Claude Code ships a short guide to the mod API, and Claude can write a 
 
 ## Does it work?
 
-We asked Claude for the same 3 mods 18 times, half with Mod Kit and half without, and never told it Mod Kit was there:
+We asked Claude for the same 3 mods 18 times, half with Mod Kit and half without, and never told it Mod Kit was there. Then we fixed what that batch showed and ran all 18 again:
 
 - **With Mod Kit, Claude checked its own work every time.** It ran the checks and looked at its own pictures of the mod in light and dark in 9 of 9 sessions. Without Mod Kit it never did.
-- **The bands looked more native.** In two blind reviews, the bands made with Mod Kit scored 4.3 out of 5 on average, against 3.5 without it. Panes and themes came out about even.
-- **It costs a bit more.** About 21% more in token cost, and a minute or two longer, because Claude checks before it stops.
+- **The mods looked more native.** In two blind reviews of the second batch, mods made with Mod Kit scored 4.1 out of 5 on average, against 3.1 without it: bands and themes clearly better, panes about even.
+- **Fewer visible defects.** A second, deterministic judge (Gemini) found a likely defect in 4 of 9 mods made without Mod Kit, such as an orange count or a pane listing junk, and in none made with it. No Mod Kit theme had a text color the app would refuse, against 3 of 3 without it.
+- **It costs more.** About 60% more in token cost in the second batch, and a minute or so longer, because Claude fixes what the checks find before it stops.
 
-It's a small batch: 3 tries of each mod. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number, the losses, and how it was run.
+It's a small sample: 3 tries of each mod per batch, and the pictures were drawn by Mod Kit's own preview, not screenshots of the app. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number, the losses, and how it was run.
 
 ## Good to know
 

@@ -610,17 +610,31 @@ try {
     } else {
       const probe = document.createElement('span'); probe.style.display = 'none'; root.appendChild(probe)
       const literalOf = (tokName) => { probe.style.color = `var(--cds-${tokName})`; return cs(probe).color }
-      const built = StyleMod.__buildStyle(parsed, {
-        messageColors: msgColors, literalOf, fontNames: new Map(), keepsOwnFont: false,
+      const isOverBackdrop = frame.hasAttribute('data-engine-backdrop-on')
+      const build = (style, messageColors) => StyleMod.__buildStyle(style, {
+        messageColors, literalOf, fontNames: new Map(), keepsOwnFont: false,
         isForOtherMode: Boolean(theme.overrideColorScheme && theme.overrideColorScheme !== mode),
-        isOverBackdrop: frame.hasAttribute('data-engine-backdrop-on'),
+        isOverBackdrop,
       })
+      const built = build(parsed, msgColors)
+      // Desktop's builder says only that some rule was refused. Building each rule alone names the ones refused on
+      // their own; when none is, building without each rule names the ones a combination needs.
+      // The message colors are tried alone first, and each rule alone without them, so neither is blamed for the other.
+      const without = (k) => Object.fromEntries(Object.entries(parsed).filter(([j]) => j !== k))
+      const alone = !built.hasRefusal ? [] : [
+        ...(Object.keys(msgColors).length && build({}, msgColors).hasRefusal ? ['message colors'] : []),
+        ...Object.keys(parsed).filter((k) => build({ [k]: parsed[k] }, {}).hasRefusal),
+      ]
+      const refused = !built.hasRefusal ? [] : alone.length ? alone : [
+        ...Object.keys(parsed).filter((k) => !build(without(k), msgColors).hasRefusal),
+        ...(Object.keys(msgColors).length && !build(parsed, {}).hasRefusal ? ['message colors'] : []),
+      ]
       probe.remove()
       built.variables.forEach((val, key) => column.style.setProperty(key, val))
       column.setAttribute('data-engine-style', built.marks)
       report.steps.push('style')
-      report.themeStyle = { valid: true, marks: built.marks, isTilted: built.isTilted, contrastRefusal: built.hasRefusal }
-      if (built.hasRefusal) baseDiags.push({ code: 'THEME_STYLE_CONTRAST_REFUSAL', severity: 'warn', message: 'A theme.style rule puts text under 3:1 contrast against what lies behind it in this mode, so Desktop falls back to its own colors for that rule' })
+      report.themeStyle = { valid: true, marks: built.marks, isTilted: built.isTilted, contrastRefusal: built.hasRefusal, ...(built.hasRefusal && { refused }) }
+      if (built.hasRefusal) baseDiags.push({ code: 'THEME_STYLE_CONTRAST_REFUSAL', severity: 'warn', message: `Desktop falls back to its own text color for ${refused.length ? refused.join(', ') : 'a theme.style rule (only a combination of rules trips it)'}: the color stays under 3:1 contrast against what lies behind it in ${mode} mode${isOverBackdrop ? ', and over a backdrop Desktop judges it against its frosted-glass grounds, not the app surfaces' : ''}` })
     }
   }
 

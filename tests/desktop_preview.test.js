@@ -406,12 +406,45 @@ setInterval(() => {}, 1000);`);
       fs.writeFileSync(panesFile, JSON.stringify({ panes: [{ id: "p", title: "P", plugin: "preview-shader-fixture", ...pane }], shown_id: "p" }));
       fs.rmSync(logFile, { force: true });
       const res = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile, panesFile, logFile] });
-      return [res.site, JSON.parse(fs.readFileSync(logFile, "utf8").trim()).placement];
+      // The settle step asks the pane again until its tree stops changing, so the log holds one line per ask.
+      return [res.site, JSON.parse(fs.readFileSync(logFile, "utf8").trim().split("\n").at(-1)).placement];
     };
     assert.deepStrictEqual(await seat({ placement: "rail" }), ["rail", "rail"]);
     // Desktop 18.19841 asks a widget entry as a minimized dock tile and passes no anchoredEdges (CODE).
     assert.deepStrictEqual(await seat({ placement: "widget", anchoredEdges: [] }), ["pane", "dock"]);
     assert.deepStrictEqual(await seat({ placement: "widget", anchoredEdges: ["bottom", "right"] }), ["pane", "dock"]);
+  });
+
+  test("fetchPlugin asks again until a pane that loads its data stops changing, and --settle 0 takes the first tree", async () => {
+    const { fetchPlugin } = await load("preview.mjs");
+    const cliFile = path.join(tmp(), "settle-cli.js");
+    // The pane draws "loading" on its first ask and "done" from the second on; each tree carries a fresh press handle.
+    fs.writeFileSync(cliFile, `
+if (process.argv.includes("--version")) { console.log("2.1.341 (stub)"); process.exit(0); }
+let buf = "", asks = 0, handle = 0;
+const send = (o) => console.log(JSON.stringify(o));
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (let i; (i = buf.indexOf("\\n")) >= 0;) {
+    const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+    if (m.type !== "control_request") continue;
+    const q = m.request, ok = (response) => send({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
+    if (q.subtype === "ui_panes") ok({ panes: [{ id: "p", title: "P", plugin: "preview-shader-fixture" }], shown_id: "p" });
+    else if (q.subtype === "ui_render" && q.component === "Pane") {
+      const text = asks++ ? "done" : "loading";
+      ok({ hooked: true, rewritten: false, drawn_by: ["preview-shader-fixture"], props: {}, tree: { type: "Box", props: {}, children: [{ type: "Text", props: {}, children: [text] }, { type: "Button", props: { key: "r", label: "Refresh" }, press: { handle: handle++ } }] } });
+    } else ok({ hooked: false, rewritten: false, drawn_by: [], props: {}, tree: { type: "engine", ref: 0 } });
+  }
+});
+setInterval(() => {}, 1000);`);
+    const text = (res) => res.tree.children[0].children[0];
+    const settled = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile] });
+    assert.equal(text(settled), "done");
+    assert.equal(settled.live.settle.redraws, 1);
+    assert.ok(settled.live.settle.waitedMs >= 500 && settled.live.settle.waitedMs < 3000, JSON.stringify(settled.live.settle));
+    const first = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile], settleMs: 0 });
+    assert.equal(text(first), "loading");
+    assert.deepStrictEqual(first.live.settle, { waitedMs: 0, redraws: 0 });
   });
 });
 
@@ -1123,6 +1156,7 @@ process.exit(1);
     assert.deepStrictEqual(seen.files, ["hooks/view.test.tsx"]);
     assert.match(seen.source, /test as __kitTest/);
     assert.strictEqual(seen.cwd, seen.copyParent, "the CLI runs in the temporary folder that holds the copy");
+    assert.strictEqual(path.basename(seen.argv[2]), "my mod", "the copy keeps the mod folder's name, which a test may map paths through");
     assert.strictEqual(fs.existsSync(seen.argv[2]), false, "the copy is removed afterwards");
     assert.strictEqual(fs.readFileSync(path.join(mod, "hooks", "view.test.tsx"), "utf8"), original, "the mod's own test is untouched");
     assert.ok(fs.existsSync(path.join(mod, "hooks", "other.test.ts")) && fs.existsSync(path.join(mod, "hooks", "lib", "deep.test.tsx")), "only the copy loses its other tests");

@@ -136,6 +136,36 @@ test("a mod with no tsconfig.json skips types with a reason", () => {
   assert.equal(r.report.mods[0].checks[0].status, "skipped");
 });
 
+test("a mod with no tsconfig.json is type-checked against the bundled types, and its own errors are findings", { skip: !HAS_TSC && "tsc is not on PATH" }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-bundled-"));
+  try {
+    const types = path.join(root, "2.1.341", "h", "plugin-authoring", "types");
+    fs.mkdirSync(types, { recursive: true });
+    fs.writeFileSync(path.join(types, "claude-code.d.ts"), "declare module 'claude-code' { export const version: string }\n");
+    const mod = path.join(root, "my mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(mod, "hooks"));
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "m" }));
+    const src = path.join(mod, "hooks", "register.ts");
+    fs.writeFileSync(src, "import { version } from 'claude-code'\nexport const v: string = version\n");
+    const clean = check(["--only", "types", mod], root).report.mods[0].checks[0];
+    assert.equal(clean.status, "pass", JSON.stringify(clean));
+    assert.equal(clean.types_from, path.join(types, "claude-code.d.ts"));
+    fs.writeFileSync(src, "import { version } from 'claude-code'\nexport const v: number = version\n");
+    const bad = check(["--only", "types", mod], root);
+    assert.equal(bad.status, 1);
+    assert.deepEqual(bad.report.mods[0].checks[0].findings.map((f) => [f.file, f.line, f.rule]), [["hooks/register.ts", 2, "TS2322"]]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("--allow that is not a JSON array is a usage error, not a crash", () => {
+  const file = path.join(NO_BUNDLED, "allow.json");
+  fs.writeFileSync(file, "{}");
+  const r = check(["--allow", file, path.join(FIX, "look-pass")]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--allow takes a JSON array/);
+});
+
 for (const [name, want, status] of [
   ["types-pass", 0, "pass"],
   ["types-fail", 1, "fail"],

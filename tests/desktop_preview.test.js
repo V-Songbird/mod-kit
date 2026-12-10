@@ -608,6 +608,20 @@ describe("hover-card diagnostics", () => {
   });
 });
 
+describe("style literals", () => {
+  // A theme.style over the real app drew its plates while the preview refused every rule: Desktop's parser reads no
+  // color(srgb ...), which Chromium computes for a relative-color token such as fill-ghost-hover.
+  const literalColor = new Function(`${pageBlock(/^function literalColor\([\s\S]*?\n\}\n/m)}\nreturn literalColor`)();
+
+  test("hands Desktop's style parser rgba() for a computed color(srgb ...), and other colors as they are", () => {
+    assert.strictEqual(literalColor("color(srgb 0.113725 0.156863 0.152941 / 0.05)"), "rgba(29, 40, 39, 0.05)");
+    assert.strictEqual(literalColor("color(srgb 1 0.5 0)"), "rgba(255, 128, 0, 1)");
+    assert.strictEqual(literalColor("color(srgb 1.2 -0.1 0.5 / 0.5)"), "rgba(255, 0, 128, 0.5)");
+    assert.strictEqual(literalColor("rgb(221, 232, 229)"), "rgb(221, 232, 229)");
+    assert.strictEqual(literalColor(""), "");
+  });
+});
+
 describe("wire verdict", () => {
   // The page's wire check, run without a browser. The stand-in validator refuses what 18.19841's refuses without a size
   // problem (a div, span or b node) and hands back the tree; the calls it gets are kept.

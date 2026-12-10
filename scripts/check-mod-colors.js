@@ -8,6 +8,10 @@
 // exceptions file lists that file and value with the owner's approval and its date.
 // A value passed by name (a constant holding a key or color) is not followed, so it is never a finding, and its
 // exception is stale only once the file no longer holds the value at all.
+// A theme's colors are raw by nature (makeColors inputs, glass.tint, message colors): in a mod whose source calls
+// theme.set(, a raw literal outside a painting prop is a 'theme-input' finding, listed but not a violation, unless its
+// file also paints a prop by name (color={x}), and a raw value given to a painting prop stays a violation. The
+// generated make-colors.js helper is not read.
 // ThemeKey is read from the engine's own types file, never from a copy kept here: --types, or else the
 // .claude-plugin/types/claude-code/index.d.ts the engine lays in the first mod named that has one.
 // Usage: node scripts/check-mod-colors.js [--types <claude-code.d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...
@@ -50,30 +54,40 @@ function files(d, out = []) {
 
 const findings = []
 const used = new Set()
+const GENERATED = /^\/\/ make-colors\.js: [^\n]*\n\/\/ Generated from the design system's theme code/
+const PAINT_BY_NAME = /(?<![-\w])(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*\{\s*(?!["'`])/
 for (const mod of mods) {
   const root = path.resolve(mod)
-  for (const f of files(root)) {
+  const sources = files(root).map(f => [f, fs.readFileSync(f, 'utf8')]).filter(([, s]) => !GENERATED.test(s))
+  const isTheme = sources.some(([, s]) => /\btheme\.set\s*\(/.test(s))
+  for (const [f, src] of sources) {
     const relf = path.relative(root, f).split(path.sep).join('/')
     const modName = path.basename(root)
-    fs.readFileSync(f, 'utf8').split(/\r?\n/).forEach((line, i) => {
+    // A file that paints a prop by name (color={x}) may paint with any literal it holds, so its literals stay violations.
+    const isInput = isTheme && !PAINT_BY_NAME.test(src)
+    src.split(/\r?\n/).forEach((line, i) => {
       if (/^\s*(\/\/|\*)/.test(line)) return
       const at = { mod: modName, file: relf, line: i + 1 }
+      const inProp = []
       // A painting prop given a literal string.
-      for (const m of line.matchAll(/\b(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*\{?\s*["'`]([^"'`]+)["'`]/g)) {
+      for (const m of line.matchAll(/(?<![-\w])(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*\{?\s*["'`]([^"'`]+)["'`]/g)) {
         const v = m[2]
         if (THEME.has(v)) continue
-        if (/^#|^rgb|^hsl/.test(v)) continue // the literal rule below reports it once
-        const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(v) && e.approvedBy && e.approvedOn)
+        const raw = /^#|^rgb|^hsl/.test(v)
+        if (raw && !isTheme) continue // the literal rule below reports it once
+        const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(raw ? v.replace(/\(.*$/, '') : v) && e.approvedBy && e.approvedOn)
+        if (raw) inProp.push([m.index, m.index + m[0].length])
         if (ex) { used.add(ex); continue }
-        if (CSS_NAMES.has(v.toLowerCase())) findings.push({ ...at, rule: 'raw-color-prop', value: v, status: 'violation' })
+        if (raw || CSS_NAMES.has(v.toLowerCase())) findings.push({ ...at, rule: 'raw-color-prop', value: raw ? v.replace(/\(.*$/, '') : v, status: 'violation' })
         else findings.push({ ...at, rule: 'unknown-theme-key', value: v, status: 'violation' })
       }
       // Raw color literals anywhere in source.
       for (const m of line.matchAll(/["'`](#[0-9a-fA-F]{3,8})["'`]|\b(rgba?|hsla?)\(/g)) {
+        if (inProp.some(([a, b]) => m.index >= a && m.index < b)) continue
         const v = m[1] ?? m[2]
         const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(v))
         if (ex) { used.add(ex); if (ex.approvedBy && ex.approvedOn) continue; findings.push({ ...at, rule: 'raw-color-literal', value: v, status: 'exception-pending-approval', reason: ex.reason }); continue }
-        findings.push({ ...at, rule: 'raw-color-literal', value: v, status: 'violation' })
+        findings.push({ ...at, rule: 'raw-color-literal', value: v, status: isInput ? 'theme-input' : 'violation' })
       }
     })
   }
@@ -84,7 +98,7 @@ const holds = e => { try { const s = fs.readFileSync(path.join(dirOf[e.mod], e.f
 const stale = exceptions.filter(e => !used.has(e) && e.mod in dirOf && !holds(e))
 for (const e of stale) findings.push({ mod: e.mod, file: e.file, line: 0, rule: 'stale-exception', value: (e.values ?? []).join(','), status: 'violation' })
 const count = s => findings.filter(f => f.status === s).length
-const summary = { mods: mods.length, themeKeys: THEME.size, violations: count('violation'), pending: count('exception-pending-approval') }
+const summary = { mods: mods.length, themeKeys: THEME.size, violations: count('violation'), pending: count('exception-pending-approval'), themeInputs: count('theme-input') }
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ summary, findings }, null, 2))
 console.log(JSON.stringify(summary))
 const groups = {}

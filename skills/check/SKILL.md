@@ -3,7 +3,7 @@ name: check
 description: Check a mod folder for what will not load, not draw or not look native, and explain each finding in plain words.
 argument-hint: "[mod folder]"
 disable-model-invocation: true
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *)
 ---
 
 Run, from the current folder:

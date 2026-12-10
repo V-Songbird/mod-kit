@@ -35,7 +35,25 @@ function run(args) {
 test("a mod with theme keys and approved Svg colors passes", () => {
   const r = run(["--exceptions", EXCEPTIONS, path.join(FIX, "pass-mod")]);
   assert.equal(r.status, 0, JSON.stringify(r.report));
-  assert.deepEqual(r.report.summary, { mods: 1, themeKeys: 5, violations: 0, pending: 0 });
+  assert.deepEqual(r.report.summary, { mods: 1, themeKeys: 5, violations: 0, pending: 0, themeInputs: 0 });
+});
+
+test("a theme's raw palette is theme input, the generated make-colors.js is not read, and a raw painted color still fails", () => {
+  const r = run([path.join(FIX, "theme-mod")]);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.report.summary, { mods: 1, themeKeys: 5, violations: 1, pending: 0, themeInputs: 3 });
+  assert.deepEqual(r.report.findings.filter((f) => f.status === "violation").map((f) => `${f.rule}:${f.value}`), ["raw-color-prop:#ff0000"]);
+  assert.ok(r.report.findings.every((f) => f.file === "hooks/register.tsx"));
+});
+
+test("in a theme, a file that paints a prop by name keeps its raw literals as violations, and stop-color is not a prop", () => {
+  const r = run([path.join(FIX, "theme-named-mod")]);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.report.findings.map((f) => `${f.status}:${f.rule}:${f.value}`), [
+    "violation:raw-color-literal:#ff0000",
+    "violation:raw-color-literal:#f4f7f6",
+    "violation:raw-color-literal:#000",
+  ]);
 });
 
 test("raw hex, a CSS color name and an unknown key each fail", () => {

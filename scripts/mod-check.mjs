@@ -5,7 +5,8 @@
 //                              [--types <claude-code.d.ts>] [--exceptions <colors.json>] [--allow <look.json>] <mod dir>...
 //
 // Checks, in order: validate (`claude plugin validate`), test (`claude plugin test`, when hooks/hooks.json exists),
-// colors (scripts/check-mod-colors.js), look (the shape rules a regex can see), types (`tsc` with skipLibCheck off,
+// colors (scripts/check-mod-colors.js, with the mod's engine-laid types, --types, or else the bundled plugin-authoring
+// skill's types, named in `types_from`), look (the shape rules a regex can see), types (`tsc` with skipLibCheck off,
 // when the mod has a tsconfig.json). Each reports pass, fail, skipped (with the reason) or error (with a fix_hint).
 // --json prints { ok, mods: [{ mod, ok, checks: [{ check, status, ms, findings, reason, fix_hint, output }] }] }.
 // Every finding is { file, line, check, rule, value, message, fix }; `rule` is the number of a rule in
@@ -22,6 +23,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CHECKS = ['validate', 'test', 'colors', 'look', 'types']
 
 // ---- look: the rules a regex can see -------------------------------------------------------------------------
+// Words written in capitals wherever they appear: code markers and acronyms, not a label set in capitals.
+const ACRONYMS = new Set('TODO FIXME HACK XXX API CLI CSS CSV DNS GPU CPU HTML HTTP HTTPS JSON JWT MCP PDF RAM SDK SQL SSH SVG TLS URL UTC UUID XML YAML'.split(' '))
 const NATIVE_TITLES = 'Contexto Context Cambios Changes Archivos Files Resultados Results Entorno Environment Uso Usage Memoria Memory Diff Terminal'.split(' ')
 const LOOK = {
   glyph: ['6', 'A block glyph draws a meter Desktop never does', 'Draw the meter as a thin round Box track with a fill child (recipes.md, meters)'],
@@ -123,7 +126,7 @@ function lookFindings(mod, allow = []) {
     for (const { index, text: raw } of uiStrings(src)) {
       const text = drawn(raw)
       if (/[▰▱█▓░]/.test(text)) flag(index, 'glyph', text)
-      const caps = /(?<![\p{L}\d_])\p{Lu}{3,}(?![\p{L}\d_])/u.exec(text)
+      const caps = [...text.matchAll(/(?<![\p{L}\d_])\p{Lu}{3,}(?![\p{L}\d_])/gu)].find((m) => !ACRONYMS.has(m[0]))
       if (caps && !/\d/.test(text)) flag(index, 'caps', caps[0])
     }
     for (const m of src.matchAll(/\$\.ui\.open\(\{[^}]*title:\s*['"]([^'"]+)['"]/g)) if (NATIVE_TITLES.includes(m[1])) flag(m.index, 'title', m[1])
@@ -168,16 +171,26 @@ function claudeCheck(sub, mod, timeout) {
   return r.status === 0 ? { status: 'pass' } : { status: 'fail', output: tail(r.out) }
 }
 
+// A mod in a folder no session has loaded has no engine-laid types. The CLI unpacks its bundled plugin-authoring
+// skill, engine types included, under <temp>/claude/bundled-skills/<version>/<hash>/; take the copy unpacked last,
+// which is the running CLI's, and name it in the report. MOD_KIT_BUNDLED_SKILLS names another root.
+function bundledTypes() {
+  const root = process.env.MOD_KIT_BUNDLED_SKILLS ?? path.join(os.tmpdir(), 'claude', 'bundled-skills')
+  const ls = (d) => { try { return fs.readdirSync(d).map((e) => path.join(d, e)) } catch { return [] } }
+  return ls(root).flatMap(ls).map((h) => path.join(h, 'plugin-authoring', 'types', 'claude-code.d.ts'))
+    .filter((p) => fs.existsSync(p)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
+}
+
 function colorsCheck(mod, opts) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-check-'))
   try {
     const out = path.join(tmp, 'colors.json')
     const args = [path.join(HERE, 'check-mod-colors.js'), ...(opts.types ? ['--types', opts.types] : []), ...(opts.exceptions ? ['--exceptions', opts.exceptions] : []), '--json', out, mod]
     const r = run(process.execPath, args, { shell: false, timeout: opts.timeout })
-    if (r.status === 2) return { status: 'error', reason: tail(r.out, 3), fix_hint: 'Open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/, or pass --types <claude-code.d.ts>' }
-    const { findings } = JSON.parse(fs.readFileSync(out, 'utf8'))
-    const rows = findings.map((f) => ({ file: f.file, line: f.line, check: 'colors', rule: '1', value: f.value, message: `${f.rule}${f.status === 'violation' ? '' : ` (${f.status})`}`, fix: f.rule === 'stale-exception' ? 'Remove the exception the source no longer needs' : 'Paint with a ThemeKey; a raw value needs an approved entry in --exceptions' }))
-    return { status: rows.length ? 'fail' : 'pass', findings: rows }
+    if (r.status === 2) return { status: 'error', reason: tail(r.out, 3), fix_hint: 'Pass --types with the claude-code.d.ts in the types/ folder of the bundled plugin-authoring skill, or open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/' }
+    const { findings, summary } = JSON.parse(fs.readFileSync(out, 'utf8'))
+    const rows = findings.filter((f) => f.status !== 'theme-input').map((f) => ({ file: f.file, line: f.line, check: 'colors', rule: '1', value: f.value, message: `${f.rule}${f.status === 'violation' ? '' : ` (${f.status})`}`, fix: f.rule === 'stale-exception' ? 'Remove the exception the source no longer needs' : 'Paint with a ThemeKey; a raw value needs an approved entry in --exceptions' }))
+    return { status: rows.length ? 'fail' : 'pass', findings: rows, ...(summary.themeInputs && { theme_inputs: summary.themeInputs }), ...(opts.bundledTypes && { types_from: opts.bundledTypes }) }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 }
 
@@ -228,6 +241,7 @@ function main(argv) {
   // One mod's engine-laid types serve every mod named, since ThemeKey is the engine's, not the mod's.
   opts.types ??= opts.mods.map((m) => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find((p) => fs.existsSync(p))
   const wanted = CHECKS.filter((c) => opts.only.includes(c) && !opts.skip.includes(c))
+  if (!opts.types && wanted.includes('colors')) opts.types = opts.bundledTypes = bundledTypes()
   const report = { ok: true, mods: [] }
   for (const mod of opts.mods) {
     const checks = []

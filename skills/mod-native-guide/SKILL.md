@@ -1,7 +1,7 @@
 ---
 name: mod-native-guide
 description: Measured design rules for Claude Code mods, so what a mod draws looks native on Desktop and in the terminal, plus what Anthropic's mods pages say that the bundled plugin-authoring skill does not. Use when you design, build, restyle, audit or maintain anything a mod draws (ui.render trees for the band, a Pane, the footer chip, transcript rows, status lines, toasts, a theme's colors, backdrop, sound or style), choose its colors, spacing, type or wording, troubleshoot a mod that does not load or draw, or check whether a documented promise holds on screen. Not for the hook API itself, which the bundled plugin-authoring skill covers; this skill points to it.
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *)
 ---
 
 # Mod native guide
@@ -17,7 +17,7 @@ Reference pages: `${CLAUDE_SKILL_DIR}/references/`.
 node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" --json <mod dir>...
 ```
 
-Runs `claude plugin validate`, `claude plugin test` (when `hooks/hooks.json` exists), the theme-color check (rule 1), the look check (rules 2, 3, 4, 6, 9, 14, 15, 17 and the site table) and `tsc` with `skipLibCheck` off (when the mod has a `tsconfig.json`). Each check reports `pass`, `fail`, `skipped` with a reason, or `error` with a `fix_hint`; each finding carries `file`, `line`, `rule`, `value`, `message` and `fix`. Exit 0 nothing failed, 1 a finding, 2 a check could not run. Narrow with `--only` / `--skip validate,test,colors,look,types`; approved raw colors go in `--exceptions <json>` (its `{exceptions: [...]}` form or the same flat `{file, value, reason, by, approved}` list `--allow` takes), approved look values in `--allow <json>`; `--timeout <s>` (default 300) bounds each spawned tool. It reads source only: it never proves a look.
+Runs `claude plugin validate`, `claude plugin test` (when `hooks/hooks.json` exists), the theme-color check (rule 1), the look check (rules 2, 3, 4, 6, 9, 14, 15, 17 and the site table) and `tsc` with `skipLibCheck` off (when the mod has a `tsconfig.json`). Each check reports `pass`, `fail`, `skipped` with a reason, or `error` with a `fix_hint`; each finding carries `file`, `line`, `rule`, `value`, `message` and `fix`. In a theme, `colors` counts the palette's own raw colors as `theme_inputs`, not findings. Exit 0 nothing failed, 1 a finding, 2 a check could not run. Narrow with `--only` / `--skip validate,test,colors,look,types`; approved raw colors go in `--exceptions <json>` (its `{exceptions: [...]}` form or the same flat `{file, value, reason, by, approved}` list `--allow` takes), approved look values in `--allow <json>`; `--timeout <s>` (default 300) bounds each spawned tool. It reads source only: it never proves a look.
 
 ## Workflow
 

@@ -66,7 +66,7 @@ Details per site, both surfaces: `desktop-sites.md`, `terminal.md`.
 
 ## Rules that decide most reviews
 
-1. **Theme keys, not hex.** Each hex needs a reason per value and an entry in your project's list of approved exceptions. On Desktop a key follows light and dark; a hex cannot, since the render event carries no theme.
+1. **Theme keys, not hex.** Each hex needs a reason per value and an entry in your project's list of approved exceptions. On Desktop a key follows light and dark; a hex cannot, since the render event carries no theme. A theme is the exception by nature: its `makeColors` inputs, message colors and `glass.tint` are raw (`themes.md`). In a mod that calls `theme.set(`, the color check lists those as `theme-input` without failing, unless their file also paints a prop by name (`color={x}`); it still fails a raw color given to a painting prop such as `color` or `backgroundColor`, and skips the generated `make-colors.js`.
 2. **Steps, not numbers, for vertical space.** `xs sm md lg xl` on the parent's `gap` or the block's margin. A number is half a line on Desktop and a whole row in the terminal.
 3. **Give every row of Buttons an explicit `columnGap`** (and `rowGap="xs"` when it wraps). The types promise an automatic gap; Desktop draws 0 px and the Buttons touch (HARNESS, CODE, OBS).
 4. **A Button's state lives in its text and `dimColor`**, never in a child Text's ink: Desktop ignores it on a labelled Button (OBS).
@@ -74,7 +74,7 @@ Details per site, both surfaces: `desktop-sites.md`, `terminal.md`.
 6. **Meters are Boxes**: a thin round track with a fill child, never block glyphs, never `Progress`. Desktop draws `Progress` as a square bar in text ink that no native meter looks like (CODE, HARNESS).
 7. **Tooltips are hover cards**: a visible keyed Box with an absolute `display="none"` Box inside and `hover={{ display: 'flex' }}`. On the band and the rail the host lifts and restyles the card, so write plain `Text` in it. In a dock pane the card draws as written and needs a border, a solid `backgroundColor` and keyed rows (OBS 5.11492; `recipes.md` recipe 5). No hover `scope`.
 8. **One line, ends in "…"**: `wrap="truncate-end"` inside `<Box flexGrow={1} minWidth={0}>`. On Desktop let rows wrap with `flexWrap`; tier by column count only in the terminal.
-9. **Sentence case, the host's type roles**: `size="footnote"` for secondary lines, `caption` for hints, `weight="medium"` for the selected thing. Never `bold` caps labels.
+9. **Sentence case, the host's type roles**: `size="footnote"` for secondary lines, `caption` for hints, `weight="medium"` for the selected thing. Never `bold` caps labels. Code markers and acronyms such as TODO or JSON stay in capitals; the look check knows a short list of them.
 10. **Mute with `dimColor`** (band and transcript) or `color="subtle"` (inside a pane). On Desktop both draw the same ink today (HARNESS); they differ in the terminal, so keep the distinction.
 11. **Every state draws**: a meter at 0 or 100%, an empty list line, a reading line, an error line with a Refresh.
 12. **No silent state change, no chat spam**: a press shows its effect in the control, plus a toast when the effect is elsewhere.

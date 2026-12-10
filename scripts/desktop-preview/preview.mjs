@@ -6,7 +6,7 @@
 //
 // usage: node preview.mjs [--plugin <mod dir> [--cwd <dir>] [--pane <id>] [--props <json|file>]
 //                          [--press <key>]... [--input <key=text>]... [--submit <key[=text]>]...
-//                          [--select <key=val>]... [--pointer <x,y>]... [--step-frames] [--no-shader]]
+//                          [--select <key=val>]... [--pointer <x,y>]... [--step-frames] [--no-shader] [--settle <ms>]]
 //                         [--tree <tree.json>] [--site pane|rail|band|footer|message|tool|theme]
 //                         [--site transcript (--rows <rows.json> | --from-jsonl <session.jsonl> [--last <n>])]
 //                         [--theme <theme.json>] [--settings user]
@@ -294,8 +294,9 @@ export function rowState(row, answer) {
  * each (Desktop's withhold timer, 5 s on 18.19841), and returns instead of a site's tree each row's answer as read under
  * `rows`, for the page to settle after its wire check, and each row's settled state under `live.rows`.
  */
-export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000, rows = null, rowTimeoutMs = 5000 }) {
+export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000, rows = null, rowTimeoutMs = 5000, settleMs = 3000 }) {
   if (rows) timeoutMs += rows.filter((r) => r.kind === 'ask').length * rowTimeoutMs
+  timeoutMs += settleMs * (1 + actions.length)
   const manifest = path.join(pluginDir, '.claude-plugin', 'plugin.json')
   if (!fs.existsSync(manifest)) throw new Error(`--plugin needs a plugin folder with .claude-plugin/plugin.json: ${pluginDir}`)
   const name = JSON.parse(fs.readFileSync(manifest, 'utf8')).name
@@ -451,7 +452,23 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       }
     }
     const snapshots = []
-    let state = await probeSites(site)
+    // A mod that loads its data after the first draw (a scan, a fetch) draws a loading state first: ask again every
+    // 250 ms until the tree has not changed for 500 ms, or settleMs has passed. Press handles are left out of the compare.
+    const settled = { waitedMs: 0, redraws: 0 }
+    const treeKey = (st) => JSON.stringify(st.picked?.tree ?? null, (k, v) => (k === 'press' ? undefined : v))
+    const settle = async (st) => {
+      if (!settleMs || st.picked?.site === 'theme' || !st.picked?.tree) return st
+      const start = Date.now()
+      let key = treeKey(st), quiet = start
+      while (Date.now() - start < settleMs && Date.now() - quiet < 500) {
+        await new Promise((ok) => setTimeout(ok, 250))
+        const next = await probeSites(site)
+        if (treeKey(next) !== key) { st = next; key = treeKey(next); quiet = Date.now(); settled.redraws++ }
+      }
+      settled.waitedMs += Date.now() - start
+      return st
+    }
+    let state = await settle(await probeSites(site))
     let thState = await readThemeState()
     if (stepFrames && actions.length) snapshots.push({ t: 0, tree: state.picked?.tree ?? null, theme: thState.theme })
     for (let idx = 0; idx < actions.length; idx++) {
@@ -480,7 +497,7 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
           effects.actions.push({ kind: 'select', key: act.key, value: act.value, handled: r.handled })
         }
       }
-      state = await probeSites(site)
+      state = await settle(await probeSites(site))
       thState = await readThemeState()
       if (stepFrames) snapshots.push({ t: (idx + 1) * 500, tree: state.picked?.tree ?? null, theme: thState.theme })
     }
@@ -491,7 +508,7 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       frames: stepFrames && snapshots.length ? resolveTimeline({ site: finalSite, frames: snapshots }) : null,
       live: {
         cli, plugin: name, site: finalSite, hooked: state.picked?.hooked ?? false, drawnBy: state.picked?.drawn_by ?? [],
-        panes: state.panes, shownPaneId: state.shownId, ...effects,
+        panes: state.panes, shownPaneId: state.shownId, settle: settled, ...effects,
       },
     }
   } finally {
@@ -893,7 +910,6 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     mod = up
   }
   const source = instrumentTest(fs.readFileSync(file, 'utf8'))
-  const name = JSON.parse(fs.readFileSync(path.join(mod, '.claude-plugin', 'plugin.json'), 'utf8')).name ?? 'mod'
   const [cmd, ...pre] = command
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
   const work = tempDir('mod-kit-preview-run-')
@@ -912,7 +928,8 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   }
   for (const s of signals) process.on(s, onSignal)
   try {
-    const copy = path.join(work, String(name).replace(/[^\w-]/g, '_'))
+    // The copy keeps the mod folder's own name, since a test may map the engine's absolute paths through it.
+    const copy = path.join(work, path.basename(mod))
     fs.cpSync(mod, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
     const rel = path.relative(mod, file)
     for (const f of fs.readdirSync(copy, { recursive: true })) if (/\.test\.tsx?$/.test(f) && f !== rel) fs.rmSync(path.join(copy, f), { force: true })
@@ -1048,9 +1065,10 @@ async function main(argv) {
   if (has('test')) {
     if (!testFile) throw new Error('--test needs a *.test.ts or *.test.tsx file')
     if (!arg('shots')) throw new Error('--test needs --shots <dir>: it saves a PNG and a report per tree, and a contact sheet')
-    const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure', 'rows', 'from-jsonl', 'last'].find(has)
+    const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'settle', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure', 'rows', 'from-jsonl', 'last'].find(has)
     if (no) throw new Error(`--test takes no --${no}: the test decides each tree and its site`)
   }
+  if (has('settle') && !(/^\d+$/.test(arg('settle', '')) && arg('plugin'))) throw new Error('--settle takes whole milliseconds (0 turns it off) and needs --plugin')
   // --site transcript: its flags and its rows are checked before any Desktop lookup.
   let rows = null
   if (arg('site') === 'transcript') {
@@ -1109,6 +1127,7 @@ async function main(argv) {
       stepFrames,
       stageSize: { width: w, height: h },
       rows,
+      ...(arg('settle') !== undefined && { settleMs: Number(arg('settle')) }),
     })
     input.site = live.site
     if (rows) {
@@ -1121,7 +1140,7 @@ async function main(argv) {
     input.wireSource = 'cli'
     if (live.frames) input.frames = live.frames
     else if (arg('times')) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: arg('times').split(',').map((s) => ({ t: Number(s) })) })
-    console.log(`plugin ${live.plugin} (${live.cli}): site ${live.site}, hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}`)
+    console.log(`plugin ${live.plugin} (${live.cli}): site ${live.site}, hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}${live.live.settle?.redraws ? `, settled after ${live.live.settle.waitedMs} ms (${live.live.settle.redraws} redraw${live.live.settle.redraws > 1 ? 's' : ''})` : ''}`)
     if (live.shader && !has('no-shader') && !input.frames && found.shader) {
       const measure = arg('measure') ? parseMeasure(arg('measure')) : null
       if (measure && !found.shader.metrics) throw new Error(found.shader.metricsMissing)

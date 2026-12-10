@@ -3,8 +3,10 @@
 // Tests for scripts/mod-check.mjs on tests/fixtures/mod-check/ and tests/fixtures/mod-colors/. They run only the
 // checks that need no Claude Code (colors, look, and types when `tsc` is on PATH), and assert each exit code and finding.
 
-const { test } = require("node:test");
+const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
@@ -13,8 +15,12 @@ const FIX = path.join(__dirname, "fixtures", "mod-check");
 const COLORS = path.join(__dirname, "fixtures", "mod-colors");
 const HAS_TSC = spawnSync("tsc", ["--version"], { shell: true }).status === 0;
 
-function check(args) {
-  const r = spawnSync(process.execPath, [SCRIPT, "--json", ...args], { encoding: "utf8" });
+// No bundled skills unless a test names a root: the machine's own would change what colors finds.
+const NO_BUNDLED = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-bundled-"));
+after(() => fs.rmSync(NO_BUNDLED, { recursive: true, force: true }));
+
+function check(args, bundled = NO_BUNDLED) {
+  const r = spawnSync(process.execPath, [SCRIPT, "--json", ...args], { encoding: "utf8", env: { ...process.env, MOD_KIT_BUNDLED_SKILLS: bundled } });
   let report = null;
   try { report = JSON.parse(r.stdout); } catch {}
   return { status: r.status, report, stderr: r.stderr };
@@ -97,6 +103,25 @@ test("colors with no engine types is an error with a fix hint, exit 2", () => {
   const c = r.report.mods[0].checks[0];
   assert.equal(c.status, "error");
   assert.match(c.fix_hint, /--types/);
+});
+
+test("colors with no engine types takes the bundled plugin-authoring types unpacked last, and names them", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-bundled-"));
+  try {
+    const put = (version, hash, mtime) => {
+      const dir = path.join(root, version, hash, "plugin-authoring", "types");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(path.join(COLORS, "types.d.ts"), path.join(dir, "claude-code.d.ts"));
+      fs.utimesSync(path.join(dir, "claude-code.d.ts"), mtime, mtime);
+      return path.join(dir, "claude-code.d.ts");
+    };
+    put("2.1.300", "old", new Date("2026-01-01"));
+    const newest = put("2.1.341", "new", new Date("2026-12-01"));
+    const r = check(["--only", "colors", path.join(FIX, "look-pass")], root);
+    const c = r.report.mods[0].checks[0];
+    assert.equal(c.status, "pass", JSON.stringify(c));
+    assert.equal(c.types_from, newest);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test("a folder that is not a plugin, an unknown check and no mod are usage errors", () => {

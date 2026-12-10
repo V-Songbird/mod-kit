@@ -67,14 +67,16 @@ function styleCopy(v1, firstJs) {
 /**
  * Optional wire-tree validator chunk: Desktop's exact ui_render schema, bounds check and per-node degradation.
  * Its parseRender({tree, props, rewritten, hooked}) returns the parsed render or null. Older builds test the tree
- * inline; 18.19841 binds it to a local first, then runs the schema's safeParse. `wireMissing` says why it is absent.
+ * inline; 18.19841 binds it to a local first, then runs the schema's safeParse; 18.57950 adds a second parameter,
+ * `(e,t=!1)`, and sets a flag from it before the safeParse (it lets an Input be secret; every Desktop caller passes
+ * false or nothing, as the preview does). `wireMissing` says why it is absent.
  */
 function wireCopy(v1, firstJs) {
   const wireFile = firstJs('pressableLinks', 'client_modules', '262144')
   if (!wireFile) return { wire: null, wireMissing: 'no chunk holds "pressableLinks", "client_modules" and "262144"' }
   const src = read(path.join(v1, wireFile))
   const tree = 'typeof e=="object"&&e&&"tree"in e\\?e\\.tree:void 0'
-  const found = opt(wireFile, src, `function (${ID})\\(e\\)\\{(?:if\\(!${ID}\\(${tree}\\)\\)return null|let ${ID}=${tree};if\\([^;]*\\)return null;let ${ID}=${ID}\\.safeParse\\(e\\))`, ['parseRender'])
+  const found = opt(wireFile, src, `function (${ID})\\(e(?:,${ID}=!1)?\\)\\{(?:if\\(!${ID}\\(${tree}\\)\\)return null|let ${ID}=${tree};if\\([^;]*\\)return null;(?:${ID}\\.${ID}=${ID};)?let ${ID}=${ID}\\.safeParse\\(e\\))`, ['parseRender'])
   if (!found.parseRender) return { wire: null, wireMissing: `anchor "parseRender" not found in ${wireFile}` }
   fs.writeFileSync(path.join(v1, '__preview-wire.js'), `${src}\nexport{${found.parseRender.value} as __parseRender};\n`)
   return { wire: { wireFile, patched: '/assets/v1/__preview-wire.js', parseRender: found.parseRender.value }, wireMissing: null }

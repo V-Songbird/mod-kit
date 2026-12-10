@@ -172,7 +172,7 @@ describe("locator", () => {
   });
 
   // Desktop 18.19841 binds the tree to a local before its checks, then runs the schema's safeParse.
-  test("finds the Desktop 18.19841 wire validator, and names why wire validation is unavailable", async () => {
+  test("finds the Desktop 18.19841 and 18.57950 wire validators, and names why wire validation is unavailable", async () => {
     const { locate } = await load("locate.mjs");
     const bundle = fakeBundle({ layout: "18.19841" });
     const wire = path.join(bundle, "assets", "v1", "wire.js");
@@ -181,6 +181,9 @@ describe("locator", () => {
     const r = locate(bundle);
     assert.deepStrictEqual([r.wire, r.wireMissing], [{ wireFile: "wire.js", patched: "/assets/v1/__preview-wire.js", parseRender: "Pt" }, null]);
     assert.match(fs.readFileSync(path.join(bundle, "assets", "v1", "__preview-wire.js"), "utf8"), /\nexport\{Pt as __parseRender\};\n$/);
+    // Desktop 18.57950 takes a second, defaulted parameter and sets a flag from it before the safeParse.
+    fs.writeFileSync(wire, `${head}function DW(e,t=!1){let n=typeof e=="object"&&e&&"tree"in e?e.tree:void 0;if(!lS(n)||no(n))return null;YV.isMet=t;let r=g3.safeParse(e);if(YV.isMet=!1,!r.success)return null;return r.data}`);
+    assert.strictEqual(locate(bundle).wire?.parseRender, "DW");
     fs.writeFileSync(wire, `${head}function Pt(e){return e}`);
     const noAnchor = locate(bundle);
     assert.deepStrictEqual([noAnchor.wire, noAnchor.wireMissing], [null, 'anchor "parseRender" not found in wire.js']);

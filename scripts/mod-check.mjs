@@ -10,7 +10,9 @@
 // through the mod's tsconfig.json, or else the engine-laid or bundled types). Each reports pass, fail, skipped (with the reason) or error (with a fix_hint).
 // --json prints { ok, mods: [{ mod, ok, checks: [{ check, status, ms, findings, reason, fix_hint, output }] }] }.
 // Every finding is { file, line, check, rule, value, message, fix }; `rule` is the number of a rule in
-// skills/mod-native-guide/references/builds-and-rules.md ("Rules that decide most reviews"), or `sites` for its site table.
+// skills/mod-native-guide/references/builds-and-rules.md ("Rules that decide most reviews"), `sites` for its site table,
+// a TS code for types, or `validate` for an error `claude plugin validate` printed, whose `file` is the file or
+// plugin.json field the CLI named.
 // Exit 0: nothing failed. 1: a check failed. 2: bad arguments, or a check could not run (see its fix_hint).
 // Source checks never prove a look: Desktop light, Desktop dark and terminal screenshots do.
 import fs from 'node:fs'
@@ -168,7 +170,26 @@ function claudeCheck(sub, mod, timeout) {
   const r = run('claude', ['plugin', sub, mod], { timeout })
   if (missing(r)) return { status: 'error', reason: '`claude` is not on PATH', fix_hint: 'Install Claude Code, or pass --skip validate,test' }
   if (r.error) return { status: 'error', reason: String(r.error.message), fix_hint: 'Raise --timeout' }
-  return r.status === 0 ? { status: 'pass' } : { status: 'fail', output: tail(r.out) }
+  if (r.status === 0) return { status: 'pass' }
+  const findings = sub === 'validate' ? validateFindings(r.out, mod) : []
+  return { status: 'fail', ...(findings.length && { findings }), output: tail(r.out) }
+}
+
+// `validate` prints its errors first ("✘ Found N error(s):", then "  ❯ <file or field>: [line N: ]<message>", each
+// optionally followed by a deeper "Fix:" line) and its warnings and plugin-directory checks after, so the tail hides them.
+function validateFindings(out, mod) {
+  const rows = []
+  let inBlock = false
+  for (const l of out.split(/\r?\n/)) {
+    if (/Found \d+ errors?:\s*$/.test(l)) { inBlock = true; continue }
+    if (!inBlock || !l.trim()) continue
+    if (!/^\s/.test(l)) { inBlock = false; continue }
+    const fix = l.match(/^\s+Fix:\s*(.*)$/)
+    if (fix && rows.length) { rows.at(-1).fix = fix[1]; continue }
+    const m = l.match(/^\s+❯\s*(?:(.*?):\s+)?(?:line (\d+):\s*)?(.*)$/)
+    if (m) rows.push({ file: m[1] ?? '', line: Number(m[2] ?? 0), check: 'validate', rule: 'validate', value: m[1] ?? '', message: m[3], fix: `Run \`claude plugin validate ${mod}\` for the full output` })
+  }
+  return rows
 }
 
 // A mod in a folder no session has loaded has no engine-laid types. The CLI unpacks its bundled plugin-authoring

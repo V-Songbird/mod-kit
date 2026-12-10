@@ -1,7 +1,8 @@
 "use strict";
 
 // Tests for scripts/mod-check.mjs on tests/fixtures/mod-check/ and tests/fixtures/mod-colors/. They run only the
-// checks that need no Claude Code (colors, look, and types when `tsc` is on PATH), and assert each exit code and finding.
+// checks that need no Claude Code (colors, look, and types when `tsc` is on PATH), and validate when `claude` is on
+// PATH, and assert each exit code and finding.
 
 const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -14,6 +15,7 @@ const SCRIPT = path.join(__dirname, "..", "scripts", "mod-check.mjs");
 const FIX = path.join(__dirname, "fixtures", "mod-check");
 const COLORS = path.join(__dirname, "fixtures", "mod-colors");
 const HAS_TSC = spawnSync("tsc", ["--version"], { shell: true }).status === 0;
+const HAS_CLAUDE = spawnSync("claude", ["--version"], { shell: true }).status === 0;
 
 // No bundled skills unless a test names a root: the machine's own would change what colors finds.
 const NO_BUNDLED = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-bundled-"));
@@ -156,6 +158,21 @@ test("a mod with no tsconfig.json is type-checked against the bundled types, and
     assert.equal(bad.status, 1);
     assert.deepEqual(bad.report.mods[0].checks[0].findings.map((f) => [f.file, f.line, f.rule]), [["hooks/register.ts", 2, "TS2322"]]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a validate error printed ahead of the warnings is a finding, not lost above the tail", { skip: !HAS_CLAUDE && "claude is not on PATH" }, () => {
+  const r = check(["--only", "validate", path.join(FIX, "validate-import-fail")]);
+  assert.equal(r.status, 1, JSON.stringify(r.report));
+  const c = r.report.mods[0].checks[0];
+  assert.equal(c.status, "fail");
+  assert.equal(c.findings.length, 1, JSON.stringify(c.findings));
+  const [f] = c.findings;
+  assert.equal(f.file, "types");
+  assert.equal(f.line, 1);
+  assert.equal(f.check, "validate");
+  assert.match(f.message, /import/);
+  assert.ok(f.rule && f.value && f.fix, JSON.stringify(f));
+  assert.ok(c.output, "the tail stays in output");
 });
 
 test("--allow that is not a JSON array is a usage error, not a crash", () => {

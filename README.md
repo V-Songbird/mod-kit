@@ -106,7 +106,7 @@ You can. Claude Code ships a short guide to the mod API, and Claude can write a 
 We asked Claude for the same mods again and again, half the time with Mod Kit and half without, and never told it Mod Kit was there. After each batch we fixed what it showed and ran it again; the third batch had 24 sessions, with a fourth mod the guide was not written against:
 
 - **With Mod Kit, Claude checked its own work every time.** It ran the checks and looked at its own picture of the mod in light and dark in every session. Without Mod Kit it never did.
-- **The mods looked more native, except themes.** In two blind reviews of the third batch, bands and panes made with Mod Kit scored about a point higher out of 5 (3.7 against 2.7, and 3.9 against 2.5). Themes went the other way this time (3.5 against 4.8), after Mod Kit's themes had scored higher in the first two batches.
+- **The mods looked more native, except themes.** In two blind reviews of the third batch, bands and panes made with Mod Kit scored about a point higher out of 5 (3.7 against 2.7, and 3.9 against 2.5). Themes went the other way this time (3.5 against 4.8), after Mod Kit's themes had scored higher in the first two batches; a second look showed the reviewer's verdict on themes turns over from one review to the next, so no theme figure here settles which looks more native.
 - **Fewer visible defects.** A second, deterministic judge (Gemini) found a likely defect in 2 of 12 mods made without Mod Kit (an orange count on two bands), and in none made with it.
 - **It no longer costs more.** The second batch cost 60% more with Mod Kit. With one short start page per kind of mod, the third cost 9% less; themes alone still cost more.
 

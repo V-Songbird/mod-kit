@@ -30,7 +30,7 @@ skills/
 │   └── SKILL.md        # /mod-kit:check, user-only: runs mod-check.mjs and explains the report
 └── mod-native-guide/
     ├── SKILL.md        # compact router index, one-call check, workflow and reference map
-    └── references/     # 24 detail pages the skill opens on demand, two of them start pages per site
+    └── references/     # 25 detail pages the skill opens on demand, three of them start pages per site
 scripts/
 ├── check-mod-colors.js # checks that mod JSX modules paint with ThemeKeys rather than raw colors
 ├── mod-check.mjs       # every source check of a mod in one call: validate, test, colors, look, types; --json

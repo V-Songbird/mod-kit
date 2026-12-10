@@ -19,7 +19,7 @@ Reference pages: `${CLAUDE_SKILL_DIR}/references/`.
    |---|---|
    | a band above the prompt (`AbovePrompt`) | [references/start-band.md](references/start-band.md) |
    | a pane beside the chat (`Pane`, `$.ui.open`) | [references/start-pane.md](references/start-pane.md) |
-   | a theme (`$.theme.set`: colors, backdrop, style, sound) | [references/themes.md](references/themes.md), with `look.md` of `plugin-authoring` |
+   | a theme (`$.theme.set`: colors, backdrop, style) | [references/start-theme.md](references/start-theme.md), after `look.md` of `plugin-authoring`; [references/themes.md](references/themes.md) only for a `Shader`, sound or a scene rebuilt from the session |
    | any other site (footer chip, status, toast, transcript row) | [references/builds-and-rules.md](references/builds-and-rules.md), then the recipe it names |
 
 2. **Write the mod and its tests** against the bundled `plugin-authoring` types, with a `README.md` of at least 40 words in the mod folder and a `license` in `plugin.json` (or a `LICENSE` file): in a Git repository `claude plugin validate` fails without them (`README_TRIVIAL`, `LICENSE_MISSING`, CLI 2.1.341). A missing icon is only a warning.
@@ -50,6 +50,7 @@ Starts the mod in a local `claude -p` with no model turn (0 tokens), draws the s
 |---|---|
 | `references/start-band.md` | building a band: the one page a standard band needs |
 | `references/start-pane.md` | building a dock pane: the one page a standard pane needs |
+| `references/start-theme.md` | building a theme of colors and a backdrop: the one page beyond `look.md` it needs |
 | `references/builds-and-rules.md` | starting any build or review: measured builds, labels, 22 rules, quick tables, theme summary |
 | `references/desktop-preview.md` | running `scripts/desktop-preview/preview.mjs`, `preview-<mode>.json` diagnostics, or `--test` triggers |
 | `references/verification-and-probe.md` | running `mod-check.mjs` or its parts (`validate`/`test`/`tsc`/`check-mod-colors.js`), `mod-drift.mjs`, `scripts/probe/`, or live screenshots |

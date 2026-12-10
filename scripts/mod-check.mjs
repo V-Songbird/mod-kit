@@ -7,7 +7,7 @@
 // Checks, in order: validate (`claude plugin validate`), test (`claude plugin test`, when hooks/hooks.json exists),
 // colors (scripts/check-mod-colors.js, with the mod's engine-laid types, --types, or else the bundled plugin-authoring
 // skill's types, named in `types_from`), look (the shape rules a regex can see), types (`tsc` with skipLibCheck off,
-// when the mod has a tsconfig.json). Each reports pass, fail, skipped (with the reason) or error (with a fix_hint).
+// through the mod's tsconfig.json, or else the engine-laid or bundled types). Each reports pass, fail, skipped (with the reason) or error (with a fix_hint).
 // --json prints { ok, mods: [{ mod, ok, checks: [{ check, status, ms, findings, reason, fix_hint, output }] }] }.
 // Every finding is { file, line, check, rule, value, message, fix }; `rule` is the number of a rule in
 // skills/mod-native-guide/references/builds-and-rules.md ("Rules that decide most reviews"), or `sites` for its site table.
@@ -194,16 +194,33 @@ function colorsCheck(mod, opts) {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 }
 
-function typesCheck(mod, timeout) {
-  if (!fs.existsSync(path.join(mod, 'tsconfig.json'))) return { status: 'skipped', reason: 'no tsconfig.json', fix_hint: 'Add tsconfig.json: { "extends": "./.claude-plugin/types/tsconfig.json", "compilerOptions": { "noEmit": true } }' }
-  const r = run('tsc', ['-p', mod, '--skipLibCheck', 'false', '--noEmit', '--pretty', 'false'], { timeout, shell: true })
+// With no tsconfig.json of its own, a mod is checked through a temporary one: the engine-laid config when the mod has
+// one, or else the bundled plugin-authoring types over hooks/, types/ and tests/, named in `types_from`.
+function typesCheck(mod, opts) {
+  if (fs.existsSync(path.join(mod, 'tsconfig.json'))) return tscCheck(mod, mod, opts.timeout)
+  const laid = path.join(mod, '.claude-plugin', 'types', 'tsconfig.json')
+  const bundled = fs.existsSync(laid) ? undefined : (opts.bundledTypes ?? bundledTypes())
+  if (!fs.existsSync(laid) && !bundled) return { status: 'skipped', reason: 'no tsconfig.json and no engine types', fix_hint: 'Add tsconfig.json: { "extends": "./.claude-plugin/types/tsconfig.json", "compilerOptions": { "noEmit": true } }, and open a Claude Code session with the mod loaded once so the engine lays its types' }
+  const slash = (p) => path.resolve(p).split(path.sep).join('/')
+  const config = bundled
+    ? { compilerOptions: { target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', strict: true, noUncheckedIndexedAccess: true, jsx: 'react', jsxFactory: 'h', jsxFragmentFactory: 'Fragment', types: [] }, files: [slash(bundled)], include: ['hooks', 'types', 'tests'].map((d) => `${slash(mod)}/${d}`) }
+    : { extends: slash(laid) }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-check-types-'))
+  try {
+    fs.writeFileSync(path.join(tmp, 'tsconfig.json'), JSON.stringify(config))
+    return { ...tscCheck(tmp, mod, opts.timeout), ...(bundled && { types_from: bundled }) }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+}
+
+function tscCheck(project, mod, timeout) {
+  const r = run('tsc', ['-p', project, '--skipLibCheck', 'false', '--noEmit', '--pretty', 'false'], { timeout, shell: true })
   if (missing(r)) return { status: 'error', reason: '`tsc` is not on PATH', fix_hint: 'npm install -g typescript, or pass --skip types' }
   const global = r.out.match(/^error TS\d+: .*$/gm)
   if (global) return { status: 'error', reason: global.join('\n'), fix_hint: 'Open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/' }
   const errors = [...r.out.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+): (.*)$/gm)]
   // Errors in the engine-laid .claude-plugin/types/ are not the mod's to fix.
   const own = errors.map(([, f, line, code, msg]) => ({ file: path.relative(mod, path.resolve(f)).split(path.sep).join('/'), line: Number(line), check: 'types', rule: code, value: code, message: msg, fix: 'Fix the type error' }))
-    .filter((f) => !f.file.includes('.claude-plugin/types/'))
+    .filter((f) => !f.file.includes('.claude-plugin/types/') && !f.file.startsWith('../'))
   if (r.status !== 0 && own.length === 0) {
     const syntax = errors.some((e) => /^TS1\d{3}$/.test(e[3]))
     return { status: 'error', reason: syntax ? 'a syntax error in the engine types stopped tsc, so the mod was not checked' : 'the mod was checked and is clean, but the engine types are broken', fix_hint: 'Update Claude Code and reopen a session with the mod so it lays its types again', output: tail(r.out) }
@@ -235,6 +252,7 @@ function main(argv) {
   let allow = []
   if (opts.allowFile) {
     allow = JSON.parse(fs.readFileSync(opts.allowFile, 'utf8'))
+    if (!Array.isArray(allow)) return usage(`--allow takes a JSON array of { file, value, reason, by, approved }, not ${typeof allow}`)
     const wrong = allow.find((a) => !a.file || !a.value || !a.reason || !a.by || !/^\d{4}-\d{2}-\d{2}$/.test(a.approved ?? ''))
     if (wrong) return usage(`allow entry needs file, value, reason, by, approved (YYYY-MM-DD): ${JSON.stringify(wrong)}`)
   }
@@ -252,7 +270,7 @@ function main(argv) {
         : check === 'test' ? (fs.existsSync(path.join(mod, 'hooks', 'hooks.json')) ? claudeCheck('test', mod, opts.timeout) : { status: 'skipped', reason: 'no hooks/hooks.json' })
         : check === 'colors' ? colorsCheck(mod, opts)
         : check === 'look' ? ((f) => ({ status: f.length ? 'fail' : 'pass', findings: f }))(lookFindings(mod, allow))
-        : typesCheck(mod, opts.timeout)
+        : typesCheck(mod, opts)
       checks.push({ check, ...res, ms: Math.round(performance.now() - t0) })
     }
     const ok = checks.every((c) => c.status === 'pass' || c.status === 'skipped')

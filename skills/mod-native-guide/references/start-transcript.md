@@ -104,4 +104,4 @@ The usual `--plugin <mod> --crop` look draws one sample reply, which a row hook 
    ] }
    ```
 
-Both print each row's state. `withheld` means no answer within 5 s, or a tree Desktop refused (`WIRE_TREE_REFUSED`). Under `--plugin`, a row your hook passes on prints `drawn (rewritten)`, under `--test` `native` (HARNESS 18.57950 with CLI 2.1.341); both draw the app's own row, so leave it.
+Both print each row's state. `withheld` means no answer within 5 s, or a tree Desktop refused (`WIRE_TREE_REFUSED`). A row your hook passes on (`return next(e)`) prints `drawn` under both, `drawn (rewritten)` under `--plugin`: the CLI sends it as `{ type: 'engine', ref: 1 }` (OBS 2.1.341), and Desktop draws any ref but 0 as the app's own row in the row's frame (CODE 18.57950). So leave it. A row of a component your mod does not hook also prints `drawn` under `--test`, though the app shows it native: the kit answers it as a pass (OBS 2.1.341).

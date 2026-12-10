@@ -449,6 +449,37 @@ setInterval(() => {}, 1000);`);
     assert.equal(text(first), "loading");
     assert.deepStrictEqual(first.live.settle, { waitedMs: 0, redraws: 0 });
   });
+
+  test("fetchPlugin picks a cell beside the prompt only with a tree of its own, and the note names its Client module", async () => {
+    const { fetchPlugin, besideNote } = await load("preview.mjs");
+    const cliFile = path.join(tmp(), "beside-cli.js");
+    // The cell's answer as CLI 2.1.341 gives it for a chip drawn as a Client module (HARNESS), or a pass: ref 1, drawn_by set.
+    fs.writeFileSync(cliFile, `
+if (process.argv.includes("--version")) { console.log("2.1.341 (stub)"); process.exit(0); }
+const pass = process.argv.includes("pass");
+let buf = "";
+const send = (o) => console.log(JSON.stringify(o));
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (let i; (i = buf.indexOf("\\n")) >= 0;) {
+    const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+    if (m.type !== "control_request") continue;
+    const q = m.request, ok = (response) => send({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
+    if (q.subtype === "ui_panes") ok({ panes: [] });
+    else if (q.subtype === "ui_render" && q.component === "BesidePrompt" && q.instance_id === "site:beside-prompt") {
+      const cell = { type: "Box", children: [{ type: "Box", part: { plugin: "m" }, children: [{ type: "Client", props: { key: "chip", module: "hooks/chip.ts", props: {} }, client: { plugin: "m" } }] }] };
+      ok({ hooked: true, rewritten: pass, drawn_by: ["m"], props: q.props, tree: pass ? { type: "engine", ref: 1 } : cell, client_modules: { m: "abc" } });
+    } else ok({ hooked: false, rewritten: false, drawn_by: [], props: {}, tree: { type: "engine", ref: 0 } });
+  }
+});
+setInterval(() => {}, 1000);`);
+    const cell = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile], settleMs: 0 });
+    assert.deepStrictEqual([cell.site, cell.live.hooked, cell.live.drawnBy], ["beside", true, ["m"]]);
+    assert.match(besideNote(cell.tree), /^not drawn: BesidePrompt \(site:beside-prompt\).*Client module hooks\/chip\.ts runs in Desktop's own client runner/);
+    assert.doesNotMatch(besideNote({ type: "Text", children: ["ok"] }), /Client/);
+    const passed = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile, "pass"], settleMs: 0 });
+    assert.notStrictEqual(passed.site, "beside");
+  });
 });
 
 describe("preview cache and server", () => {
@@ -990,7 +1021,7 @@ test('outside', async ($) => {
     assert.deepStrictEqual(steps[1].unchanged, ["band (AbovePrompt)"]);
     assert.strictEqual(items[0].theme, undefined, "no theme before the mod set one");
     assert.deepStrictEqual([items[1].theme, items[2].theme, items[6].theme], Array(3).fill({ colors: { dark: { "surface-0": "#000000" } } }));
-    assert.deepStrictEqual(items[5].rows.map((r) => [r.native ?? r.component, r.requestId, r.state]), [["compaction", "compaction-2", "not asked"], ["AssistantMessage", "r1", "drawn"], ["AssistantMessage", "r2", "native"], ["ToolUse", "bad", "native"]]);
+    assert.deepStrictEqual(items[5].rows.map((r) => [r.native ?? r.component, r.requestId, r.state]), [["compaction", "compaction-2", "not asked"], ["AssistantMessage", "r1", "drawn"], ["AssistantMessage", "r2", "drawn"], ["ToolUse", "bad", "native"]]);
     assert.deepStrictEqual(steps[7].rows, [{ component: "ToolUse", requestId: "bad", state: "native", unanswered: "refused: no Text here" }]);
     assert.match(steps[6].notes.join("\n"), /hands back only the engine node/);
     assert.match(steps[9].notes.join("\n"), /had not settled/);
@@ -1040,7 +1071,8 @@ test('outside', async ($) => {
     assert.deepStrictEqual(steps[7].rows, [{ component: "AssistantMessage", requestId: "z", state: "native", unanswered: "not asked: two rows of its component had no answer before any answer was accepted" }]);
     assert.match(steps[8].notes.join("\n"), /scene rain: the Backdrop tree is not asked under --test/);
     const w = items.find((i) => i.step === 9).rows.at(-1);
-    assert.deepStrictEqual([w.state, w.tree, w.props], ["native", { type: "engine", ref: 0 }, { text: "w" }]);
+    // The kit's engine root keeps its ref, 1 for a pass (HARNESS 2.1.341), which Desktop 18.57950 draws (CODE `sN`).
+    assert.deepStrictEqual([w.state, w.tree, w.props], ["drawn", { type: "engine", ref: 1 }, { text: "w" }]);
     assert.ok(!items.some((i) => i.step === 4), "a skipped compaction adds no row and no item");
     assert.ok(!steps[10].unsettled, "the settled record replaces the early one, in its place");
     assert.strictEqual(stepLine(steps[3]), "step 3 classic.PostCompact (auto) in a: no visible effect");

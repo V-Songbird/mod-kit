@@ -169,7 +169,7 @@ test('a compaction changes the look', async ($, on) => {
 })
 ```
 
-A transcript row: a reply after a tool call shows the count. The preview lists the `tool.call` step as `no visible effect`, and draws the `ui.render` step as a transcript column with the reply under "1 tool call".
+A transcript row: a reply after a tool call shows the count. The preview lists the `tool.call` step as `no visible effect`, and draws the `ui.render` step as a transcript column with the reply under "1 tool call". The call names `Read`, which every platform has: the types the CLI 2.1.341 bundles on Windows declare `PowerShell` and no `Bash`, so a `Bash` call fails `tsc` there (DOC 2.1.341, checked with `tsc` on Windows). The test with `Read` passed in `claude plugin test` on a mod with only the `tool.call` and `AssistantMessage` hooks above (OBS 2.1.341); it was not drawn again.
 
 ```tsx
 import { expect, test } from 'claude-code/testing'
@@ -177,7 +177,7 @@ import { expect, test } from 'claude-code/testing'
 test('a reply after a tool call shows the count', async ($, on) => {
   on('tool.call', () => ({ result: {} }))
 
-  await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  await $.tool.call({ tool: 'Read', file_path: 'package.json' })
   const tree = await $.ui.render({
     surface: 'desktop',
     component: 'AssistantMessage',

@@ -8,6 +8,7 @@
 //                          [--press <key>]... [--input <key=text>]... [--submit <key[=text]>]...
 //                          [--select <key=val>]... [--pointer <x,y>]... [--step-frames] [--no-shader] [--settle <ms>]]
 //                         [--tree <tree.json>] [--site pane|rail|band|footer|message|tool|theme]
+//                         [--plugin <mod dir> --site beside (names the cell; draws none)]
 //                         [--site transcript (--rows <rows.json> | --from-jsonl <session.jsonl> [--last <n>])]
 //                         [--theme <theme.json>] [--settings user]
 //                         [--timeline <timeline.json> | --times <ms,ms,...>] [--reduced-motion] [--video]
@@ -41,7 +42,7 @@ import { readSettings } from './settings.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PAGE = path.join(here, 'page')
-export const SITES = ['pane', 'rail', 'band', 'footer', 'message', 'tool', 'theme', 'transcript']
+export const SITES = ['pane', 'rail', 'band', 'footer', 'beside', 'message', 'tool', 'theme', 'transcript']
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
 const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
 
@@ -259,6 +260,8 @@ const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
   if (site === 'rail') return { component: 'Pane', instance_id: id, props: { id, title: id, placement: 'rail', rows: 12, bodyColumns: 38, scroll: { offset: 0, bodyRows: 12 }, ...customProps }, viewport: { columns: 38, rows: 12, isFullscreen: true } }
   if (site === 'band') return { component: 'AbovePrompt', instance_id: 'above-prompt', props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 12 }, view: {}, ...customProps }, viewport: { columns: 80, rows: 12, isFullscreen: true } }
   if (site === 'footer') return { component: 'SessionMode', instance_id: 'session-mode', props: { modes: [], ...customProps } }
+  // Desktop 18.57950 asks it as `site:beside-prompt` (CODE, `fI` in chunk c95e4d2cf); these sizes are a stand-in.
+  if (site === 'beside') return { component: 'BesidePrompt', instance_id: 'site:beside-prompt', props: { maxColumns: 40, floatRows: 6, floatColumns: 80, isWorking: false, view: {}, ...customProps }, viewport: { columns: 100, rows: 40, isFullscreen: true } }
   if (site === 'message') return { component: 'AssistantMessage', instance_id: 'msg-1', props: { text: 'Checked 4 files and found no issues.', isFirstOfReply: true, ...customProps }, viewport: { columns: 80, rows: 30, isFullscreen: true } }
   if (site === 'tool') return { component: 'ToolUse', instance_id: 'tool-1', props: { tool: 'Bash', input: { command: 'npm test' }, output: 'ok', isError: false, ...customProps }, viewport: { columns: 80, rows: 30, isFullscreen: true } }
   return null
@@ -269,7 +272,9 @@ const DEFAULT_SITE_SPEC = (site, paneId, customProps) => {
  * drawn test `Tr` and answer store from chunk c5539b346): no answer before the timer, a refused ask, or an answer with no
  * tree reaches the store as none, so the row is `answered: false`, says nothing of hooking, and stays `native` until
  * settleRows (page/answers.mjs) decides whether Desktop withholds it; an unhooked session or a tree that is an `engine`
- * node with ref 0 is `native`, with the row's own props; any other tree, a string included, is `drawn`, with the answer's
+ * node with ref 0 is `native`, with the row's own props (the CLI 2.1.341 sent ref 0 only for a component no hook took:
+ * a hook's `next(e)`, and its own `{ type: 'engine', ref: 0 }`, reached the wire as ref 1, OBS 2.1.341; Desktop 18.57950
+ * tests a row the same way, CODE `sN` in chunk c782c2bbc); any other tree, a string included, is `drawn`, with the answer's
  * props when it rewrote them (the row's own then kept as `ownProps`), and the native row then shows only in the tree's
  * `engine` node, when it holds one. A native answer keeps its tree too: the page runs Desktop's wire validator on every
  * answered tree, as Desktop's `Pt` checks each answer, and a tree it refuses makes the row unanswered, with its own props
@@ -416,16 +421,18 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       const main = await renderSpec(chosenSite, pid)
       return { panes, shownId: panesRes.shown_id ?? null, picked: main, rendered }
     }
-    // Auto-detect: open pane first, then band, footer, message, tool; else theme if set, else pane.
+    // Auto-detect: open pane first, then band, footer, message, tool, beside (last: the preview names it and draws none);
+    // else theme if set, else pane.
     if (openPane || paneId) {
       const s = paneSite(openPane)
       if (actions.length) { await renderSpec('footer'); await renderSpec('band') }
       const main = await renderSpec(s, paneId ?? openPane.id)
       return { panes, shownId: panesRes.shown_id ?? null, picked: main, rendered }
     }
-    for (const candidate of ['band', 'footer', 'message', 'tool']) {
+    for (const candidate of ['band', 'footer', 'message', 'tool', 'beside']) {
       const r = await renderSpec(candidate)
-      if (r?.hooked && r.drawn_by?.length) return { panes, shownId: null, picked: r, rendered }
+      // A hook that passes is drawn_by too (OBS 2.1.341), so a cell beside the prompt counts only with a tree of its own.
+      if (r?.hooked && r.drawn_by?.length && (candidate !== 'beside' || r.tree?.type !== 'engine')) return { panes, shownId: null, picked: r, rendered }
     }
     return { panes, shownId: null, picked: null, rendered }
   }
@@ -854,9 +861,12 @@ export function parseTestSteps(text, first = 0) {
     const asked = []
     for (const row of rec.rows ?? []) {
       const own = { n: t.rows.length, component: row.component, requestId: row.requestId ?? `row-${t.rows.length}`, props: row.props ?? {} }
+      // The kit answers an engine root with ref 1 for a row the mod passed on, as the wire does, so the row is drawn as
+      // Desktop draws it; but also for a component no hook of the mod takes, which the wire sends as ref 0, native, and it
+      // never says whether the props were rewritten (OBS 2.1.341). The note says so.
       const root = row.tree?.type === 'engine'
-      const answer = row.refused !== undefined ? { subtype: 'error', error: row.refused } : { subtype: 'success', response: { tree: root ? { type: 'engine', ref: 0 } : row.tree, hooked: true, drawn_by: [] } }
-      if (root) step.notes.push(`${own.component} ${own.requestId}: the kit hands back only the engine node, so the row shows the props the test asked`)
+      const answer = row.refused !== undefined ? { subtype: 'error', error: row.refused } : { subtype: 'success', response: { tree: row.tree, hooked: true, drawn_by: [] } }
+      if (root) step.notes.push(`${own.component} ${own.requestId}: the kit hands back only the engine node, so the row is drawn as a row the mod passed on, with the props the test asked; if the mod does not hook ${own.component}, the app shows it native, and a rewrite of its props does not show here`)
       const r = { ...own, ...rowState(own, answer) }
       t.rows.push(r)
       asked.push(r)
@@ -966,6 +976,25 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 
 // A mod that only sets a theme hooks no UI site, so "hooked false, drawn by none" would read as a failure.
 export const themeOnly = (live) => live.site === 'theme' && !live.live.hooked && Boolean(live.theme && Object.keys(live.theme).length)
+
+/**
+ * Why a BesidePrompt cell is named and not drawn. Desktop 18.57950 lays the cell in an absolute layer over the composer
+ * column (`fI` in chunk c95e4d2cf), in the free gutter beside the message box (DOC 2.1.341), and runs a `Client` module
+ * in its own client runner (`_O` in chunk c2719cf1b); the answer names each mod's modules only by a 64-hex string in
+ * `client_modules` (OBS 2.1.341), and how Desktop loads the source from it was not traced. The preview models neither
+ * the seat nor the runner, so a picture would not be Desktop's.
+ */
+export function besideNote(tree) {
+  const modules = [], stack = [tree]
+  while (stack.length) {
+    const n = stack.pop()
+    if (!n || typeof n !== 'object') continue
+    if (n.type === 'Client') modules.push(n.props?.module ?? '?')
+    if (Array.isArray(n.children)) stack.push(...n.children)
+  }
+  const client = modules.length ? `; its Client module${modules.length > 1 ? 's' : ''} ${modules.join(', ')} run${modules.length > 1 ? '' : 's'} in Desktop's own client runner, which the preview does not start` : ''
+  return `not drawn: BesidePrompt (site:beside-prompt): Desktop lays this cell over the composer, in the gutter beside the message box, and the preview does not model that seat${client}. Check the cell with the mod's own test and in the app`
+}
 
 // One line per mode, so a run with nothing to fix says so.
 export function diagnosticsLine(mode, diagnostics) {
@@ -1105,6 +1134,7 @@ async function main(argv) {
     const no = ['rows', 'from-jsonl', 'last'].find(has)
     if (no) throw new Error(`--${no} needs --site transcript`)
   }
+  if (arg('site') === 'beside' && !arg('plugin')) throw new Error('--site beside needs --plugin <mod dir>: the preview names the cell a mod draws beside the prompt, and draws none')
   const { asar, version } = findAsar(arg('asar'))
   const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
   console.log(`Claude Desktop ${version}: engine ${found.engineFile}, sites ${found.sitesFile}, theme ${found.themeFile}`)
@@ -1158,6 +1188,7 @@ async function main(argv) {
     if (live.frames) input.frames = live.frames
     else if (arg('times')) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: arg('times').split(',').map((s) => ({ t: Number(s) })) })
     console.log(`plugin ${live.plugin} (${live.cli}): site ${live.site}, ${themeOnly(live) ? `a theme with no UI site of its own; it set ${Object.keys(live.theme).join(', ')}` : `hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}`}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}${live.live.settle?.redraws ? `, settled after ${live.live.settle.waitedMs} ms (${live.live.settle.redraws} redraw${live.live.settle.redraws > 1 ? 's' : ''})` : ''}`)
+    if (live.site === 'beside') { console.log(besideNote(live.tree)); return }
     if (live.shader && !has('no-shader') && !input.frames && found.shader) {
       const measure = arg('measure') ? parseMeasure(arg('measure')) : null
       if (measure && !found.shader.metrics) throw new Error(found.shader.metricsMissing)

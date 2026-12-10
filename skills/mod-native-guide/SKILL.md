@@ -20,7 +20,9 @@ Reference pages: `${CLAUDE_SKILL_DIR}/references/`.
    | a band above the prompt (`AbovePrompt`) | [references/start-band.md](references/start-band.md) |
    | a pane beside the chat (`Pane`, `$.ui.open`) | [references/start-pane.md](references/start-pane.md) |
    | a theme (`$.theme.set`: colors, backdrop, style) | [references/start-theme.md](references/start-theme.md), after `look.md` of `plugin-authoring`; [references/themes.md](references/themes.md) only for a `Shader`, sound or a scene rebuilt from the session |
-   | any other site (footer chip, status, toast, transcript row) | [references/builds-and-rules.md](references/builds-and-rules.md), then the recipe it names |
+   | a footer chip (`SessionMode`), a status line (`$.ui.status`) or a toast (`$.ui.toast`) | [references/start-footer.md](references/start-footer.md); a pane the chip opens also [references/start-pane.md](references/start-pane.md) |
+   | a line added to a reply or a tool row (`AssistantMessage`, `ToolUse`) | [references/start-transcript.md](references/start-transcript.md) |
+   | any other site (a `ToolGroup` fold, `UserMessage`, `Placed`, a hook with no UI) | [references/builds-and-rules.md](references/builds-and-rules.md), then the recipe it names |
 
 2. **Write the mod and its tests** against the bundled `plugin-authoring` types, with a `README.md` of at least 40 words in the mod folder and a `license` in `plugin.json` (or a `LICENSE` file): in a Git repository `claude plugin validate` fails without them (`README_TRIVIAL`, `LICENSE_MISSING`, CLI 2.1.341). A missing icon is only a warning.
 3. **Check it in one call**, below, until it passes. It runs `claude plugin validate`, `claude plugin test` and `tsc` itself: do not run them again by hand.
@@ -42,7 +44,7 @@ Runs `claude plugin validate`, `claude plugin test` (when `hooks/hooks.json` exi
 node "${CLAUDE_PLUGIN_ROOT}/scripts/desktop-preview/preview.mjs" --plugin <mod dir> --cwd . --crop --shots <dir>
 ```
 
-Starts the mod in a local `claude -p` with no model turn (0 tokens), draws the site it hooks, the pane it opens or the theme it sets with the installed Claude Desktop's own code, in light and dark. It prints one `diagnostics <mode>:` line per mode, `none` or each code with its message, and saves `<dir>/preview.png` (light and dark side by side), one PNG and one JSON report per mode. Read `preview.png` once; open a JSON report only for a diagnostic's detail. For a theme, leave out `--crop`: the backdrop fills the window, and the crop keeps only the conversation sample. Add `--press <key>` to press a Button first (a pane opened from the footer), `--hover <key>` to open a hover card. Other flags, the diagnostic codes and `--test` for states that need mocked turns: [references/desktop-preview.md](references/desktop-preview.md). The preview is HARNESS, not the app: settle a look with real light and dark Desktop and terminal screenshots ([references/verification-and-probe.md](references/verification-and-probe.md)).
+Starts the mod in a local `claude -p` with no model turn (0 tokens), draws the site it hooks, the pane it opens or the theme it sets with the installed Claude Desktop's own code, in light and dark. It prints one `diagnostics <mode>:` line per mode, `none` or each code with its message, and saves `<dir>/preview.png` (light and dark side by side), one PNG and one JSON report per mode. Read `preview.png` once; open a JSON report only for a diagnostic's detail. For a theme, leave out `--crop`: the backdrop fills the window, and the crop keeps only the conversation sample. For a transcript row, draw its test or a rows file instead, as [references/start-transcript.md](references/start-transcript.md) shows: this command draws one sample reply, which a row hook that passes it on leaves blank. Add `--press <key>` to press a Button first (a pane opened from the footer), `--hover <key>` to open a hover card. Other flags, the diagnostic codes and `--test` for states that need mocked turns: [references/desktop-preview.md](references/desktop-preview.md). The preview is HARNESS, not the app: settle a look with real light and dark Desktop and terminal screenshots ([references/verification-and-probe.md](references/verification-and-probe.md)).
 
 ## Reference files
 
@@ -51,6 +53,8 @@ Starts the mod in a local `claude -p` with no model turn (0 tokens), draws the s
 | `references/start-band.md` | building a band: the one page a standard band needs |
 | `references/start-pane.md` | building a dock pane: the one page a standard pane needs |
 | `references/start-theme.md` | building a theme of colors and a backdrop: the one page beyond `look.md` it needs |
+| `references/start-footer.md` | building a footer chip, a status line or a toast: the one page they need |
+| `references/start-transcript.md` | adding a line to a reply or a tool row: the one page a standard row needs |
 | `references/builds-and-rules.md` | starting any build or review: measured builds, labels, 22 rules, quick tables, theme summary |
 | `references/desktop-preview.md` | running `scripts/desktop-preview/preview.mjs`, `preview-<mode>.json` diagnostics, or `--test` triggers |
 | `references/verification-and-probe.md` | running `mod-check.mjs` or its parts (`validate`/`test`/`tsc`/`check-mod-colors.js`), `mod-drift.mjs`, `scripts/probe/`, or live screenshots |

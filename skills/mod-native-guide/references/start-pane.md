@@ -8,7 +8,7 @@ Everything a standard dock pane needs, taken from the recipes, rules and measure
 - The host draws the head: 44 px to a hairline, the title in primary ink at 14 px, an expand icon and a close X (OBS 5.11492, light and dark). So the tree draws **no title of its own and no close** (rule 14); catch `ui.close` to reset an "open" atom.
 - The title is not a word the host uses for its own sections: Context, Changes, Files, Results, Environment, Usage, Memory, Diff, Terminal (the look check refuses them, rule 14).
 - Content starts 16 px in, on the page color the session panel shares (OBS 5.11492). Mute with `color="subtle"` inside a pane (rule 10).
-- To open it from the footer, one plain Button in `SessionMode` (recipe 15); from a command, `command.register` plus `command.run`.
+- To open it from the footer, one plain Button in `SessionMode`: [start-footer.md](start-footer.md) has the chip; from a command, `command.register` plus `command.run`.
 
 ## Layout: the session panel is the model
 

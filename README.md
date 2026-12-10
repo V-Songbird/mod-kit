@@ -103,7 +103,13 @@ You can. Claude Code ships a short guide to the mod API, and Claude can write a 
 
 ## Does it work?
 
-Not measured yet. No controlled batch of sessions has compared mods built with Mod Kit against mods built without it. What is measured are Claude's own screens: the colors, sizes and behaviors Mod Kit hands to Claude. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) explains the difference.
+We asked Claude for the same 3 mods 18 times, half with Mod Kit and half without, and never told it Mod Kit was there:
+
+- **With Mod Kit, Claude checked its own work every time.** It ran the checks and looked at its own pictures of the mod in light and dark in 9 of 9 sessions. Without Mod Kit it never did.
+- **The bands looked more native.** In two blind reviews, the bands made with Mod Kit scored 4.3 out of 5 on average, against 3.5 without it. Panes and themes came out about even.
+- **It costs a bit more.** About 21% more in token cost, and a minute or two longer, because Claude checks before it stops.
+
+It's a small batch: 3 tries of each mod. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number, the losses, and how it was run.
 
 ## Good to know
 

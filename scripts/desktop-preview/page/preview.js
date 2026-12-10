@@ -57,6 +57,13 @@ function rgbaOf(cssColor) {
   const d = colorCtx.getImageData(0, 0, 1, 1).data
   return [d[0], d[1], d[2], Math.round((d[3] / 255) * 1000) / 1000]
 }
+// Chromium computes a token written in relative color syntax (Desktop's own fill-ghost-hover is `hsl(from … / 5%)`) as
+// `color(srgb r g b / a)`, which Desktop's style parser does not read: every ground check then fails and each rule is
+// refused. The same color as rgba() parses, as Desktop's own literals do.
+function literalColor(css) {
+  const m = /^color\(srgb ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)(?: \/ ([-\d.e]+))?\)$/.exec(css)
+  return m ? `rgba(${[m[1], m[2], m[3]].map((x) => Math.round(Math.min(1, Math.max(0, Number(x))) * 255)).join(', ')}, ${m[4] ?? 1})` : css
+}
 const blendOver = (fg, bg) => {
   const a = fg[3] + bg[3] * (1 - fg[3])
   if (a <= 0) return [0, 0, 0, 0]
@@ -609,7 +616,7 @@ try {
       baseDiags.push({ code: 'THEME_STYLE_INVALID', severity: 'error', message: `Desktop refused theme.style: ${parsed}` })
     } else {
       const probe = document.createElement('span'); probe.style.display = 'none'; root.appendChild(probe)
-      const literalOf = (tokName) => { probe.style.color = `var(--cds-${tokName})`; return cs(probe).color }
+      const literalOf = (tokName) => { probe.style.color = `var(--cds-${tokName})`; return literalColor(cs(probe).color) }
       const isOverBackdrop = frame.hasAttribute('data-engine-backdrop-on')
       const build = (style, messageColors) => StyleMod.__buildStyle(style, {
         messageColors, literalOf, fontNames: new Map(), keepsOwnFont: false,

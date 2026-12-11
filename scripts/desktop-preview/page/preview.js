@@ -444,7 +444,10 @@ try {
     info.themeStyle?.patched ? import(info.themeStyle.patched) : Promise.resolve(null),
     info.wire?.patched ? import(info.wire.patched) : Promise.resolve(null),
   ])
-  const E = (k) => Eng[`__${N[k] ?? X[k]}`], S = (k) => Sites[`__${N[k] ?? X[k]}`]
+  // 19.9903+: the ThemeGround parser lives outside the sites chunk, in its own patched copy.
+  const GroundMod = info.ground?.patched ? await import(info.ground.patched) : null
+  const E = (k) => Eng[`__${N[k] ?? X[k]}`]
+  const S = (k) => (k === 'stillGround' && GroundMod ? GroundMod.__stillGround : Sites[`__${N[k] ?? X[k]}`])
   const handlers = { press() {}, input() {}, select() {} }
   const frame = document.querySelector('.dframe-root'), ground = document.querySelector('.dframe-content')
   const column = document.getElementById('column')

@@ -115,6 +115,7 @@ export function prepareBundle({ asar, version, cache = path.join(os.tmpdir(), 'm
         && (!cached.shader?.metrics || fs.existsSync(path.join(bundle, `.${cached.shader.metrics}`)))
         && (!cached.themeStyle?.patched || fs.existsSync(path.join(bundle, `.${cached.themeStyle.patched}`)))
         && (!cached.wire?.patched || fs.existsSync(path.join(bundle, `.${cached.wire.patched}`)))
+        && (!cached.ground?.patched || fs.existsSync(path.join(bundle, `.${cached.ground.patched}`)))
       if (ok) return { cache, bundle, found: cached }
     } catch {}
   }

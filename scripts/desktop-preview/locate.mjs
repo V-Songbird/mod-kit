@@ -82,6 +82,25 @@ function wireCopy(v1, firstJs) {
   return { wire: { wireFile, patched: '/assets/v1/__preview-wire.js', parseRender: found.parseRender.value }, wireMissing: null }
 }
 
+/** The ThemeGround parser. 19.9903 declares its fields with `var`, not `let`. */
+const GROUND = `function (${ID})\\(e\\)\\{if\\(!${ID}\\(e\\)\\|\\|${ID}\\(e\\.scene\\)\\|\\|${ID}\\(e\\.glass\\)\\)return null;(?:let|var)\\{color:`
+
+/**
+ * Optional ground chunk: through 18.57950 the ThemeGround parser sits in the sites chunk; 19.9903 left it in the chunk
+ * that held ENGINE_MOUNTS. Then that chunk gets its own copy with the parser exported.
+ */
+function groundCopy(v1, jsFiles, readJs) {
+  for (const f of jsFiles) {
+    const src = readJs(f)
+    if (!src.includes('(e.glass))return null;')) continue
+    const m = new RegExp(GROUND, 's').exec(src)
+    if (!m) continue
+    fs.writeFileSync(path.join(v1, '__preview-ground.js'), `${src}\nexport{${m[1]} as __stillGround};\n`)
+    return { groundFile: f, patched: '/assets/v1/__preview-ground.js', stillGround: m[1] }
+  }
+  return null
+}
+
 export function locate(bundle) {
   const v1 = path.join(bundle, 'assets', 'v1')
   const entries = fs.readdirSync(v1)
@@ -90,7 +109,8 @@ export function locate(bundle) {
   const readJs = (f) => { if (!jsCache.has(f)) jsCache.set(f, read(path.join(v1, f))); return jsCache.get(f) }
   const firstJs = (...needles) => jsFiles.find((f) => { const s = readJs(f); return needles.every((n) => s.includes(n)) })
   const engineFile = firstJs('data-engine-row', 'liftsHoverCards', 'surfaceCss')
-  const sitesFile = firstJs('ENGINE_MOUNTS', 'data-engine-glass')
+  // The chunk with the glass and backdrop sites. Through 18.57950 it also held ENGINE_MOUNTS; 19.9903 moved that out.
+  const sitesFile = firstJs('data-engine-backdrop-unseen', 'data-engine-glass')
   // Older builds throw "applyTheme needs a document" without a target; 18.19841 defaults the target to the document.
   const themeFile = firstJs('applyTheme needs a document') ?? firstJs('applyTheme: target has to be an element')
   if (!engineFile || !sitesFile || !themeFile) throw new Error(`chunks not found: engine ${engineFile}, sites ${sitesFile}, theme ${themeFile}`)
@@ -118,14 +138,15 @@ export function locate(bundle) {
   if (!alias) throw new Error(`anchor "applyTheme export" not found in ${themeFile}; this Desktop build changed the code the preview reads`)
   n.applyTheme = { value: alias[1] ?? n.applyThemeLocal.value, file: themeFile, offset: alias.index }
   const extraE = {
-    ...opt(engineFile, E, `,\\s*(${ID})=\\{surfaceCss:(${ID}),shapeTree:(${ID})\\};function ${ID}\\([^)]*\\)\\{let [^;]*scrollWidth>[^;]*clientWidth.{0,300}?component:"SessionMode"`, ['footerSite', 'footerCss', 'footerShaper']),
+    ...opt(engineFile, E, `,\\s*(${ID})=\\{surfaceCss:(${ID}),shapeTree:(${ID})\\};function ${ID}\\([^)]*\\)\\{(?:let|var) [^;]*scrollWidth>[^;]*clientWidth.{0,300}?component:"SessionMode"`, ['footerSite', 'footerCss', 'footerShaper']),
   }
   const bdEsc = n.backdropSite.value.replace(/\$/g, '\\$')
   const extraS = {
     ...opt(sitesFile, S, `var (${ID})=\\{surfaceCss:${ID},shapeTree:${ID}\\(${ID}\\)\\},${bdEsc}=\\{surfaceCss:`, ['backdropMovingSite']),
-    ...opt(sitesFile, S, `function (${ID})\\(e\\)\\{if\\(!${ID}\\(e\\)\\|\\|${ID}\\(e\\.scene\\)\\|\\|${ID}\\(e\\.glass\\)\\)return null;let\\{color:`, ['stillGround']),
+    ...opt(sitesFile, S, GROUND, ['stillGround']),
     ...opt(sitesFile, S, `function (${ID})\\(e\\)\\{if\\(e\\.length>131072\\)return null`, ['sanitizeScene']),
   }
+  const ground = extraS.stillGround ? null : groundCopy(v1, jsFiles, readJs)
   // The engine and sites chunks get an appended export line; the class names stay as data.
   const patch = (src, names) => `${src}\nexport{${[...new Set(names)].map((x) => `${x} as __${x}`).join(',')}};\n`
   fs.writeFileSync(path.join(v1, '__preview-engine.js'), patch(E, [...['attach', 'build', 'siteClass', 'holderStyle', 'defaultShaper', 'bandShaper', 'bandClass', 'bandCss'].map((k) => n[k].value), ...Object.values(extraE).map((x) => x.value)]))
@@ -141,7 +162,7 @@ export function locate(bundle) {
   const themeStyle = styleCopy(v1, firstJs)
   const { wire, wireMissing } = wireCopy(v1, firstJs)
   const extraNames = Object.fromEntries(Object.entries({ ...extraE, ...extraS }).map(([k, v]) => [k, v.value]))
-  const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, shader, themeStyle, wire, wireMissing }
+  const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, ground, shader, themeStyle, wire, wireMissing }
   fs.writeFileSync(path.join(bundle, '__preview-names.json'), JSON.stringify(out, null, 1))
   return out
 }

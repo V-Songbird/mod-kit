@@ -78,16 +78,14 @@ The skill `mod-native-guide` lives in [skills/mod-native-guide/SKILL.md](../../s
 
 It adds to the `plugin-authoring` skill that ships with Claude Code. That skill holds the hook API and its types. Mod Kit holds how Claude itself draws, so a mod can match it. When a page, the types and Mod Kit disagree, the types of the installed build win.
 
-The skill opens with a workflow:
+The skill opens with four steps to build a mod:
 
-1. Find the native control that already does the job.
-2. Pick one site: the band above the prompt, a pane, the footer chip, a status line, a toast, a transcript row or a theme.
-3. Take a recipe before composing one.
-4. Space with steps, color with theme keys and size with text roles.
-5. Draw every state, in both themes and on both surfaces.
-6. Check with screenshots of the desktop app, light and dark, and of the terminal.
+1. Read the one start page for the site: the band above the prompt, a pane, a theme, the footer chip with a status line or a toast, or a line in a reply or tool row. Each holds the host's frame, a skeleton, the rules that decide that site's review and the check steps. Any other site starts from the rules page.
+2. Write the mod and its tests against the bundled types, with the README and license `claude plugin validate` asks for.
+3. Check it in one call, with `mod-check.mjs`, until it passes.
+4. Look at it once in the Desktop preview, light and dark, and fix what the picture or a diagnostic shows.
 
-Then come the 22 rules that decide most reviews, quick tables of steps and text roles, and the theme rules.
+The full workflow, the 22 rules that decide most reviews, quick tables of steps and text roles, and the theme rules live in `builds-and-rules.md`. Screenshots of the desktop app, light and dark, and of the terminal still settle the look.
 
 ## Evidence labels
 
@@ -103,14 +101,15 @@ Every claim in the skill carries one label, so the assistant knows how far to tr
 | `INF` | Inferred from code or records |
 | `UNVERIFIED` | Inferred, or stated and never seen where a look rests on it |
 
-Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332. Later reads of the renderer of Claude Desktop 18.19841.1.0 (CODE) and of the Claude Code 2.1.332 types (DOC) cover which transcript rows reach a mod, what Desktop already shows by topic, and the rows of agents, workflows and child sessions; nothing on that build was seen on screen.
+Each value names its build. Initial measurements ran on Claude Desktop 5.11492.5 with Claude Code 2.1.325, and tokens, engine values, spot checks and the Desktop preview were re-measured on Claude Desktop 6.28899.6 with Claude Code 2.1.330 and 2.1.332. Later reads of the renderer of Claude Desktop 18.19841.1.0 (CODE) and of the Claude Code 2.1.332 types (DOC) cover which transcript rows reach a mod, what Desktop already shows by topic, and the rows of agents, workflows and child sessions; nothing on that build was seen on screen. On Claude Desktop 18.57950.1.0 the design tokens and stylesheet selectors were compared with the earlier builds, and each single-color token was resolved in a browser, light and dark (HARNESS); the start pages' skeletons pass the checks on Claude Code 2.1.341. Claude Desktop 19.9903.1.0 was only run through the Desktop preview, which reads it and reproduces the README's two band pictures pixel for pixel; its tokens were not compared.
 
 ## The reference pages
 
-The skill keeps a compact router index in `SKILL.md` (about 6 KB, with the one-call check) and its full detail in 22 pages under [references/](../../skills/mod-native-guide/references/). The assistant opens only the page a task needs.
+The skill keeps a compact router index in `SKILL.md` (about 9 KB, with the one-call check and the one-call preview) and its full detail in 27 pages under [references/](../../skills/mod-native-guide/references/). The assistant opens only the page a task needs.
 
 | Page | Holds |
 | --- | --- |
+| `start-band.md`, `start-pane.md`, `start-theme.md`, `start-footer.md`, `start-transcript.md` | One start page per site: the host's frame, a skeleton that passes the checks, the rules that decide that site's review and the check steps |
 | `builds-and-rules.md` | Measured builds, evidence labels, the 22 review rules, spacing/text/color quick tables, and theme changes |
 | `desktop-preview.md` | Running `scripts/desktop-preview/preview.mjs`, `preview-<mode>.json` wire/DOM diagnostics, and test triggers |
 | `verification-and-probe.md` | `mod-check.mjs` and its parts (`validate`/`test`/`tsc`/`check-mod-colors.js`), `mod-drift.mjs`, `scripts/probe/` payload capture, and live screenshot steps |

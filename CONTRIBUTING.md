@@ -71,7 +71,7 @@ A figure about Mod Kit names its host, model, date and sample size. The skill's 
 
 ## Tests
 
-Run the suite with Node.js 22 or later and Git on your PATH:
+Run the suite with Node.js 22 or later and Git on your PATH; the `mod-check` types tests also need `tsc`:
 
 ```bash
 node --test tests/*.test.js
@@ -80,9 +80,9 @@ node scripts/git-hooks/check-readme-nav.js
 
 A pull request that changes behavior without updating its tests is not merged.
 
-One preview test starts a headless Edge, Chrome or Chromium on a page of its own, and skips when none is installed. No test reads the Claude Desktop app.
+Some preview tests start a headless Edge, Chrome or Chromium on a page of their own, and skip when none is installed. The shader playback tests also use the Claude Desktop app and the `claude` CLI installed on your computer, and skip when either is missing; a Desktop build the preview cannot read fails them.
 
-CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It parses `.claude-plugin/plugin.json`, runs the README nav check and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
+CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It checks that `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` parse and name the same version, installs Claude Code 2.1.332 and runs `claude plugin validate --profile directory .`, runs the README nav check, installs TypeScript for the `mod-check` types tests and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
 
 Validate the package for Claude Code with `claude plugin validate --profile directory .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`references/verification-and-probe.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line.
 

@@ -164,8 +164,12 @@ test("a validate error printed ahead of the warnings is a finding, not lost abov
   const r = check(["--only", "validate", path.join(FIX, "validate-import-fail")]);
   assert.equal(r.status, 1, JSON.stringify(r.report));
   const c = r.report.mods[0].checks[0];
-  assert.equal(c.status, "fail");
-  assert.equal(c.findings.length, 1, JSON.stringify(c.findings));
+  // When the parse finds nothing, print a fresh run's streams apart: the report keeps only a 20-line tail.
+  const raw = () => {
+    const v = spawnSync("claude", ["plugin", "validate", path.join(FIX, "validate-import-fail")], { encoding: "utf8", shell: true });
+    return `report: ${JSON.stringify(c)}\nrerun status ${v.status}\n--- stdout\n${v.stdout}\n--- stderr\n${v.stderr}`;
+  };
+  if (c.status !== "fail" || c.findings?.length !== 1) assert.fail(raw());
   const [f] = c.findings;
   assert.equal(f.file, "types");
   assert.equal(f.line, 1);

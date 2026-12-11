@@ -108,6 +108,22 @@ export async function removeDir(dir, ms) {
 }
 
 /**
+ * Starts the headless browser on `profile`, with its stderr written to `errLog`, a file in that profile. Never a pipe:
+ * on Windows a process the browser starts can inherit the pipe, and this process then sometimes never exits after the
+ * browser is gone. The browser writes its DevTools port to the profile's DevToolsActivePort.
+ */
+export function launchBrowser(profile, width, height, browserArgs = []) {
+  const errLog = path.join(profile, 'browser-stderr.log')
+  const fd = fs.openSync(errLog, 'w')
+  try {
+    const proc = spawn(findBrowser(), ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--force-device-scale-factor=1', `--window-size=${width},${height}`, '--hide-scrollbars', ...browserArgs, 'about:blank'], { stdio: ['ignore', 'ignore', fd] })
+    return { proc, errLog }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
  * Saves one PNG per entry of `shots` ({ url, name, svgTime?, hover?, crop?, full? }) into `outDir` at width × height CSS
  * px, scale 1; a shot with `full` takes the whole document, past the window's height too, in bands of `slices`: one `<name>.png`, or
  * `<name>-1.png`, `<name>-2.png`, … listed in the result's `slices` (its `file` and `sha256` are the first band's). prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
@@ -120,21 +136,18 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
   for (const { url } of shots) if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error(`loopback only: ${url}`)
   fs.mkdirSync(outDir, { recursive: true })
   const profile = tempDir('mod-kit-preview-browser-')
-  const proc = spawn(findBrowser(), ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--force-device-scale-factor=1', `--window-size=${width},${height}`, '--hide-scrollbars', ...browserArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const { proc, errLog } = launchBrowser(profile, width, height, browserArgs)
   const results = new Array(shots.length)
   let ws
   try {
     // A cold start on a CI runner takes close to 20 s, so the wait is 60 s.
     let timer, poll
     const wsUrl = await new Promise((ok, no) => {
-      let buf = ''
-      proc.stderr.on('data', (d) => { buf += d; const m = /ws:\/\/\S+/.exec(buf); if (m) ok(m[0]) })
-      proc.on('exit', (code, signal) => {
-        if (code !== 0) return no(new Error(`browser exited with ${code ?? signal} before DevTools started: ${buf.trim().slice(-400)}`))
-        // Edge 158 on Windows hands the run to a process it starts and exits 0; that process writes the port to the profile.
-        poll = setInterval(() => { try { const [port, at] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n').map((s) => s.trim()); if (port && at) ok(`ws://127.0.0.1:${port}${at}`) } catch {} }, 100)
-      })
-      timer = setTimeout(() => no(new Error(`no DevTools URL within 60 s: ${buf.trim().slice(-400)}`)), 60000)
+      const tail = () => { try { return fs.readFileSync(errLog, 'utf8').trim().slice(-400) } catch { return '' } }
+      // Edge 158 on Windows hands the run to a process it starts and exits 0; that process writes the port to the profile.
+      poll = setInterval(() => { try { const [port, at] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n').map((s) => s.trim()); if (port && at) ok(`ws://127.0.0.1:${port}${at}`) } catch {} }, 100)
+      proc.on('exit', (code, signal) => { if (code !== 0) no(new Error(`browser exited with ${code ?? signal} before DevTools started: ${tail()}`)) })
+      timer = setTimeout(() => no(new Error(`no DevTools URL within 60 s: ${tail()}`)), 60000)
     }).finally(() => { clearTimeout(timer); clearInterval(poll) })
     ws = new WebSocket(wsUrl)
     await new Promise((ok, no) => { ws.addEventListener('open', ok); ws.addEventListener('error', no) })

@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Mod Kit's published results: the same mod requests built with and without Mod Kit on Claude Code 2.1.341 with Opus 5.5 (2026-12-09 and 2026-12-10), what they showed and what they lost; read before publishing a figure about Mod Kit."
+summary: "Mod Kit's published results: the same mod requests built with and without Mod Kit on Claude Code 2.1.341 with Opus 5.5 (2026-12-09 to 2026-12-11, latest on Mod Kit 0.7.0), what they showed and what they lost; read before publishing a figure about Mod Kit."
 related_files:
   - README.md
   - skills/mod-native-guide/SKILL.md
@@ -13,7 +13,7 @@ related_files:
 
 This page holds every published result about Mod Kit. It extends [Does it work?](../../README.md#does-it-work) on the README.
 
-Every result here comes from one host and one model: Claude Code 2.1.341 with Opus 5.5, on Windows 11, from 2026-12-09 to 2026-12-10. Each request was built 3 times with Mod Kit installed and 3 times without it, from the same plain request that never named Mod Kit. Every session finished on its own, and every mod it made passed `claude plugin validate` and its own tests. No other host or model has been measured.
+Every result here comes from one host and one model: Claude Code 2.1.341 with Opus 5.5, on Windows 11, from 2026-12-09 to 2026-12-11. Each request was built 3 times with Mod Kit installed and 3 times without it, from the same plain request that never named Mod Kit. Every session finished on its own, and every mod it made passed `claude plugin validate` and its own tests. No other host or model has been measured.
 
 ## The requests
 
@@ -26,7 +26,26 @@ Every result here comes from one host and one model: Claude Code 2.1.341 with Op
 
 ## Results
 
-### Latest kit (2026-12-10): band, pane, files pane and theme, 24 sessions
+### Mod Kit 0.7.0 (2026-12-11): six requests, 18 sessions with Mod Kit
+
+Mod Kit 0.7.0 built each of the six requests 3 times. The sessions without Mod Kit are the 3 per request from 2026-12-10, on the same Claude Code and model. One new session per request without Mod Kit checked that they still hold: 5 of 6 cost within a quarter of the earlier range, and the theme cost more ($1.20 against $0.72 to $0.85). Every mod, old and new, was drawn again by the current preview and scored blind in one set. Claude Code updated itself to 2.1.346 after the sessions and before most pictures; 10 mods drawn under both versions gave the same pictures, apart from a clock one pane prints.
+
+| | Without Mod Kit | With Mod Kit |
+| --- | --- | --- |
+| Ran `mod-check` and looked at its own light and dark picture | 0 of 24 | 18 of 18 |
+| Look score, band (1 to 5) | 2.5 (4 mods) | 5.0 (3 mods) |
+| Look score, panes | 3.1 (8 mods) | 4.3 (6 mods) |
+| Look score, theme | 3.0 (4 mods) | 4.0 (3 mods) |
+| Look score, all mods | 2.9 (16 mods) | 4.4 (12 mods) |
+| Mods with a likely visible defect | 3 of 16 | 0 of 12 |
+| Total cost, band, panes and theme (12 sessions) | $14.67 | $11.40 (−22%) |
+| Total cost, theme alone (3 sessions) | $2.39 | $2.24 (−6%) |
+| Total cost, footer chip and reply line (6 sessions) | $12.19 | $7.85 (−36%) |
+| Chips the preview can draw | 1 of 4 | 3 of 3 |
+
+The three likely defects were an orange count on three bands. The "without" column holds the new sessions as well as the earlier ones (all 24 in the first row), except the cost rows, which compare 3 sessions with 3. Look was compared for the band, panes and theme only; the footer chip and reply line still have no look result (see [Losses](#losses)). Only the band gap shows in both the scores and the defect checklist: the checklist found no likely defect in any pane or theme, with or without Mod Kit, so those gaps rest on the scores alone.
+
+### Kit of 2026-12-10: band, pane, files pane and theme, 24 sessions
 
 | | Without Mod Kit | With Mod Kit |
 | --- | --- | --- |
@@ -73,10 +92,12 @@ The skill carries many pixel, color and timing values. They describe the Claude 
 
 ## Losses
 
-- **Themes do not settle.** Mod Kit's themes scored higher in the first two runs (4.0 against 3.2, and 4.0 against 3.0) and lower in the latest (3.5 against 4.8). Themes made without Mod Kit restyled their message bubbles far more often; scored again in one set, the order turned over again. No theme figure here says which kind looks more native.
-- **It cost more until the start pages.** Mod Kit sessions cost 21% and then 60% more, because they read the guide, ran the checks, fixed what they found and drew the mod before stopping. With one start page per kind of mod they cost 9% less; themes alone still cost more.
+- **Themes do not settle.** Mod Kit's themes scored higher in the first two runs (4.0 against 3.2, and 4.0 against 3.0), lower in the third (3.5 against 4.8) and higher again on 0.7.0 (4.0 against 3.0). Themes made without Mod Kit restyled their message bubbles far more often; scored again in one set, the order turned over again. The three themes made without Mod Kit on 2026-12-10 scored 4.8 in their own run and 3.0 in the 0.7.0 set: the same mods, drawn and scored again, moved almost two points, far past the half-point noise below. No theme figure here says which kind looks more native.
+- **It cost more until the start pages.** Mod Kit sessions cost 21% and then 60% more, because they read the guide, ran the checks, fixed what they found and drew the mod before stopping. With one start page per kind of mod they cost 9% less, and 22% less on 0.7.0. Themes cost more until 0.7.0, where they cost 6% less, inside the noise of 3 sessions.
+- **The 0.7.0 run reused the sessions without Mod Kit.** Its "without" sessions are from the day before, on the same Claude Code and model. One new session per request checked them; the new theme session cost more than any earlier one, so the theme cost row may favor Mod Kit. Footer chips and reply lines on 0.7.0 cost a little more than with the 2026-12-10 kit ($7.85 against $6.98).
 - **Panes were even until the start pages.** Panes scored about the same in the first two runs (3.7 against 3.8, and 3.3 against 3.0). The pane start page was written after those runs, so its gain on the TODO pane may partly fit the scoring; on the files pane, which it was not written for, the gap was 3.8 against 2.2.
 - **No look result for the footer chip and reply line.** Mod Kit drew the same chip with and without those pages. The preview cannot draw a chip in `BesidePrompt`, where 2 of 3 chips made without Mod Kit sat. The defect questions flagged a known-good chip, and the reply-line mods could only be drawn from their own tests, so no look was compared.
 - **The pictures come from Mod Kit's own preview.** Mod Kit sessions tuned their mods against that same preview, so anything it draws unlike the app favors Mod Kit. Screenshots of the app, light and dark, for 4 mods (a band and a theme, with and without Mod Kit) matched the preview, after one preview fix those screenshots found. The preview leaves out the glows a theme's backdrop draws at the window's edges, and the theme pictures were cropped to the chat column, so the backdrop itself was not judged.
-- **Fixed after a run, not measured since.** The preview once flagged every theme that styled its messages, from a color it handed the app's style builder in a form the builder cannot read; the color check once failed every theme on its own palette; the look check once read "TODO" as a capitalised label; `mod-check` once stopped on a new mod's missing types; the preview once drew panes before their data. Each figure above comes from pictures and checks after those fixes. Two changes came after the last run and are in no figure: `mod-check` now reports each error `claude plugin validate` prints as a finding, with the file or field and the line it names, and the preview names a chip in `BesidePrompt`, still without drawing it.
-- **Small sample.** 3 sessions per cell. The two scoring passes differed by a point on up to 13 of 33 pictures, and scoring unchanged pictures again moved cell means by up to half a point. Treat a gap under half a point as noise.
+- **Fixed after a run, not measured since.** The preview once flagged every theme that styled its messages, from a color it handed the app's style builder in a form the builder cannot read; the color check once failed every theme on its own palette; the look check once read "TODO" as a capitalised label; `mod-check` once stopped on a new mod's missing types; the preview once drew panes before their data. Each figure above comes from pictures and checks after those fixes. The 0.7.0 run is the first with `mod-check` reporting each error `claude plugin validate` prints as a finding: 9 of its 18 sessions met at least one while building and fixed it before stopping.
+- **Small sample.** 3 sessions per cell. The two scoring passes differed by a point on up to 13 of 33 pictures (5 of 28 on 0.7.0), and scoring unchanged pictures again moved cell means by up to half a point. Treat a gap under half a point as noise.
+- **Two panes made without Mod Kit only draw in the app.** They open their pane only on Desktop, which the preview is not, so in both the 2026-12-10 and 0.7.0 sets they were drawn from a copy with that one condition removed.

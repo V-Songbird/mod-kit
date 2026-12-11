@@ -106,9 +106,9 @@ You can. Claude Code ships a short guide to the mod API, and Claude can write a 
 We asked Claude for the same mods with and without Mod Kit, 3 times each, and never told it Mod Kit was there:
 
 - **With Mod Kit, Claude checked its own work.** It ran the checks and looked at its own picture of the mod in light and dark. Without Mod Kit it never did.
-- **Bands and panes looked more native; themes did not settle.** In blind scoring of the latest run, bands and panes made with Mod Kit scored about a point higher out of 5 (3.7 against 2.7, and 3.9 against 2.5). Themes made with Mod Kit scored higher in two runs and lower in the latest (3.5 against 4.8).
-- **Fewer visible defects.** A fixed defect checklist found a likely defect in 2 of 12 mods made without Mod Kit (an orange count on two bands), and in none made with it.
-- **It no longer costs more.** With one short start page per kind of mod, the latest run cost 9% less with Mod Kit; themes alone still cost more.
+- **Bands and panes looked more native; themes did not settle.** In blind scoring of the run on Mod Kit 0.7.0, bands made with Mod Kit scored 5.0 out of 5 against 2.5, and panes 4.3 against 3.1. Themes made with Mod Kit scored higher in three runs out of four (4.0 against 3.0 on 0.7.0) and lower in one.
+- **Fewer visible defects.** A fixed defect checklist found a likely defect in 3 of 16 mods made without Mod Kit (an orange count on three bands), and in none of the 12 made with it.
+- **It costs less.** On 0.7.0, sessions with Mod Kit cost 22% less for bands, panes and themes, and 36% less for a footer chip and a reply line.
 
 It's a small sample, on Claude Code 2.1.341 with Opus 5.5, and the pictures come from Mod Kit's own preview; screenshots of the app for 4 of the mods matched it. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number and the losses.
 

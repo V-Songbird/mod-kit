@@ -165,10 +165,13 @@ const run = (cmd, args, { shell = process.platform === 'win32', ...opts } = {}) 
 }
 const tail = (s, n = 20) => s.trim().split(/\r?\n/).slice(-n).join('\n')
 const missing = (r) => r.error?.code === 'ENOENT' || r.status === 127 || (process.platform === 'win32' && r.status === 1 && /is not recognized as an internal or external command/.test(r.out))
+// A run cut off by --timeout left partial output: report the timeout, never what the partial output seems to say.
+const timedOut = (r, timeout) => r.error?.code === 'ETIMEDOUT' && { status: 'error', reason: `timed out after ${timeout / 1000} s`, fix_hint: 'Raise --timeout' }
 
 function claudeCheck(sub, mod, timeout) {
   const r = run('claude', ['plugin', sub, mod], { timeout })
   if (missing(r)) return { status: 'error', reason: '`claude` is not on PATH', fix_hint: 'Install Claude Code, or pass --skip validate,test' }
+  if (timedOut(r, timeout)) return timedOut(r, timeout)
   if (r.error) return { status: 'error', reason: String(r.error.message), fix_hint: 'Raise --timeout' }
   if (r.status === 0) return { status: 'pass' }
   const findings = sub === 'validate' ? validateFindings(r.out, mod) : []
@@ -208,6 +211,7 @@ function colorsCheck(mod, opts) {
     const out = path.join(tmp, 'colors.json')
     const args = [path.join(HERE, 'check-mod-colors.js'), ...(opts.types ? ['--types', opts.types] : []), ...(opts.exceptions ? ['--exceptions', opts.exceptions] : []), '--json', out, mod]
     const r = run(process.execPath, args, { shell: false, timeout: opts.timeout })
+    if (timedOut(r, opts.timeout)) return timedOut(r, opts.timeout)
     if (r.status === 2) return { status: 'error', reason: tail(r.out, 3), fix_hint: 'Pass --types with the claude-code.d.ts in the types/ folder of the bundled plugin-authoring skill, or open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/' }
     const { findings, summary } = JSON.parse(fs.readFileSync(out, 'utf8'))
     const rows = findings.filter((f) => f.status !== 'theme-input').map((f) => ({ file: f.file, line: f.line, check: 'colors', rule: '1', value: f.value, message: `${f.rule}${f.status === 'violation' ? '' : ` (${f.status})`}`, fix: f.rule === 'stale-exception' ? 'Remove the exception the source no longer needs' : 'Paint with a ThemeKey; a raw value needs an approved entry in --exceptions' }))
@@ -236,6 +240,7 @@ function typesCheck(mod, opts) {
 function tscCheck(project, mod, timeout) {
   const r = run('tsc', ['-p', project, '--skipLibCheck', 'false', '--noEmit', '--pretty', 'false'], { timeout, shell: true })
   if (missing(r)) return { status: 'error', reason: '`tsc` is not on PATH', fix_hint: 'npm install -g typescript, or pass --skip types' }
+  if (timedOut(r, timeout)) return timedOut(r, timeout)
   const global = r.out.match(/^error TS\d+: .*$/gm)
   if (global) return { status: 'error', reason: global.join('\n'), fix_hint: 'Open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/' }
   const errors = [...r.out.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+): (.*)$/gm)]

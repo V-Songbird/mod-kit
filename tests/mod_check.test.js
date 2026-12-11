@@ -183,6 +183,21 @@ test("--allow that is not a JSON array is a usage error, not a crash", () => {
   assert.match(r.stderr, /--allow takes a JSON array/);
 });
 
+// A run cut off by --timeout says so, rather than reading the missing output as a clean mod with broken engine types.
+for (const [name, args, opts] of [
+  ["types", ["--only", "types", path.join(FIX, "types-pass")], { skip: !HAS_TSC && "tsc is not on PATH" }],
+  ["colors", ["--only", "colors", "--types", path.join(COLORS, "types.d.ts"), "--exceptions", path.join(COLORS, "exceptions.json"), path.join(COLORS, "fail-mod")], {}],
+]) {
+  test(`a ${name} run cut off by --timeout reports a timeout, exit 2`, opts, () => {
+    const r = check(["--timeout", "0.001", ...args]);
+    assert.equal(r.status, 2, r.stderr || JSON.stringify(r.report));
+    const c = r.report.mods[0].checks[0];
+    assert.equal(c.status, "error", JSON.stringify(c));
+    assert.match(c.reason, /timed out/);
+    assert.match(c.fix_hint, /Raise --timeout/);
+  });
+}
+
 for (const [name, want, status] of [
   ["types-pass", 0, "pass"],
   ["types-fail", 1, "fail"],

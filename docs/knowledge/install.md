@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "How to install Mod Kit in Claude Code, check that it worked and update it to a new release; Mod Kit has no Codex or Antigravity package."
+summary: "How to install Mod Kit in Claude Code, check that it worked and update it to a new release."
 related_files:
   - README.md
   - .claude-plugin/plugin.json
@@ -11,7 +11,7 @@ related_files:
 
 This page says how to install Mod Kit, how to tell it worked and how to move to a new release. The short form is in the README, under [Install](../../README.md#install).
 
-Mod Kit works in Claude Code only. It has no Codex package and no Antigravity package.
+Mod Kit works in Claude Code only.
 
 ## Claude Code
 

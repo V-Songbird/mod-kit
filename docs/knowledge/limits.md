@@ -13,7 +13,7 @@ This page lists every current limit of Mod Kit and what it means for you. The RE
 
 | Limit | What it means for you |
 | --- | --- |
-| Claude Code only | Mod Kit has no Codex or Antigravity package, because mods are a Claude Code feature. |
+| Claude Code only | Mod Kit has one package, for Claude Code, because mods are a Claude Code feature. |
 | Measurements belong to a named build | Every pixel, color and behavior holds for the Claude Desktop and Claude Code build its label names ([evidence labels](how-it-works.md#evidence-labels)). On a newer build, treat a value as likely rather than certain until re-checked. |
 | Unverified rules rest on inference or an unseen claim | A rule labelled `UNVERIFIED` is inferred, or stated and never seen where a look rests on it. Do not ship a look that depends on it without a screenshot. |
 | Screenshots settle how a mod looks | Check the desktop app in light and dark, and the terminal, with real screenshots before shipping. |

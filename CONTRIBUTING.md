@@ -2,7 +2,7 @@
 
 Mod Kit is a standalone Claude Code plugin with a single maintainer. Contributions are welcome as bug reports, suggestions and pull requests.
 
-One package serves Claude Code. Mod Kit has no Codex or Antigravity package, because mods are a Claude Code feature.
+One package serves Claude Code, because mods are a Claude Code feature.
 
 ---
 
@@ -84,7 +84,7 @@ One preview test starts a headless Edge, Chrome or Chromium on a page of its own
 
 CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It parses `.claude-plugin/plugin.json`, runs the README nav check and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
 
-Validate the package for Claude Code with `claude plugin validate --profile directory .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`references/verification-and-probe.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line. Mod Kit has no Codex or Antigravity package to validate.
+Validate the package for Claude Code with `claude plugin validate --profile directory .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`references/verification-and-probe.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line.
 
 ---
 

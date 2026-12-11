@@ -160,7 +160,7 @@ This page shows what you can build and how Mod Kit works on real codebases. It i
 
 **Source & install:** [`V-Songbird/mod-works/task-note-keeper`](https://github.com/V-Songbird/mod-works/tree/main/task-note-keeper) · `/plugin install task-note-keeper --marketplace V-Songbird/mod-works`
 
-**What it builds.** A minimal, UI-less mod (`hooks/register.ts` only). In projects that have a `docs/tasks/` directory, it counts successful `Write` and `Edit` tool calls since any `docs/tasks/*.md` file was last written. After 15 edits without a checkpoint, it injects one hidden reminder asking the model to update the task note's checklist, changed files and next action, then resets the counter as soon as a task note is written. Projects without `docs/tasks/` are left completely alone. It renders no UI elements and makes zero model calls.
+**What it builds.** A minimal, UI-less mod (`hooks/register.ts` only). In projects that keep task notes as Markdown files in a `tasks` folder under `docs`, it counts successful `Write` and `Edit` tool calls since a task note was last written. After 15 edits without a checkpoint, it injects one hidden reminder asking the model to update the task note's checklist, changed files and next action, then resets the counter as soon as a task note is written. Projects without that folder are left completely alone. It renders no UI elements and makes zero model calls.
 
 **How Mod Kit works here.**
 

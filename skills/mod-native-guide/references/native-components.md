@@ -2,7 +2,7 @@
 
 The topic index, "What Desktop already shows, by topic", names the build of each row: Desktop 18.19841.1.0 or 5.11492.5.0. Everything below the index was read on Desktop 5.11492.5.0 unless a line says otherwise.
 
-CODE: read by two helpers in the renderer bundle (a Desktop bundle file, a Desktop bundle file, the Code-tab chunks) and spot-checked by the coordinator (12 constants re-read: tooltip delay and width, toast timeout, list caps, rail width, desktop cursor). Sizes are compact | comfortable px; Desktop runs comfortable with the second color layer, so take the second figure (and 28, not 32, for a control height with a mouse: `harness-measurements.md`). More components: `native-catalog.md`; the surfaces around a mod: `codetab-surfaces.md`. This is the look to match; a mod reaches it only through the elements in `desktop-elements.md`.
+CODE: read in the Desktop app's renderer code; 12 constants re-read (tooltip delay and width, toast timeout, list caps, rail width, desktop cursor). Sizes are compact | comfortable px; Desktop runs comfortable with the second color layer, so take the second figure (and 28, not 32, for a control height with a mouse: `harness-measurements.md`). More components: `native-catalog.md`; the surfaces around a mod: `codetab-surfaces.md`. This is the look to match; a mod reaches it only through the elements in `desktop-elements.md`.
 
 ## What Desktop already shows, by topic
 
@@ -118,7 +118,7 @@ Summaries: a count ("3"), `{done} of {total}`, `{count} running`, a whole percen
 
 - Footer row ("chin"): min height one control, footnote, text-secondary, 6 px above; items are ghost Buttons forced to regular weight and text-secondary; hover 10% ink; order branch, worktree, model and effort, permission mode. A mod's footer chip sits in this row.
 - Send: a square primary Button (24 px). Stop: ghost icon-only.
-- Usage popover: 360 px wide, padding 12 px; rows label left (footnote, primary), value right (footnote, muted, tabular); bar **4 px high, radius 3 px**, track `bg-alpha-1` in the code (5% ink) but 10% black and 10% white on screen in 4.16336, each with a 1 px edge one step stronger (OBS, `native-screens.md`); fill `fill-accent`, `fill-warning` from 75% used, `fill-danger` from 90% (CODE, re-read, a Desktop bundle file @504135); strings "{percent}% used". The footer ring is 12 px, stroke 2, round caps.
+- Usage popover: 360 px wide, padding 12 px; rows label left (footnote, primary), value right (footnote, muted, tabular); bar **4 px high, radius 3 px**, track `bg-alpha-1` in the code (5% ink) but 10% black and 10% white on screen in 4.16336, each with a 1 px edge one step stronger (OBS, `native-screens.md`); fill `fill-accent`, `fill-warning` from 75% used, `fill-danger` from 90% (CODE, re-read, a Desktop bundle file); strings "{percent}% used". The footer ring is 12 px, stroke 2, round caps.
 
 ## Transcript
 

@@ -207,7 +207,7 @@ const legend = !isTerminal ? (
 
 - **Where the card goes in the tree.** It is a child of the section head's keyed row Box, after the Button and the count: `git-pane` passes it as the head's last child (`<Box key="head-history" flexDirection="row" …>{button}{count}{legend}</Box>`). That keyed Box is the visible anchor of rule 7; `top={1} left={1}` puts the card one row under it. The hidden card itself has no `key` (a keyed hidden Box is refused, recipe 4).
 - `rows` is a list of `[glyph, label]` pairs. A row may lead with a colored mark instead of a `subtle` glyph when it explains a color: give the mark the same key or approved hex as the thing it explains, never a new color.
-- **The key needs an approval.** `composerSidebarBackground` is an untyped theme key (so is `userMessageBackground`, the page surface): scripts/check-mod-colors.mjs (kept in the source repository, not shipped) flags it as "untyped theme key" and the check fails until scripts/mod-colors.allow.json (kept in the source repository, not shipped) has an owner-approved entry for that mod and value. the former Roadmap pane mod had one (2026-11-03; it is not in this repository's file) and `git-pane` has one for this legend (2026-11-14, the owner's yes in a question dialog). For any other mod, ask the owner before adding the prop; never write the entry without that yes. No typed key (the checker's list, from the 2.1.317 types) maps to a surface token in the engine's table; the typed `diffAddedDimmed` and `diffRemovedDimmed` are tinted backgrounds, not surfaces.
+- **The key needs an approval.** `composerSidebarBackground` is an untyped theme key (so is `userMessageBackground`, the page surface): a mod color check flags it as "untyped theme key" and the check fails until its allow list has an approved entry for that mod and value. the former Roadmap pane mod had one (2026-11-03; it is not in this repository's file) and `git-pane` has one for this legend (2026-11-14, the owner's yes in a question dialog). For any other mod, ask the owner before adding the prop; never write the entry without that yes. No typed key (the checker's list, from the 2.1.317 types) maps to a surface token in the engine's table; the typed `diffAddedDimmed` and `diffRemovedDimmed` are tinted backgrounds, not surfaces.
 - Where it lands: in place, under the head and over the rows below it (OBS for the placement). It is not lifted, so the pane clips it: keep it short and near the top of a list.
 - `composerSidebarBackground` is the panel surface. Inside a dock pane the app sets that surface to the pane's own color (CODE, `desktop-tokens.md`: `#191919` in dark, white in light), so the card is opaque, the same color as the pane, with only its ring to separate it (OBS 5.11492, dark and light: `#191919` with a `#474747` ring, white with a ring near `#cecece`). As a border (recipe 2's ring) the key has not been captured on 5.11492; the rim once blamed on it belonged to another mod (recipe 2). The harness has no pane ground and drew it `#1f1f1f`. The key is valid on both sides: the CLI's own sidebar uses it as a `backgroundColor` (CODE, engine 2.1.325).
 - With that background the card covers plain rows, `position: relative` rows and Button rows at every point sampled (HARNESS, both themes, case `hover-card-pane-solid`).
@@ -280,7 +280,7 @@ OBS at 66 and 38 columns. `git-pane`, `key="card"`.
 
 - The card opens directly under the row that was pressed.
 - Actions wrap; nothing is cut at 38 columns.
-- Card foot with one main action: the other action left as `secondary`, main action right as `primary`. A `plain dimColor` label alone at a foot's left reads as text: the owner missed one (OBS, 5.11492, the source repository's look rules (not shipped) rule 10b).
+- Card foot with one main action: the other action left as `secondary`, main action right as `primary`. A `plain dimColor` label alone at a foot's left reads as text: the owner missed one (OBS, 5.11492).
 
 ```tsx
 <Box key="card-actions" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1} marginTop="sm">
@@ -379,7 +379,7 @@ OBS. The swatch Svg is the former Roadmap pane mod's, historical: Foreman's Road
 
 10 × 10 with `rx="2"` is the native Context legend swatch, the one that sits beside list rows; the 12 × 12, `rx="3"` swatch of `native-components.md` belongs to chart legends, which a mod does not draw. A larger radius reads as a circle (owner complaint).
 
-- `SWATCH` maps each section to a literal fill, because no theme key reaches an Svg. Each literal is a hex and needs the owner's approval and an allow entry for the mod (rule 1). Approved today, per mod, in scripts/mod-colors.allow.json (kept in the source repository, not shipped): `git-pane` has `#2a78d6` (the accent blue) for its lanes. The former Roadmap pane mod had `#2a78d6`, `#1baf7a`, `#eb6834` and `#898781`; those entries are not in this repository's file. A new mod has none: propose the same four to the owner before writing them.
+- `SWATCH` maps each section to a literal fill, because no theme key reaches an Svg. Each literal is a hex and needs the owner's approval and an allow entry for the mod (rule 1). Approved today, per mod: `git-pane` has `#2a78d6` (the accent blue) for its lanes. The former Roadmap pane mod had `#2a78d6`, `#1baf7a`, `#eb6834` and `#898781`; those entries are not in this repository's file. A new mod has none: propose the same four to the owner before writing them.
 - The swatch, the bar piece and the row dot of one section share one color: the key where a key can be used, the approved literal in the Svg.
 - `isTerminal ||` does the work. `'Svg' in ui` is true on the terminal too and only guards an engine too old to know `Svg` (traps row 46).
 - Why not the glyph on Desktop: a `■` there is 10 px with square corners and color fringes at its edges (OBS 5.11492, Foreman's Roadmap pane; traps row 42).
@@ -508,7 +508,7 @@ OBS, Desktop 88 columns, 60 rows. `git-pane`, lanes.
 )}
 ```
 
-One image Svg per row, one width for all rows, `currentColor` with opacity for neutral lines, `stroke-linecap="butt"`, the accent lane as the single approved literal. Each row stays a Button. Width tiers: hash and all refs from 48 columns, one ref `+n` from 32 to 47, no graph under 32. About six nodes per row: near 300 rows the tree passes the 2,000-node cap of Desktop 6.28899 (CODE 6.28899; on 18.19841 the entry count refuses a mod's tree past 160,000 entries, CODE 18.19841, `ke` in chunk `c5539b346`), so cap the list and add "Show more".
+One image Svg per row, one width for all rows, `currentColor` with opacity for neutral lines, `stroke-linecap="butt"`, the accent lane as the single approved literal. Each row stays a Button. Width tiers: hash and all refs from 48 columns, one ref `+n` from 32 to 47, no graph under 32. About six nodes per row: near 300 rows the tree passes the 2,000-node cap of Desktop 6.28899 (CODE 6.28899; on 18.19841 the entry count refuses a mod's tree past 160,000 entries, CODE 18.19841, `ke`), so cap the list and add "Show more".
 
 On screen in 5.11492, dark (OBS): rows of 24 px; a 1.5-unit stroke draws as 2 px at 75% of its color; a node dot is 8 px. For 4 px at each row boundary the line was at full strength and 2 px wide: a bead, visible when enlarged.
 
@@ -516,7 +516,7 @@ On screen in 5.11492, dark (OBS): rows of 24 px; a 1.5-unit stroke draws as 2 px
 
 ## 20. Language (shipped form; its source of the language is under review)
 
-This is what the three mods ship, and the owner objected to its result on 2026-11-07: the band was in Spanish while the app's interface was in English. Copy the catalog shape; do not treat `language` as settled. Before using it in a new mod, read owner-standards.md (kept in the source repository, not shipped), language, and ask the owner which source wins.
+This is what the three mods ship, and the owner objected to its result on 2026-11-07: the band was in Spanish while the app's interface was in English. Copy the catalog shape; do not treat `language` as settled. Before using it in a new mod, ask the owner which source wins.
 
 OBS (the code runs as written). Same code in three mods (an arrow helper that receives `$` across files refuses to load, so it is copied).
 
@@ -531,7 +531,7 @@ async function stringsOf($: EngineInterface): Promise<Strings> {
 }
 ```
 
-`EN` is complete; `ES: typeof EN` is typed against it; plurals and placeholders are functions. Every `Intl` call passes the locale (the engine's default is `en-US` whatever the OS says). Known gap: `language` is Claude Code's reply language, not Desktop's interface language, which lives in the app's `config.json` `locale`. See owner-standards.md (kept in the source repository, not shipped).
+`EN` is complete; `ES: typeof EN` is typed against it; plurals and placeholders are functions. Every `Intl` call passes the locale (the engine's default is `en-US` whatever the OS says). Known gap: `language` is Claude Code's reply language, not Desktop's interface language, which lives in the app's `config.json` `locale`.
 
 ## 21. Redraw, toasts, safe hooks
 
@@ -587,7 +587,7 @@ return (
 
 - Marks: `●` in `success` and `✕` in `error`, so the shape differs as well as the color and the pair survives a colorblind theme. `●` is in the project's seen-safe set for Windows Terminal; `✕` is the CLI's own close mark there but no mod has shipped it (UNVERIFIED in the owner's font): ask for a terminal screenshot. `✓` and `✗` are the CLI's status marks; the project found `✔ ☑` to vary by font and has not tried those two.
 - Wording: "No results" for an empty list, "No matches" under an active filter, "{passed} of {total} passed" for the summary, "Reading…" while loading: the app's own strings (`codetab-surfaces.md`, empty and loading states).
-- Pane title: not one of the words the host uses. scripts/check-mod-look.mjs (kept in the source repository, not shipped) refuses `Context`, `Changes`, `Files`, `Results`, `Environment`, `Usage`, `Memory`, `Diff`, `Terminal` and their Spanish forms. So this pane is titled "Tests", and "Results" is only a head inside it.
+- Pane title: not one of the words the host uses. A look check refuses `Context`, `Changes`, `Files`, `Results`, `Environment`, `Usage`, `Memory`, `Diff`, `Terminal` and their Spanish forms. So this pane is titled "Tests", and "Results" is only a head inside it.
 - `$.ui.open({ id, title })` with nothing else: `focus`, `closeOnEscape` and `holdToasts` are for a dialog the person answers and leaves, not for a pane that stays.
 - Up to about 300 rows before Desktop's node cap; cap the list and add "Show more".
 
@@ -595,7 +595,7 @@ return (
 
 CODE for the geometry, HARNESS for how it draws (harness case `icon`: a 16 × 16 image, centered on the text line, 7.5 px from the label with `columnGap={1}`; the host writes `color="rgba(0, 0, 0, 0.9)"` into the source, so `currentColor` is the plain ink). UNVERIFIED in the app: no shipped mod draws one. Propose it to the owner with a screenshot before shipping; until then a word or one of the accepted glyphs (recipe 10's `◉` and `○`, or recipe 22's `●`) is the seen form.
 
-The engine draws its own two icons (the Select caret and the option check) as `viewBox="0 0 16 16"`, `fill="none"`, `stroke="currentColor"`, `stroke-width="1.5"`, round caps and joins (engine chunk @142333). Native icons beside text are 16 px (12 px inside a chip, 20 px in a row's lead slot). Copy that grammar:
+The engine draws its own two icons (the Select caret and the option check) as `viewBox="0 0 16 16"`, `fill="none"`, `stroke="currentColor"`, `stroke-width="1.5"`, round caps and joins (engine chunk). Native icons beside text are 16 px (12 px inside a chip, 20 px in a row's lead slot). Copy that grammar:
 
 ```tsx
 const ICON = (d: string, opacity = 1) =>

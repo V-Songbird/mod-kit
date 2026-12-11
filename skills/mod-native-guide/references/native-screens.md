@@ -1,8 +1,8 @@
 # Native Claude Desktop, measured on screen (builds 4.16336.0 and 5.11492.5)
 
-OBS: 34 screenshots the owner took of the running app on 2026-11-03 and 2026-11-04, dark and light, Windows at 100% scale, with a mouse. Read on 2026-11-14 and measured to the pixel with scripts/harness/scan.ps1 (kept in the source repository, not shipped) (color runs along one row or column). The build is on screen in two of them ("Novedades", 3 de noviembre de 2026, `4.16336.0`; Configuración › Sistema, `4.16336.0`).
+OBS: 34 screenshots of the running app on 2026-11-03 and 2026-11-04, dark and light, Windows at 100% scale, with a mouse. Read on 2026-11-14 and measured to the pixel (color runs along one row or column). The build is on screen in two of them ("Novedades", 3 de noviembre de 2026, `4.16336.0`; Configuración › Sistema, `4.16336.0`).
 
-This is the only place in the skill where **native** controls were measured on a real screen. The tables down to "Type and layout seen" are build 4.16336, one build behind the code this skill reads. The last three sections are build **5.11492.5**: seventeen captures the owner took on 2026-11-14 (ten dark, seven light), with three mods on screen. Copies of the shots: a private record of the source repository (not shipped) (file names keep the capture time) and a private record of the source repository (not shipped).
+This is the only place in the skill where **native** controls were measured on a real screen. The tables down to "Type and layout seen" are build 4.16336, one build behind the code this skill reads. The last three sections are build **5.11492.5**: seventeen captures the owner took on 2026-11-14 (ten dark, seven light), with three mods on screen.
 
 How to read a row: "28 px" is a count of pixel rows of one fill, taken through the middle of the box, away from its rounded corners (a scan near a corner reads 2 px short: the first pass made that mistake on two rows, and an independent re-measure caught it).
 
@@ -79,7 +79,7 @@ A switch is 1.8 times as wide as it is high in all three sizes, as the code says
 
 ## Text: ink and size measured
 
-Measured with scripts/harness/ink.ps1 (kept in the source repository, not shipped) (the pixel farthest from the background in a rectangle, and the rows the glyphs cover), 33 text runs. Gray inks are reliable; thin colored glyphs are not (subpixel rendering tints them: the red of `−90` read as `#cd2054`).
+Measured as the pixel farthest from the background in a rectangle, and the rows the glyphs cover), 33 text runs. Gray inks are reliable; thin colored glyphs are not (subpixel rendering tints them: the red of `−90` read as `#cd2054`).
 
 | Role, as seen | Light | Dark | Equals |
 |---|---|---|---|
@@ -113,7 +113,7 @@ Glyph heights (capitals and digits, no descender): 9 px for the rail section tit
 
 ## Build 5.11492.5, native controls (dark)
 
-OBS, 2026-11-14: seven owner captures, dark, 100% scale; the version reads `5.11492.5` in Configuración › Sistema. 182 scans and ink runs with `scan.ps1` and `ink.ps1`; the raw runs are in a private record of the source repository (not shipped) and `scan2-5.11492.txt`.
+OBS, 2026-11-14: seven owner captures, dark, 100% scale; the version reads `5.11492.5` in Configuración › Sistema. 182 scans and ink runs.
 
 | Thing | 5.11492.5 | Against 4.16336 |
 |---|---|---|
@@ -184,7 +184,7 @@ How items 2 and 3 stayed "cause open" for a day: the capture was read as the for
 
 ## Build 5.11492.5, light theme (native and mods)
 
-OBS, seven owner captures of 2026-11-14 (11 to 17): the band with the composer and footer, the session panel beside `git-pane`, a lifted hover card, the History legend, a commit card, a hovered effort segment, Settings › Sistema. Every size equals the dark reading; only colors change, and each color is the value the code and the harness gave for light. Raw runs: a private record of the source repository (not shipped).
+OBS, seven owner captures of 2026-11-14 (11 to 17): the band with the composer and footer, the session panel beside `git-pane`, a lifted hover card, the History legend, a commit card, a hovered effort segment, Settings › Sistema. Every size equals the dark reading; only colors change, and each color is the value the code and the harness gave for light.
 
 **Inks on white.** Primary `#191919` (90% black). Secondary `#666666` (60% black): native descriptions, nav labels, the effort word, and a mod's `subtle` and `dimColor` alike. Muted `#878787` (47% black): placeholders, native far-end counts. On the band's fill the same two inks read `#181818` and `#616161`. A link is `#1757ac`.
 

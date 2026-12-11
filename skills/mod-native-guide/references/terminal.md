@@ -1,6 +1,6 @@
 # The terminal side (engine 2.1.325, partly re-read on 2.1.330)
 
-CODE: read by a helper in the carved engine modules of 2.1.325 (an engine module renderer, an engine module validators and tables, an engine module themes, an engine module sites) and spot-checked by the coordinator (spacing table, Progress lowering, Button drawing, 8 constants). OBS lines are owner screenshots of Windows Terminal. Theme values: data/terminal-themes-2.1.330.tsv (kept in the source repository, not shipped).
+CODE: read in the engine modules of 2.1.325 (renderer, validators and tables, themes, sites). OBS lines are screenshots of Windows Terminal.
 
 2.1.330 re-read (2026-11-26): the validators, element tables and Progress lowering are in an engine module, the themes in an engine module. Confirmed there: the 12-element table, the depth, node and character limits, Progress lowering, the toast bounds and default, the band controls. The Ink drawing of each element (Button brackets, Input hint, Select window, Markdown rows, border styles) was not located: the carve was narrow and searched literal glyphs, which the code writes escaped. Those rows stay 2.1.325 readings.
 

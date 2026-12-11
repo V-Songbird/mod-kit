@@ -4,7 +4,7 @@ Re-run on 2026-11-26 with 6.28899's builder and stylesheets, four variants (ligh
 
 What Desktop's own DOM builder and stylesheet draw for a mod tree, measured in a browser with `getComputedStyle` and `getBoundingClientRect`, and checked against two owner screenshots of the real app.
 
-Label **HARNESS**: the engine chunk's builder, the app's three stylesheets, and the site wrapper copied from the engine's own React wrapper, mounted on a loopback page. It is the real code, not the real app: the Code tab's own page CSS, the pane chrome and the schema check before the builder are not in it. How to run it: regenerate.md (kept in the source repository, not shipped), step 10. Cases: scripts/harness/harness-cases.js (kept in the source repository, not shipped).
+Label **HARNESS**: the engine chunk's builder, the app's three stylesheets, and the site wrapper copied from the engine's own React wrapper, mounted on a loopback page. It is the real code, not the real app: the Code tab's own page CSS, the pane chrome and the schema check before the builder are not in it.
 
 ## Desktop 6.28899.6: two corrections
 
@@ -17,7 +17,7 @@ Found with Mod Kit's Desktop preview script on Desktop 6.28899.6.0, engine 2.1.3
 
 **Desktop draws at `comfortable` density with the second color layer.** Evidence, in order of strength:
 
-- OBS, pixel scan of `2026-11-03-4.16336-panel-band-footer-light.png` (owner shot, 96 dpi, read with scripts/harness/scan.ps1 (kept in the source repository, not shipped)): a mod's default Button is 28 px tall with fill `#f2f2f2` (5% black on white); an Input is 28 px tall with a 1 px `#ebebeb` ring; the band is a 40 px card `#f3f3f3`; the band meter is 6 px tall with fill `#257de0`. Each equals the harness at comfortable + layer and none equals compact or the base colors (24 px, `#2a78d6`).
+- OBS, pixel scan of `2026-11-03-4.16336-panel-band-footer-light.png` (96 dpi): a mod's default Button is 28 px tall with fill `#f2f2f2` (5% black on white); an Input is 28 px tall with a 1 px `#ebebeb` ring; the band is a 40 px card `#f3f3f3`; the band meter is 6 px tall with fill `#257de0`. Each equals the harness at comfortable + layer and none equals compact or the base colors (24 px, `#2a78d6`).
 - OBS, `036-owner-66col-light.png` and `-dark.png` (git-pane, a later build), pixel scan: the mod's "filtrar" Button is 28 px tall, fill `#f2f2f2` in light and `#3b3b3b` on a `#191919` surface in dark (15% white over the layer's dark surface); the Input is 28 px tall with fill `#252525` (5% white). The mod measured that pane as 66 columns; its text spans about 510 px, 7.7 px per column (the comfortable `ch` is 7.55; compact would give 462 px).
 - OBS, a reviewer's independent scan of `2026-11-03-4.16336-panel-band-footer-dark.png`: mod Buttons 28 px tall with fill `#3b3b3b` on `#191919`, the band card `#252525` and 40 px, the band meter 6 px of `#257de0`.
 - CODE: `index.html` ships `<html class="cds-root" data-density="comfortable" data-cds-fizzy-lake="color panels type">`; the root component falls back to `comfortable`; `densityOverride` occurs twice in the bundle, once in that fallback and once in a list of retired storage keys; nothing sets `data-density`. The color layer is off only on `/mobile/` paths, an embedded context, or a non-Electron `Claude/` user agent.
@@ -142,7 +142,7 @@ These are for comparison when reading a screenshot. A mod writes the key, never 
 
 ## Other
 
-- `Svg` with a non-empty `alt` draws an `<img>` with a data URL at the given size. The app's schema refused an `alt` that is empty after trimming (`alt: trim().min(1)`, CODE on a build before 18.19841). Desktop 18.19841.1.0 reads `alt` as a trimmed string with no minimum length, so an empty `alt` draws there (CODE 18.19841, the Svg schema in chunk `c5539b346`). The harness skips the schema, so it cannot show a refusal.
+- `Svg` with a non-empty `alt` draws an `<img>` with a data URL at the given size. The app's schema refused an `alt` that is empty after trimming (`alt: trim().min(1)`, CODE on a build before 18.19841). Desktop 18.19841.1.0 reads `alt` as a trimmed string with no minimum length, so an empty `alt` draws there (CODE 18.19841, the Svg schema). The harness skips the schema, so it cannot show a refusal.
 - `wrap="truncate-end"` on a plain Button inside `<Box flexGrow={1} minWidth={0}>` ends in "…" at the pane edge.
 - The cursor over every control is the arrow (`--cds-cursor-interactive: default` on Desktop).
-- Pointer devices get smaller controls than touch: `--cds-h-control` is 28 px under `@media (hover:hover) and (pointer:fine)` and 32 px otherwise at comfortable. data/desktop-tokens-5.11492.tsv (kept in the source repository, not shipped) holds the 32 (it does not apply media blocks).
+- Pointer devices get smaller controls than touch: `--cds-h-control` is 28 px under `@media (hover:hover) and (pointer:fine)` and 32 px otherwise at comfortable. A token table resolved without media blocks holds the 32.

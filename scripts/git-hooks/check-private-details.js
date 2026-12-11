@@ -9,7 +9,7 @@
 //
 // With no list, as on a fork or Dependabot pull request, the run is reported
 // as unchecked and exits 0. Exit 1 is a match, exit 2 a run that could not read
-// the pull request. The idea comes from roost (MIT); the code is written fresh.
+// the pull request.
 
 const fs = require("fs");
 const { execFileSync } = require("child_process");

@@ -1,6 +1,6 @@
 # What the types say about behaviour: events, state, limits, test kit (engine 2.1.325, anchors re-found in 2.1.330)
 
-DOC 2.1.325: the rest of `types/claude-code.d.ts` (24,261 lines) and `reference.md` lines 1-149, read by a helper on 2026-11-14 (third pass). "D:n" is a line of the types file, "R:n" of `reference.md`. In 2.1.330 the types file has 28,577 lines and `reference.md` 367, restructured. A second helper found about twenty of the anchors below with the same wording on 2026-11-26; those now give the 2.1.330 number (D:49, 1051, 3309, 4153, 4174, 6944, 7759, 8787, 11128, 14718, 18160, 18813, 21723, 22655; R:97, 122). Every other D: or R: number, and the coverage ranges, are 2.1.325 lines. api-digest.md (kept in the source repository, not shipped) holds elements, props and sites; this file holds everything else that changes what a mod shows.
+DOC 2.1.325: the rest of `types/claude-code.d.ts` (24,261 lines) and `reference.md` lines 1-149, read on 2026-11-14. "D:n" is a line of the types file, "R:n" of `reference.md`. In 2.1.330 the types file has 28,577 lines and `reference.md` 367, restructured. About twenty of the anchors below were found again with the same wording on 2026-11-26; those now give the 2.1.330 number (D:49, 1051, 3309, 4153, 4174, 6944, 7759, 8787, 11128, 14718, 18160, 18813, 21723, 22655; R:97, 122). Every other D: or R: number, and the coverage ranges, are 2.1.325 lines. This file holds what changes what a mod shows beyond elements, props and sites.
 
 Every line here is a **promise in the types** (DOC 2.1.325, or DOC 2.1.330 for the anchors line 3 says were re-found there), not something seen on a surface. A look that rests on one is UNVERIFIED on Desktop unless `traps.md` or `engine-behaviour.md` says otherwise.
 
@@ -67,7 +67,7 @@ Coverage: read in full D:1-99, 140-705, 760-890, 1230-1440, 1830-2395, 2900-3145
 ## Language and accessibility
 
 - The types have **no** locale, interface-language, timezone or reduced-motion API. The only `language` is `Code`'s highlighter id (D:1702).
-- `$.settings.read({ key })` reads any settings key by name, but no key is documented for language or theme (D:3826). How the shipped mods find the interface language is a project convention under review (owner-standards.md (kept in the source repository, not shipped)).
+- `$.settings.read({ key })` reads any settings key by name, but no key is documented for language or theme (D:3826). How a mod finds the interface language is not settled: see `traps.md`, trap 24.
 - Accessibility in the types: the desktop Button's accessible name is its label (D:1184); `Progress` has a label (D:8788); the band hint is read as a screen reader reads it (D:11345). Nothing else. `engine-behaviour.md` has what the Desktop code adds (roles, `aria-describedby` on hover anchors, focus ring).
 
 ## Test kit: what it can and cannot prove

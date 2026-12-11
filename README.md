@@ -99,18 +99,18 @@ You can. Claude Code ships a short guide to the mod API, and Claude can write a 
 
 *Illustration of the difference, not a measurement.*
 
-**Already have a theme pack or a status line plugin?** Those are finished mods. Mod Kit is for making your own: none of the mod and theme plugins we checked gives Claude the app's measured colors, a light and dark preview, or one command that checks a mod.
+**Already have a theme pack or a status line plugin?** Those are finished mods. Mod Kit is for making your own, with the app's measured colors, a light and dark preview and one command that checks a mod.
 
 ## Does it work?
 
-We asked Claude for the same mods again and again, half the time with Mod Kit and half without, and never told it Mod Kit was there. After each batch we fixed what it showed and ran it again; the third batch had 24 sessions, with a fourth mod the guide was not written against:
+We asked Claude for the same mods with and without Mod Kit, 3 times each, and never told it Mod Kit was there:
 
-- **With Mod Kit, Claude checked its own work every time.** It ran the checks and looked at its own picture of the mod in light and dark in every session. Without Mod Kit it never did.
-- **The mods looked more native, except themes.** In two blind reviews of the third batch, bands and panes made with Mod Kit scored about a point higher out of 5 (3.7 against 2.7, and 3.9 against 2.5). Themes went the other way this time (3.5 against 4.8), after Mod Kit's themes had scored higher in the first two batches; a second look showed the reviewer's verdict on themes turns over from one review to the next, so no theme figure here settles which looks more native.
-- **Fewer visible defects.** A second, deterministic judge (Gemini) found a likely defect in 2 of 12 mods made without Mod Kit (an orange count on two bands), and in none made with it.
-- **It no longer costs more.** The second batch cost 60% more with Mod Kit. With one short start page per kind of mod, the third cost 9% less; themes alone still cost more. A fourth batch, on a footer chip and a line under each reply, cost 43% less with Mod Kit than without it, and 28% less than with the kit before those two start pages.
+- **With Mod Kit, Claude checked its own work.** It ran the checks and looked at its own picture of the mod in light and dark. Without Mod Kit it never did.
+- **Bands and panes looked more native; themes did not settle.** In blind scoring of the latest run, bands and panes made with Mod Kit scored about a point higher out of 5 (3.7 against 2.7, and 3.9 against 2.5). Themes made with Mod Kit scored higher in two runs and lower in the latest (3.5 against 4.8).
+- **Fewer visible defects.** A fixed defect checklist found a likely defect in 2 of 12 mods made without Mod Kit (an orange count on two bands), and in none made with it.
+- **It no longer costs more.** With one short start page per kind of mod, the latest run cost 9% less with Mod Kit; themes alone still cost more.
 
-It's a small sample: 3 tries of each mod per batch. The pictures were drawn by Mod Kit's own preview; screenshots of the app for 4 of the mods matched it, after one fix that the screenshots found and that corrected an earlier claim about themes. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number, the losses, and how it was run.
+It's a small sample, on Claude Code 2.1.341 with Opus 5.5, and the pictures come from Mod Kit's own preview; screenshots of the app for 4 of the mods matched it. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number and the losses.
 
 ## Good to know
 
@@ -123,7 +123,7 @@ It's a small sample: 3 tries of each mod per batch. The pictures were drawn by M
 
 ## Pair it with Foundry
 
-Building more than mods? [Foundry](https://github.com/V-Songbird/foundry) is a free Claude Code plugin that keeps the agent honest while it codes: it blocks skipped tests and unapproved packages, trims noisy output, and checks the tests itself before a task counts as done. It took over from the retired Hush, Foreman, Razor, Anneal and Collet plugins.
+Building more than mods? [Foundry](https://github.com/V-Songbird/foundry) is a free Claude Code plugin that keeps the agent honest while it codes: it blocks skipped tests and unapproved packages, trims noisy output, and checks the tests itself before a task counts as done.
 
 ```text
 /plugin marketplace add V-Songbird/foundry

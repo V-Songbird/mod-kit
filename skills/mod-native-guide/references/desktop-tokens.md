@@ -1,6 +1,6 @@
 # Desktop tokens (Claude Desktop 6.28899.6.0)
 
-All values CODE: read from the main stylesheet a Desktop bundle file with scripts/cssvars.mjs (kept in the source repository, not shipped) and resolved with scripts/tokens.mjs (kept in the source repository, not shipped). Full table: data/desktop-tokens-6.28899.tsv (kept in the source repository, not shipped). Re-read on 2026-11-26 against the 5.11492 table; OBS lines below keep the build they were seen on. A mod never writes these; it writes steps, roles and theme keys, and the engine emits `var(--cds-…)`. Use this file to understand what a step or key becomes and to compare a screenshot with the native look.
+All values CODE: read from the main stylesheet a Desktop bundle file and resolved through its `var()` chains. Re-read on 2026-11-26 against the 5.11492 table; OBS lines below keep the build they were seen on. A mod never writes these; it writes steps, roles and theme keys, and the engine emits `var(--cds-…)`. Use this file to understand what a step or key becomes and to compare a screenshot with the native look.
 
 ## How the tokens are layered
 
@@ -17,7 +17,7 @@ Two switches change the px and hex a screenshot shows. Both are settled (evidenc
 
 - **One density.** Since 6.28899 the stylesheet has no `data-density` selector and no bundle file reads the attribute (CODE). The root sizes are the former comfortable ones, value for value; the compact set is gone. In 5.11492 Desktop already shipped comfortable (CODE and OBS), so a mod sees the same sizes as before.
 - **Second color layer: on.** `data-cds-fizzy-lake="color panels type"` is on unless the page is a `/mobile/` path, an embedded context or a non-Electron `Claude/` user agent; no flag is read (CODE, re-read in 6.28899: same gate in the shell chrome chunk). The owner shots show its accent and its 5% black fills (OBS 5.11492). Read the "second layer" color table first; the base table is what the CSS falls back to.
-- **Pointer block.** Under `@media (hover:hover) and (pointer:fine),(hover:hover) and (pointer:none)` the root lowers control heights. scripts/tokens.mjs (kept in the source repository, not shipped) and the TSV do not apply media blocks, so they hold the touch values. With a mouse: `--cds-h-control` **28**; `--xs` 24; `--sm` 28; `--lg` 40; `--cds-button-pad-max` 9; `--cds-toolbar-icon-box` 28 (CODE 6.28899, read from that media block; HARNESS 5.11492 gave the same figures for comfortable).
+- **Pointer block.** Under `@media (hover:hover) and (pointer:fine),(hover:hover) and (pointer:none)` the root lowers control heights. Resolving the stylesheet without media blocks gives the touch values. With a mouse: `--cds-h-control` **28**; `--xs` 24; `--sm` 28; `--lg` 40; `--cds-button-pad-max` 9; `--cds-toolbar-icon-box` 28 (CODE 6.28899, read from that media block; HARNESS 5.11492 gave the same figures for comfortable).
 
 None of this changes what a mod writes. It matters when you compare a mod's pixel to a native pixel.
 
@@ -142,9 +142,9 @@ The native session panel's Context legend uses `chart-categorical-1` (Messages),
 | `chart-categorical-1..3` | `#257de0 #f47230 #00b894` | `#338ced #e76624 #00a888` |
 | `chart-reference` | `#878787` | `#959595` |
 
-**Inside a pane the surfaces collapse** (CODE, main stylesheet @2221112 in 6.28899, color layer): under `.cds-pane-ground` or a contained native `Panel`, `--cds-surface-2`, `--cds-surface-3` and `--cds-surface-panel` are all set to `--cds-surface-1`. The frame's panes carry that class (`cds-pane-ground … bg-surface-2` in the frame chunks), and a dock pane and the session panel both measure `#191919` in dark (OBS 5.11492) where the Settings dialog, outside a pane, keeps `#1f1f1f`. The rule does not apply inside a `[data-cds-theme]` subtree. So, by the code, the theme key `composerSidebarBackground` (the panel surface) should draw the pane's own color inside a dock pane. As a background it does (OBS 5.11492, dark: `git-pane`'s legend card reads `#191919`). The constant that wraps a mod's dock pane was not traced. The values are `#191919` in dark, white in light. The rule is for the color layer in both themes; only dark was seen. As a **border** the key did not behave so on screen (`recipes.md` recipe 2). The harness has no pane ground and reads `#1f1f1f` there.
+**Inside a pane the surfaces collapse** (CODE, main stylesheet in 6.28899, color layer): under `.cds-pane-ground` or a contained native `Panel`, `--cds-surface-2`, `--cds-surface-3` and `--cds-surface-panel` are all set to `--cds-surface-1`. The frame's panes carry that class (`cds-pane-ground … bg-surface-2` in the frame chunks), and a dock pane and the session panel both measure `#191919` in dark (OBS 5.11492) where the Settings dialog, outside a pane, keeps `#1f1f1f`. The rule does not apply inside a `[data-cds-theme]` subtree. So, by the code, the theme key `composerSidebarBackground` (the panel surface) should draw the pane's own color inside a dock pane. As a background it does (OBS 5.11492, dark: `git-pane`'s legend card reads `#191919`). The constant that wraps a mod's dock pane was not traced. The values are `#191919` in dark, white in light. The rule is for the color layer in both themes; only dark was seen. As a **border** the key did not behave so on screen (`recipes.md` recipe 2). The harness has no pane ground and reads `#1f1f1f` there.
 
-Consequence for mods: a hex copied from one layer is wrong under the other, and wrong again in the other theme. That is the measured reason behind "theme keys, not hex". The four hex values the project's mods carry (`#fab219`, `#d03b3b`, `#1baf7a`, `#eb6834`, each owner-approved, listed in scripts/mod-colors.allow.json (kept in the source repository, not shipped)) match the base layer only.
+Consequence for mods: a hex copied from one layer is wrong under the other, and wrong again in the other theme. That is the measured reason behind "theme keys, not hex". The four hex values some published mods carry (`#fab219`, `#d03b3b`, `#1baf7a`, `#eb6834`) match the base layer only.
 
 ## Theme key to token (Desktop engine chunk, CODE)
 
@@ -176,7 +176,7 @@ A `color`, `backgroundColor` or `borderColor` string is resolved in this order: 
 | `diffAddedDimmed` / `diffRemovedDimmed` | bg-git-added / removed | 20% tints |
 | `diffAddedWord` / `diffRemovedWord` | fill-git-added / removed | |
 
-Gaps a mod meets (OBS, project record):
+Gaps a mod meets (OBS):
 
 - There is no key for the warning or danger **fill**. `warning` and `error` are inks, and in light mode `warning` is brown. The amber and red meter fills are owner-approved hex.
 - There is no key for the chart palette beyond `rate_limit_fill` (categorical-1).
@@ -185,7 +185,7 @@ Gaps a mod meets (OBS, project record):
 
 ## Derived rules the engine applies
 
-- `dimColor` on Text: `var(--engine-dim-ink, text-secondary)`; with a `color`, a 60% mix of that color. The band sets `--engine-dim-ink` to `var(--muted-as-secondary, text-muted)`. The theme key `subtle` is that same expression (engine chunk: `subtle` maps to a shared variable), and so are the close control, the hotkey cue and the "more" button. Under the color layer the main stylesheet sets `--muted-as-secondary` to the secondary ink (@2250492 in 6.28899), which is why `subtle`, `dimColor` and `inactive` all draw one gray on Desktop.
+- `dimColor` on Text: `var(--engine-dim-ink, text-secondary)`; with a `color`, a 60% mix of that color. The band sets `--engine-dim-ink` to `var(--muted-as-secondary, text-muted)`. The theme key `subtle` is that same expression (engine chunk: `subtle` maps to a shared variable), and so are the close control, the hotkey cue and the "more" button. Under the color layer the main stylesheet sets `--muted-as-secondary` to the secondary ink (6.28899), which is why `subtle`, `dimColor` and `inactive` all draw one gray on Desktop.
 - `borderDimColor`: the border color at 60%.
 - An unknown color string: `currentColor`.
 - Bordered Box: `1px solid var(--cds-border)` unless `borderColor` is set.

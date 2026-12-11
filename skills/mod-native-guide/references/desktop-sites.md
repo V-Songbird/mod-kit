@@ -1,6 +1,6 @@
 # Render sites on Desktop (5.11492.5.0, engine 2.1.325; re-read on 6.28899.6)
 
-CODE unless marked: engine chunk a Desktop bundle file, Code-tab sites a Desktop bundle file, and, as DOC 2.1.325, the types and `reference.md`. OBS lines are from owner screenshots. A helper re-read the CODE values in 6.28899 on 2026-11-26 (engine chunk a Desktop bundle file, Code-tab a Desktop bundle file); about twelve held as written, and the changes are marked "6.28899".
+CODE unless marked: engine chunk a Desktop bundle file, Code-tab sites a Desktop bundle file, and, as DOC 2.1.325, the types and `reference.md`. OBS lines are from screenshots of the running app. The CODE values were re-read in 6.28899 on 2026-11-26; about twelve held as written, and the changes are marked "6.28899".
 
 ## AbovePrompt (the band)
 
@@ -42,7 +42,7 @@ Then: copy goes left, actions go right with `gap-sm`, a `role="dismiss"` Button 
 
 How a seat is picked, by build:
 
-- **18.19841** (CODE, read from code, nothing seen on screen): the seat follows the `placement` of the pane's entry in the engine's pane list (`uiPanes`, stored unchanged by `setRoster` in chunk `c2719cf1b`). An entry with `rail` is seated in the session panel by `EngineRailPane` (`lu` and `cu` in chunk `c95e4d2cf`), which asks `ui.render` with `placement: "rail"`. An entry with `widget` joins the tile layout at height 0, as a minimized tile, and a later list that still holds it has its `widget` placement cleared. Every tile, that one included, asks with `placement: "dock"` (`Hg` in chunk `c2719cf1b`, called from `c95e4d2cf` and `c16d365b5`). No ask carries `widget` or `anchoredEdges`: the Pane props builder (`zg`) drops the edges it is handed, and `anchoredEdges` appears nowhere in the bundle.
+- **18.19841** (CODE, read from code, nothing seen on screen): the seat follows the `placement` of the pane's entry in the engine's pane list (`uiPanes`, stored unchanged by `setRoster`). An entry with `rail` is seated in the session panel by `EngineRailPane` (`lu` and `cu`), which asks `ui.render` with `placement: "rail"`. An entry with `widget` joins the tile layout at height 0, as a minimized tile, and a later list that still holds it has its `widget` placement cleared. Every tile, that one included, asks with `placement: "dock"` (`Hg`). No ask carries `widget` or `anchoredEdges`: the Pane props builder (`zg`) drops the edges it is handed, and `anchoredEdges` appears nowhere in the bundle.
 - **6.28899** (CODE): the rail seat asks with `placement: "rail"` as well.
 - **2.1.332 types** (DOC): `placement` is `dock`, `inline` or `widget`, any other value to be read as `dock`, so a mod reads the 18.19841 rail ask as a dock. They put a `widget` with `anchoredEdges` `[]` in the session rail, and one with edges in a corner of the chat; `$.ui.open` takes only `placement: 'widget'`. Which `placement` and edges a 2.1.332 engine lists, and so which seat 18.19841 gives its panes, is UNVERIFIED.
 - The Desktop preview, under `--plugin`, draws a listed pane at the `rail` site when its entry is `rail`, and every other entry, a `widget` included, as a dock tile, as 18.19841 asks one. Under `--test`, which reads the mount's props by the 2.1.332 types, it draws the `rail` site for `rail` and for `widget` with `anchoredEdges` `[]`, and does not draw any other `widget`.

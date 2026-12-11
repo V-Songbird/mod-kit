@@ -126,7 +126,7 @@ The skill keeps a compact router index in `SKILL.md` (about 6 KB, with the one-c
 | `terminal.md` | The terminal side: elements, themes and the CLI's own conventions |
 | `themes.md` | What three published theme mods do beyond the bundled guide, and a checklist before shipping a theme |
 
-The pages were written in the repository where the measurements were taken. `themes.md` combines Anthropic's `theme-examples`, two community theme mods (`DOC` and `MOD`, not measured) and `OBS` and `CODE` checks from one theme built on Claude Desktop 6.28899.6 with Claude Code 2.1.330. Where they name "the owner" or "the project checks", read your own project's reviewer and checks.
+The pages were written in the repository where the measurements were taken. `themes.md` combines Anthropic's `theme-examples`, other published theme mods (`DOC` and `MOD`, not measured) and `OBS` and `CODE` checks from one theme built on Claude Desktop 6.28899.6 with Claude Code 2.1.330. Where they name "the owner" or "the project checks", read your own project's reviewer and checks.
 
 ## The audit
 

@@ -6,13 +6,16 @@
 //
 // Checks, in order: validate (`claude plugin validate`), test (`claude plugin test`, when hooks/hooks.json exists),
 // colors (scripts/check-mod-colors.js, with the mod's engine-laid types, --types, or else the bundled plugin-authoring
-// skill's types, named in `types_from`), look (the shape rules a regex can see), types (`tsc` with skipLibCheck off,
-// through the mod's tsconfig.json, or else the engine-laid or bundled types). Each reports pass, fail, skipped (with the reason) or error (with a fix_hint).
-// --json prints { ok, mods: [{ mod, ok, checks: [{ check, status, ms, findings, reason, fix_hint, output }] }] }.
+// skill's types, named in `types_from`), look (shape, JSX-text-aware brand, and deterministic theme lints), types
+// (`tsc` with skipLibCheck off, shell-free on Windows, through the mod's tsconfig.json, engine-laid types, --types, or
+// bundled types; fails closed when TypeScript sources exist without types). Each reports pass, fail, skipped (with the
+// reason) or error (with a fix_hint).
+// --json prints { ok, mods: [{ mod, ok, checks: [{ check, status, ms, findings, reason, fix_hint, output }] }] },
+// or { ok: false, error: { code, message, fix_hint } } on usage errors.
 // Every finding is { file, line, check, rule, value, message, fix }; `rule` is the number of a rule in
 // skills/mod-native-guide/references/builds-and-rules.md ("Rules that decide most reviews"), `sites` for its site table,
-// a TS code for types, or `validate` for an error `claude plugin validate` printed, whose `file` is the file or
-// plugin.json field the CLI named.
+// `themes` for deterministic theme lints, a TS code for types, or `validate` for an error `claude plugin validate` printed,
+// whose `file` is the file or plugin.json field the CLI named.
 // Exit 0: nothing failed. 1: a check failed. 2: bad arguments, or a check could not run (see its fix_hint).
 // Source checks never prove a look: Desktop light, Desktop dark and terminal screenshots do.
 import fs from 'node:fs'
@@ -20,11 +23,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CHECKS = ['validate', 'test', 'colors', 'look', 'types']
 
-// ---- look: the rules a regex can see -------------------------------------------------------------------------
+// ---- look: shape, brand and deterministic theme checks --------------------------------------------------------
 // Words written in capitals wherever they appear: code markers and acronyms, not a label set in capitals.
 const ACRONYMS = new Set('TODO FIXME HACK XXX API CLI CSS CSV DNS GPU CPU HTML HTTP HTTPS JSON JWT MCP PDF RAM SDK SQL SSH SVG TLS URL UTC UUID XML YAML'.split(' '))
 const NATIVE_TITLES = 'Contexto Context Cambios Changes Archivos Files Resultados Results Entorno Environment Uso Usage Memoria Memory Diff Terminal'.split(' ')
@@ -40,13 +44,116 @@ const LOOK = {
   gap: ['3', 'Buttons side by side with no gap touch on Desktop', 'Give the row Box columnGap="xs"'],
   wrap: ['3', 'A wrapping row with no rowGap puts the next line flush under the first', 'Add rowGap="xs" to the Box'],
   locale: ['15', 'A locale-aware call with no locale formats in en-US whatever the interface language', 'Pass the interface language as the locale'],
+  brand: ['16', 'Mod UI text names Claude/Anthropic, uses the first-party brand mark, or repeats the plugin name the host adds', 'Write plain feature copy without Claude, brand marks, or the plugin name'],
+  'theme-line-height': ['themes', 'ThemeStyle lineHeight must be in points (12 to 48 and >= fontSize), never a unitless multiplier', 'Set lineHeight in points between 12 and 48 (at least fontSize)'],
+  'theme-tint': ['themes', 'glass.tint must be a raw color whose relative luminance fits the mode (light >= 0.179, dark <= 0.179)', 'Use a pale raw tint (>= 0.179) for light, a dark raw tint (<= 0.179) for dark, or omit tint'],
+  'theme-image': ['themes', 'backdrop.image (ThemeImage) was removed in Claude Code 2.1.330', 'Use a color, gradient, or SVG scene backdrop instead of { image }'],
+  'theme-command': ['themes', 'A command named "theme" collides with Claude Code\'s built-in terminal theme command', 'Rename the command to your mod\'s own name'],
+  'theme-svg-id': ['themes', 'An SVG id without a hyphen can collide with built-in DOM names and be stripped by Desktop', 'Give every SVG id a hyphenated name (for example id="mist-grad-a")'],
+  'theme-svg-href': ['themes', 'An SVG href that is not a local #id reference freezes the theme scene', 'Use only local fragment references like href="#shape-id"'],
+  'theme-reduced-motion': ['themes', 'An animated theme SVG without prefers-reduced-motion keeps moving for reduced-motion users', 'Add @media (prefers-reduced-motion: reduce) stopping every animation on a finished picture'],
+  'theme-shader-anim': ['themes', 'An SVG under <Shader> with CSS/SMIL animation re-uploads to the GPU every other frame', 'Keep the still SVG under <Shader> static and drive motion in the shader'],
+  'theme-shader-module': ['themes', '<Shader module> must be a static string literal or the loader leaves the SVG alone', 'Write <Shader module="./scenes/name/scene.ts"> as a literal string'],
+  'theme-shader-values': ['themes', '<Shader> accepts at most 8 values', 'Keep values to 8 entries or fewer'],
+  'theme-backdrop-guard': ['themes', 'A Backdrop hook must check e.props.plugin and pass unhandled asks with next(e)', 'Guard with if (e.props.plugin !== PLUGIN) return next(e)'],
+  'theme-tool-await': ['themes', 'An await inside a theme mod\'s tool.call hook slows every tool in the session', 'Keep tool.call synchronous and read state in the Backdrop hook'],
+  'theme-heading': ['themes', 'ThemeStyle with AssistantMessage and no Heading rule drops reply headings to body weight', 'Add Heading: { fontWeight: "semibold" } to ThemeStyle'],
 }
+
 const sourceFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
   const p = path.join(d, e.name)
-  return e.isDirectory() ? (['node_modules', 'tests'].includes(e.name) ? [] : sourceFiles(p)) : /\.(tsx?|jsx?|mjs)$/.test(e.name) && !/\.test\.|\.d\.ts$/.test(e.name) ? [p] : []
+  return e.isDirectory() ? (['node_modules', 'tests', '.claude-plugin'].includes(e.name) ? [] : sourceFiles(p)) : /\.(tsx?|jsx?|mjs)$/.test(e.name) && !/\.test\.|\.d\.ts$/.test(e.name) ? [p] : []
 })
-const objectSpan = (src, from) => { let depth = 0; for (let i = from; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) return src.slice(from, i + 1) } return src.slice(from) }
-// The drawn text of a UI string: each ${...} keeps only the string literals inside it.
+
+const hasTypeScriptSources = (mod) => {
+  const walk = (d) => {
+    if (!fs.existsSync(d)) return false
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name)
+      if (e.isDirectory()) {
+        if (!['node_modules', '.claude-plugin'].includes(e.name) && walk(p)) return true
+      } else if (/\.tsx?$/.test(e.name)) {
+        return true
+      }
+    }
+    return false
+  }
+  return ['hooks', 'types', 'tests'].some((d) => walk(path.join(mod, d)))
+}
+
+// Strips // and /* */ comments while keeping strings/templates intact and preserving exact newline offsets.
+function stripComments(src) {
+  let out = ''
+  let i = 0
+  const tplDepth = []
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1]
+    if (c === '/' && n === '/') {
+      out += '  '; i += 2
+      while (i < src.length && src[i] !== '\n') { out += src[i] === '\r' ? '\r' : ' '; i++ }
+    } else if (c === '/' && n === '*') {
+      out += '  '; i += 2
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        out += src[i] === '\n' || src[i] === '\r' ? src[i] : ' '; i++
+      }
+      if (i < src.length) { out += '  '; i += 2 }
+    } else if (c === '"' || c === "'") {
+      const q = c; out += c; i++
+      while (i < src.length) {
+        if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
+        else { out += src[i]; const done = src[i] === q; i++; if (done) break }
+      }
+    } else if (c === '`') {
+      out += c; i++
+      while (i < src.length) {
+        if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
+        else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
+        else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
+      }
+    } else if (c === '{' && tplDepth.length) {
+      tplDepth[tplDepth.length - 1]++; out += c; i++
+    } else if (c === '}' && tplDepth.length) {
+      tplDepth[tplDepth.length - 1]--; out += c; i++
+      if (tplDepth[tplDepth.length - 1] === 0) {
+        tplDepth.pop()
+        while (i < src.length) {
+          if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
+          else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
+          else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
+        }
+      }
+    } else {
+      out += c; i++
+    }
+  }
+  return out
+}
+
+const objectSpan = (src, from) => {
+  let depth = 0, q = ''
+  for (let i = from; i < src.length; i++) {
+    const c = src[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return src.slice(from, i + 1)
+  }
+  return src.slice(from)
+}
+
+const callSpan = (src, openParen) => {
+  let depth = 0, q = ''
+  for (let i = openParen; i < src.length; i++) {
+    const c = src[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '(') depth++
+    else if (c === ')' && --depth === 0) return src.slice(openParen, i + 1)
+  }
+  return src.slice(openParen)
+}
+
+// The drawn text of a UI string: each ${...} keeps only the string literals inside value positions (skipping ternary conditions).
 const drawn = (raw) => {
   let out = '', i = 0
   while (i < raw.length) {
@@ -54,16 +161,82 @@ const drawn = (raw) => {
     else if (raw.startsWith('${', i)) {
       let depth = 1
       i += 2
-      out += ' '
+      const start = i
+      let q = ''
       while (i < raw.length && depth) {
         const c = raw[i]
-        if (c === "'" || c === '"') { let j = i + 1; while (j < raw.length && raw[j] !== c) j += raw[j] === '\\' ? 2 : 1; out += raw.slice(i + 1, j) + ' '; i = j + 1 }
-        else { if (c === '{') depth++; else if (c === '}') depth--; i++ }
+        if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+        else if (c === "'" || c === '"') q = c
+        else if (c === '{') depth++
+        else if (c === '}') depth--
+        i++
       }
+      const expr = raw.slice(start, i - 1)
+      out += ' ' + exprLiterals(expr).map((l) => l.text).join(' ') + ' '
     } else out += raw[i++]
   }
   return out
 }
+
+function exprLiterals(expr, baseIndex = 0) {
+  const out = []
+  const s = expr.trim()
+  const lead = expr.indexOf(s)
+  if (!s) return out
+  // Skip ternary condition: only inspect consequent and alternate branches
+  let depthP = 0, depthB = 0, depthC = 0, q = '', qPos = -1, tern = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '(') depthP++
+    else if (c === ')') depthP--
+    else if (c === '[') depthB++
+    else if (c === ']') depthB--
+    else if (c === '{') depthC++
+    else if (c === '}') depthC--
+    else if (depthP === 0 && depthB === 0 && depthC === 0) {
+      if (c === '?' && s[i + 1] !== '?' && s[i + 1] !== '.' && s[i - 1] !== '?') {
+        if (qPos < 0) qPos = i
+        tern++
+      } else if (c === ':' && qPos >= 0 && --tern === 0) {
+        out.push(...exprLiterals(s.slice(qPos + 1, i), baseIndex + lead + qPos + 1))
+        out.push(...exprLiterals(s.slice(i + 1), baseIndex + lead + i + 1))
+        return out
+      }
+    }
+  }
+  // Skip comparisons like `mode === 'Claude'` inside && guards
+  let andAt = -1
+  depthP = depthB = depthC = 0; q = ''
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '(') depthP++
+    else if (c === ')') depthP--
+    else if (c === '[') depthB++
+    else if (c === ']') depthB--
+    else if (c === '{') depthC++
+    else if (c === '}') depthC--
+    else if (depthP === 0 && depthB === 0 && depthC === 0 && s[i] === '&' && s[i + 1] === '&') { andAt = i; break }
+  }
+  if (andAt >= 0) return exprLiterals(s.slice(andAt + 2), baseIndex + lead + andAt + 2)
+  // Collect string literals in the value expression (excluding object keys before `:`)
+  let i = 0
+  while (i < s.length) {
+    const c = s[i]
+    if (c === "'" || c === '"') {
+      let j = i + 1
+      while (j < s.length && s[j] !== c) j += s[j] === '\\' ? 2 : 1
+      const after = s.slice(j + 1).trimStart()
+      if (!after.startsWith(':')) out.push({ index: baseIndex + lead + i + 1, text: s.slice(i + 1, j) })
+      i = j + 1
+    } else i++
+  }
+  return out
+}
+
 // The opening tag at `at`; a `>` inside {...} or quotes does not end it.
 const openTag = (src, at) => {
   let depth = 0, quote = ''
@@ -77,6 +250,7 @@ const openTag = (src, at) => {
   }
   return { text: src.slice(at), end: src.length, isClosed: true }
 }
+
 // Buttons the Box whose body starts at `from` draws side by side: a {...} holding Buttons counts once (a ternary
 // draws one), twice when it maps a list; Buttons inside a Box of their own do not count.
 const rowButtons = (src, from) => {
@@ -97,39 +271,302 @@ const rowButtons = (src, from) => {
   }
   return count
 }
-// Strings a person reads: catalog members (EN, ES, *STRINGS, *LABELS, *TEXT), JSX text, label/title, toast/status text.
-const uiStrings = (src) => {
+
+// Extracts genuine JSX child text and value-position JSX expression string literals, ignoring TS generics, arrows and comparisons.
+function jsxTextEntries(src) {
+  const out = []
+  const stack = [] // entries: { tag, exprDepth }
+  let i = 0
+  const isTagBoundary = (idx) => {
+    let k = idx - 1
+    while (k >= 0 && /[ \t]/.test(src[k])) k--
+    if (k < 0) return true
+    const ch = src[k]
+    if (/[(=?:,&|!{>;\n\r\[]/.test(ch)) return true
+    const before = src.slice(Math.max(0, k - 12), k + 1)
+    return /\b(?:return|case|yield|await|else|default)$/.test(before)
+  }
+  while (i < src.length) {
+    const top = stack.at(-1)
+    const inJsxChildren = top && top.exprDepth === 0
+    const c = src[i]
+    // Skip quoted strings when outside JSX child text
+    if (!inJsxChildren && (c === '"' || c === "'" || c === '`')) {
+      const q = c; i++
+      while (i < src.length) {
+        if (src[i] === '\\') { i += 2; continue }
+        if (src[i] === q) { i++; break }
+        i++
+      }
+      continue
+    }
+    if (inJsxChildren && c === '{') {
+      const block = objectSpan(src, i)
+      const inner = block.slice(1, -1)
+      // If the expression contains nested JSX tags, scan inside it by tracking exprDepth
+      if (/<(?:[A-Z][\w.]*|ui\.[A-Z][\w.]*|\s*>)/.test(inner)) {
+        top.exprDepth = 1
+        i++
+      } else {
+        for (const lit of exprLiterals(inner, i + 1)) {
+          if (lit.text.trim()) out.push({ index: lit.index, text: lit.text, kind: 'jsx' })
+        }
+        i += block.length
+      }
+      continue
+    }
+    if (top && top.exprDepth > 0) {
+      if (c === '{') { top.exprDepth++; i++; continue }
+      if (c === '}') { top.exprDepth--; i++; continue }
+    }
+    if (c === '<') {
+      // Closing tag </Tag> or </>
+      if (src[i + 1] === '/') {
+        const closeM = /^<\/(?:[A-Z][\w.]*|ui\.[A-Z][\w.]*)?\s*>/.exec(src.slice(i))
+        if (closeM && stack.length) {
+          stack.pop()
+          i += closeM[0].length
+          continue
+        }
+      }
+      // Opening fragment <> or component tag <Box / <Text / <ui.Text
+      const openM = /^<(?:>|(?:ui\.)?[A-Z][\w.]*(?=[\s/>]))/.exec(src.slice(i))
+      if (openM && (inJsxChildren || isTagBoundary(i))) {
+        const tag = openTag(src, i)
+        const isTsGeneric = /^<[A-Z][\w.]*\s+extends\b/.test(tag.text) || (/^<[A-Z][\w.]*>$/.test(tag.text) && src[tag.end] === '(')
+        if (!isTsGeneric) {
+          if (!tag.isClosed) stack.push({ tag: openM[0].slice(1), exprDepth: 0 })
+          i = tag.end
+          continue
+        }
+      }
+    }
+    if (inJsxChildren) {
+      const start = i
+      while (i < src.length && src[i] !== '<' && src[i] !== '{') i++
+      const raw = src.slice(start, i)
+      if (/[\p{L}▰▱█▓░✻]/u.test(raw)) out.push({ index: start, text: raw, kind: 'jsx' })
+      continue
+    }
+    i++
+  }
+  return out
+}
+
+// Strings a person reads: catalog members (EN, ES, *STRINGS, *LABELS, *TEXT), genuine JSX text, label/title, toast/status text.
+const uiStrings = (src, jsx) => {
   const out = []
   const str = /(['"`])((?:(?!\1)[^\\\n]|\\.)*)\1/g
   for (const m of src.matchAll(/const\s+(?:EN|ES|\w*(?:STRINGS|LABELS|TEXT))\b[^=]*=\s*\{/g)) {
     const at = m.index + m[0].length - 1
-    for (const s of objectSpan(src, at).matchAll(str)) out.push({ index: at + s.index + 1, text: s[2] })
+    for (const s of objectSpan(src, at).matchAll(str)) out.push({ index: at + s.index + 1, text: s[2], kind: 'catalog' })
   }
-  for (const m of src.matchAll(/>([^<>{}\n]*[\p{L}][^<>{}\n]*)</gu)) out.push({ index: m.index + 1, text: m[1] })
-  for (const m of src.matchAll(/\b(?:label|title)\s*[=:]\s*\{?\s*(['"])((?:(?!\1)[^\\\n]|\\.)*)\1/g)) out.push({ index: m.index, text: m[2] })
-  for (const m of src.matchAll(/\$\.ui\.(?:toast|status)\(\s*(['"`])((?:(?!\1)[^\\\n]|\\.)*)\1/g)) out.push({ index: m.index, text: m[2] })
+  if (jsx) out.push(...jsxTextEntries(src))
+  for (const m of src.matchAll(/\b(?:label|title)\s*[=:]\s*\{?\s*(['"])((?:(?!\1)[^\\\n]|\\.)*)\1/g)) out.push({ index: m.index, text: m[2], kind: 'prop' })
+  for (const m of src.matchAll(/\$\.ui\.(?:toast|status)\(\s*(['"`])((?:(?!\1)[^\\\n]|\\.)*)\1/g)) out.push({ index: m.index, text: m[2], kind: 'toast' })
   return out
+}
+
+// ---- deterministic theme lints --------------------------------------------------------------------------------
+function parseRgbColor(v) {
+  const s = v.trim()
+  let m = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(s)
+  if (m) {
+    const h = m[1]
+    if (h.length === 3) return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)]
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+  }
+  m = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)/i.exec(s)
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3])]
+  return null
+}
+
+function relativeLuminance([r, g, b]) {
+  const lin = (c) => { const n = c / 255; return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4 }
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+function countTopLevelKeys(objText) {
+  const inner = objText.slice(1, -1).trim()
+  if (!inner) return 0
+  let count = 0, depth = 0, q = '', hasToken = false
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') { q = c; hasToken = true }
+    else if (c === '(' || c === '[' || c === '{') { depth++; hasToken = true }
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (c === ',' && depth === 0) { if (hasToken) count++; hasToken = false }
+    else if (!/\s/.test(c)) hasToken = true
+  }
+  if (hasToken) count++
+  return count
+}
+
+function themeFindings(src, flag, isThemeMod) {
+  const hasTheme = isThemeMod || /\btheme\.set\s*\(/.test(src) || /\bThemeStyle\b/.test(src)
+  const hasShader = /<(?:ui\.)?Shader\b/.test(src)
+  const hasBackdrop = /on\(\s*['"]ui\.render['"]\s*,\s*\{[^}]*component:\s*['"]Backdrop['"]/.test(src)
+
+  // Command named "theme" collides with Claude Code's built-in /theme command
+  for (const m of src.matchAll(/\bcommand\.register\(\s*(?:\{[^}]*\bname\s*:\s*)?['"]theme['"]/g)) {
+    flag(m.index, 'theme-command', 'theme')
+  }
+
+  if (hasShader) {
+    for (const m of src.matchAll(/<(?:ui\.)?Shader\b/g)) {
+      const tag = openTag(src, m.index)
+      // module must be a static string literal
+      const modAttr = /\bmodule\s*=\s*\{([^}]*)\}/.exec(tag.text)
+      if (modAttr && !/^\s*(['"])[^'"]+\1\s*$/.test(modAttr[1])) {
+        flag(m.index, 'theme-shader-module', `module={${modAttr[1].trim()}}`)
+      }
+      // values accepts at most 8 keys
+      const valAt = /\bvalues\s*=\s*\{\s*\{/.exec(tag.text)
+      if (valAt) {
+        const innerStart = tag.text.indexOf('{', valAt.index + valAt[0].length - 1)
+        const obj = objectSpan(tag.text, innerStart)
+        const n = countTopLevelKeys(obj)
+        if (n > 8) flag(m.index, 'theme-shader-values', `${n} values`)
+      }
+    }
+  }
+
+  if (hasBackdrop) {
+    for (const m of src.matchAll(/on\(\s*['"]ui\.render['"]\s*,\s*\{[^}]*component:\s*['"]Backdrop['"]/g)) {
+      const call = callSpan(src, m.index + 2)
+      if (!/\bplugin\b/.test(call) || !/\bnext\s*\(/.test(call)) {
+        flag(m.index, 'theme-backdrop-guard', 'Backdrop')
+      }
+    }
+  }
+
+  if (!hasTheme && !hasShader && !hasBackdrop) return
+
+  // Removed { image } still ground
+  for (const m of src.matchAll(/\bbackdrop\s*:\s*\{/g)) {
+    const span = objectSpan(src, m.index + m[0].length - 1)
+    if (/\bimage\s*:/.test(span)) flag(m.index, 'theme-image', 'backdrop.image')
+  }
+
+  // ThemeStyle lints: lineHeight bounds & fontSize comparison, AssistantMessage without Heading
+  for (const m of src.matchAll(/\blineHeight\s*:\s*(\d+(?:\.\d+)?)/g)) {
+    const val = Number(m[1])
+    if (val < 12 || val > 48) flag(m.index, 'theme-line-height', `lineHeight:${m[1]}`)
+  }
+  for (const m of src.matchAll(/\b(?:UserMessage|AssistantMessage|Heading|CodeBlock|ToolUse|Text)\s*:\s*\{/g)) {
+    const span = objectSpan(src, m.index + m[0].length - 1)
+    const fsM = /\bfontSize\s*:\s*(\d+(?:\.\d+)?)/.exec(span)
+    const lhM = /\blineHeight\s*:\s*(\d+(?:\.\d+)?)/.exec(span)
+    if (fsM && lhM) {
+      const fsVal = Number(fsM[1]), lhVal = Number(lhM[1])
+      if (lhVal >= 12 && lhVal <= 48 && lhVal < fsVal) flag(m.index, 'theme-line-height', `lineHeight:${lhM[1]}<fontSize:${fsM[1]}`)
+    }
+  }
+  for (const m of src.matchAll(/(?:\bstyle\s*:\s*|:\s*ThemeStyle\s*=\s*)\{/g)) {
+    const span = objectSpan(src, m.index + m[0].length - 1)
+    if (/\bAssistantMessage\s*:/.test(span) && !/\bHeading\s*:/.test(span)) {
+      flag(m.index, 'theme-heading', 'AssistantMessage')
+    }
+  }
+
+  // glass.tint raw-color and 0.179 luminance gate against overrideColorScheme
+  const schemeInFile = /\boverrideColorScheme\s*:\s*['"](light|dark)['"]/.exec(src)?.[1] ?? null
+  for (const m of src.matchAll(/\bglass\s*:\s*\{/g)) {
+    const span = objectSpan(src, m.index + m[0].length - 1)
+    const tintM = /\btint\s*:\s*['"]([^'"]+)['"]/.exec(span)
+    if (!tintM) continue
+    const tint = tintM[1]
+    const rgb = parseRgbColor(tint)
+    if (!rgb && !/^hsla?\(/i.test(tint)) {
+      flag(m.index + tintM.index, 'theme-tint', tint)
+      continue
+    }
+    if (rgb && schemeInFile) {
+      // Check nearest enclosing object for a local overrideColorScheme before falling back to file-wide scheme
+      let localScheme = schemeInFile
+      const before = src.slice(Math.max(0, m.index - 400), m.index + span.length + 200)
+      const near = /\boverrideColorScheme\s*:\s*['"](light|dark)['"]/.exec(before)
+      if (near) localScheme = near[1]
+      const lum = relativeLuminance(rgb)
+      if ((localScheme === 'light' && lum < 0.179) || (localScheme === 'dark' && lum > 0.179)) {
+        flag(m.index + tintM.index, 'theme-tint', `${localScheme}:${tint}`)
+      }
+    }
+  }
+
+  // await inside tool.call in a theme mod
+  if (hasTheme) {
+    for (const m of src.matchAll(/on\(\s*['"]tool\.call['"]/g)) {
+      const call = callSpan(src, m.index + 2)
+      if (/\bawait\b/.test(call)) flag(m.index, 'theme-tool-await', 'tool.call')
+    }
+  }
+
+  // SVG markup lints in theme/shader files
+  const svgRe = /`([\s\S]*?)`|'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"/g
+  for (const m of src.matchAll(svgRe)) {
+    const body = m[1] ?? m[2] ?? m[3] ?? ''
+    if (!/<svg\b/i.test(body)) continue
+    for (const idM of body.matchAll(/\bid\s*=\s*["']([^"'${}]+)["']/g)) {
+      if (!idM[1].includes('-')) flag(m.index + idM.index, 'theme-svg-id', idM[1])
+    }
+    for (const hrefM of body.matchAll(/\b(?:xlink:)?href\s*=\s*["']([^"'${}]+)["']/g)) {
+      if (!hrefM[1].startsWith('#')) flag(m.index + hrefM.index, 'theme-svg-href', hrefM[1])
+    }
+    const animM = /@keyframes\b|\banimation(?:-name)?\s*:|<animate(?:Transform|Motion)?\b/i.exec(body)
+    const transM = /\btransition\s*:/i.exec(body)
+    if (hasShader && (animM || transM)) {
+      flag(m.index + (animM ?? transM).index, 'theme-shader-anim', (animM ?? transM)[0].trim())
+    } else if (animM && !/prefers-reduced-motion/.test(body) && !/prefers-reduced-motion/.test(src)) {
+      flag(m.index + animM.index, 'theme-reduced-motion', animM[0].trim())
+    }
+  }
+}
+
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function readPluginName(mod) {
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(mod, '.claude-plugin', 'plugin.json'), 'utf8'))
+    return typeof p.name === 'string' && p.name.length >= 3 ? p.name : null
+  } catch { return null }
 }
 
 function lookFindings(mod, allow = []) {
   const hooks = path.join(mod, 'hooks')
   if (!fs.existsSync(hooks)) return []
+  const pluginName = readPluginName(mod)
+  const files = sourceFiles(hooks).map((f) => ({
+    f,
+    file: path.relative(mod, f).split(path.sep).join('/'),
+    jsx: /\.(tsx|jsx)$/.test(f),
+    src: stripComments(fs.readFileSync(f, 'utf8')),
+  }))
+  const isThemeMod = files.some((x) => /\btheme\.set\s*\(/.test(x.src))
   const rows = []
-  for (const f of sourceFiles(hooks)) {
-    const file = path.relative(mod, f).split(path.sep).join('/')
-    const jsx = /\.(tsx|jsx)$/.test(f)
-    const src = fs.readFileSync(f, 'utf8').split('\n').map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '')
+  const seen = new Set()
+  for (const { file, jsx, src } of files) {
     const lineOf = (i) => src.slice(0, i).split('\n').length
     const flag = (i, check, value) => {
       if (allow.some((a) => file.endsWith(a.file) && a.value === value)) return
+      const line = lineOf(i)
+      const dedup = `${file}\0${line}\0${check}\0${value}`
+      if (seen.has(dedup)) return
+      seen.add(dedup)
       const [rule, message, fix] = LOOK[check]
-      rows.push({ file, line: lineOf(i), check: 'look', rule, value, message: `${check}: ${message}`, fix })
+      rows.push({ file, line, check: 'look', rule, value, message: `${check}: ${message}`, fix })
     }
-    for (const { index, text: raw } of uiStrings(src)) {
+    const pluginRe = pluginName ? new RegExp(`(?<![\\w-])${escRe(pluginName)}(?![\\w-])`, 'i') : null
+    for (const { index, text: raw, kind } of uiStrings(src, jsx)) {
       const text = drawn(raw)
       if (/[▰▱█▓░]/.test(text)) flag(index, 'glyph', text)
       const caps = [...text.matchAll(/(?<![\p{L}\d_])\p{Lu}{3,}(?![\p{L}\d_])/gu)].find((m) => !ACRONYMS.has(m[0]))
       if (caps && !/\d/.test(text)) flag(index, 'caps', caps[0])
+      const brand = /\b(Claude|Anthropic)\b/i.exec(text)
+      if (brand) flag(index, 'brand', brand[0])
+      if (text.includes('✻')) flag(index, 'brand', '✻')
+      if (kind === 'toast' && pluginRe && pluginRe.test(text)) flag(index, 'brand', pluginName)
     }
     for (const m of src.matchAll(/\$\.ui\.open\(\{[^}]*title:\s*['"]([^'"]+)['"]/g)) if (NATIVE_TITLES.includes(m[1])) flag(m.index, 'title', m[1])
     for (const m of src.matchAll(/\balt=(?:""|''|\{\s*(?:""|'')\s*\})/g)) flag(m.index, 'alt', 'alt=""')
@@ -150,9 +587,10 @@ function lookFindings(mod, allow = []) {
     }
     for (const m of src.matchAll(/\bnew\s+Intl\.\w+\(\s*\)|\.toLocale\w*\(\s*\)/g)) flag(m.index, 'locale', m[0])
     for (const m of src.matchAll(/on\(\s*['"]ui\.render['"]\s*,\s*\{[^}]*component:\s*['"](AbovePrompt|SessionMode)['"]/g)) {
-      const end = src.indexOf('\n  on(', m.index + 1)
-      if (!/\bnext\s*\(/.test(src.slice(m.index, end < 0 ? undefined : end))) flag(m.index, 'next', m[1])
+      const call = callSpan(src, m.index + 2)
+      if (!/\bnext\s*\(/.test(call)) flag(m.index, 'next', m[1])
     }
+    themeFindings(src, flag, isThemeMod)
   }
   return rows.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
 }
@@ -167,6 +605,35 @@ const tail = (s, n = 20) => s.trim().split(/\r?\n/).slice(-n).join('\n')
 const missing = (r) => r.error?.code === 'ENOENT' || r.status === 127 || (process.platform === 'win32' && r.status === 1 && /is not recognized as an internal or external command/.test(r.out))
 // A run cut off by --timeout left partial output: report the timeout, never what the partial output seems to say.
 const timedOut = (r, timeout) => r.error?.code === 'ETIMEDOUT' && { status: 'error', reason: `timed out after ${timeout / 1000} s`, fix_hint: 'Raise --timeout' }
+
+// Resolves `tsc` without a shell on Windows by locating tsc.exe or unwrapping tsc.cmd to its Node.js entrypoint.
+function resolveTsc() {
+  if (process.platform !== 'win32') return { cmd: 'tsc', prefix: [] }
+  const dirs = (process.env.PATH ?? process.env.Path ?? '').split(path.delimiter).filter(Boolean)
+  for (const dir of dirs) {
+    const exe = path.join(dir, 'tsc.exe')
+    if (fs.existsSync(exe)) return { cmd: exe, prefix: [] }
+    const cmd = path.join(dir, 'tsc.cmd')
+    if (fs.existsSync(cmd)) {
+      const direct = path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc')
+      if (fs.existsSync(direct)) return { cmd: process.execPath, prefix: [direct] }
+      try {
+        const body = fs.readFileSync(cmd, 'utf8')
+        const m = body.match(/["']?(?:%~dp0|%dp0%)[\\/]?([^"'\r\n]+?(?:[\\/]tsc|\.(?:m?c?js)))["']?/i)
+        if (m) {
+          const target = path.resolve(dir, m[1])
+          if (fs.existsSync(target)) return { cmd: process.execPath, prefix: [target] }
+        }
+      } catch {}
+    }
+    const bare = path.join(dir, 'tsc')
+    if (fs.existsSync(bare)) {
+      const direct = path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc')
+      if (fs.existsSync(direct)) return { cmd: process.execPath, prefix: [direct] }
+    }
+  }
+  return null
+}
 
 function claudeCheck(sub, mod, timeout) {
   const r = run('claude', ['plugin', sub, mod], { timeout })
@@ -212,7 +679,13 @@ function colorsCheck(mod, opts) {
     const args = [path.join(HERE, 'check-mod-colors.js'), ...(opts.types ? ['--types', opts.types] : []), ...(opts.exceptions ? ['--exceptions', opts.exceptions] : []), '--json', out, mod]
     const r = run(process.execPath, args, { shell: false, timeout: opts.timeout })
     if (timedOut(r, opts.timeout)) return timedOut(r, opts.timeout)
-    if (r.status === 2) return { status: 'error', reason: tail(r.out, 3), fix_hint: 'Pass --types with the claude-code.d.ts in the types/ folder of the bundled plugin-authoring skill, or open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/' }
+    if (r.status === 2 || !fs.existsSync(out)) {
+      const reason = tail(r.out, 5) || 'check-mod-colors failed without producing JSON'
+      const hint = /--exceptions/i.test(reason)
+        ? 'Check the --exceptions file path and JSON format'
+        : 'Pass --types with the claude-code.d.ts in the types/ folder of the bundled plugin-authoring skill, or open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/'
+      return { status: 'error', reason, fix_hint: hint }
+    }
     const { findings, summary } = JSON.parse(fs.readFileSync(out, 'utf8'))
     const rows = findings.filter((f) => f.status !== 'theme-input').map((f) => ({ file: f.file, line: f.line, check: 'colors', rule: '1', value: f.value, message: `${f.rule}${f.status === 'violation' ? '' : ` (${f.status})`}`, fix: f.rule === 'stale-exception' ? 'Remove the exception the source no longer needs' : 'Paint with a ThemeKey; a raw value needs an approved entry in --exceptions' }))
     return { status: rows.length ? 'fail' : 'pass', findings: rows, ...(summary.themeInputs && { theme_inputs: summary.themeInputs }), ...(opts.bundledTypes && { types_from: opts.bundledTypes }) }
@@ -220,27 +693,49 @@ function colorsCheck(mod, opts) {
 }
 
 // With no tsconfig.json of its own, a mod is checked through a temporary one: the engine-laid config when the mod has
-// one, or else the bundled plugin-authoring types over hooks/, types/ and tests/, named in `types_from`.
+// one, or else --types / the bundled plugin-authoring types over hooks/, types/ and tests/, named in `types_from`.
+// Fails closed (status: error, exit 2) when TypeScript sources exist without a tsconfig or engine types.
 function typesCheck(mod, opts) {
   if (fs.existsSync(path.join(mod, 'tsconfig.json'))) return tscCheck(mod, mod, opts.timeout)
   const laid = path.join(mod, '.claude-plugin', 'types', 'tsconfig.json')
-  const bundled = fs.existsSync(laid) ? undefined : (opts.bundledTypes ?? bundledTypes())
-  if (!fs.existsSync(laid) && !bundled) return { status: 'skipped', reason: 'no tsconfig.json and no engine types', fix_hint: 'Add tsconfig.json: { "extends": "./.claude-plugin/types/tsconfig.json", "compilerOptions": { "noEmit": true } }, and open a Claude Code session with the mod loaded once so the engine lays its types' }
+  if (!fs.existsSync(laid)) {
+    if (!hasTypeScriptSources(mod)) return { status: 'skipped', reason: 'no TypeScript sources' }
+    const typesFile = opts.types ?? opts.bundledTypes ?? bundledTypes()
+    if (!typesFile) {
+      return {
+        status: 'error',
+        reason: 'no tsconfig.json and no engine types',
+        fix_hint: 'Pass --types <claude-code.d.ts>, add tsconfig.json, or open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/',
+      }
+    }
+    const slash = (p) => path.resolve(p).split(path.sep).join('/')
+    const include = ['hooks', 'types', 'tests'].filter((d) => fs.existsSync(path.join(mod, d))).map((d) => `${slash(mod)}/${d}`)
+    const config = {
+      compilerOptions: { target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', strict: true, noUncheckedIndexedAccess: true, jsx: 'react', jsxFactory: 'h', jsxFragmentFactory: 'Fragment', types: [] },
+      files: [slash(typesFile)],
+      include,
+    }
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-check-types-'))
+    try {
+      fs.writeFileSync(path.join(tmp, 'tsconfig.json'), JSON.stringify(config))
+      return { ...tscCheck(tmp, mod, opts.timeout), types_from: typesFile }
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+  }
   const slash = (p) => path.resolve(p).split(path.sep).join('/')
-  const config = bundled
-    ? { compilerOptions: { target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', strict: true, noUncheckedIndexedAccess: true, jsx: 'react', jsxFactory: 'h', jsxFragmentFactory: 'Fragment', types: [] }, files: [slash(bundled)], include: ['hooks', 'types', 'tests'].map((d) => `${slash(mod)}/${d}`) }
-    : { extends: slash(laid) }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-check-types-'))
   try {
-    fs.writeFileSync(path.join(tmp, 'tsconfig.json'), JSON.stringify(config))
-    return { ...tscCheck(tmp, mod, opts.timeout), ...(bundled && { types_from: bundled }) }
+    fs.writeFileSync(path.join(tmp, 'tsconfig.json'), JSON.stringify({ extends: slash(laid) }))
+    return tscCheck(tmp, mod, opts.timeout)
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 }
 
 function tscCheck(project, mod, timeout) {
-  const r = run('tsc', ['-p', project, '--skipLibCheck', 'false', '--noEmit', '--pretty', 'false'], { timeout, shell: true })
+  const resolved = resolveTsc()
+  if (!resolved) return { status: 'error', reason: '`tsc` is not on PATH', fix_hint: 'npm install -g typescript, or pass --skip types' }
+  const r = run(resolved.cmd, [...resolved.prefix, '-p', project, '--skipLibCheck', 'false', '--noEmit', '--pretty', 'false'], { timeout, shell: false })
   if (missing(r)) return { status: 'error', reason: '`tsc` is not on PATH', fix_hint: 'npm install -g typescript, or pass --skip types' }
   if (timedOut(r, timeout)) return timedOut(r, timeout)
+  if (r.error) return { status: 'error', reason: String(r.error.message), fix_hint: 'Check your TypeScript installation or pass --skip types' }
   const global = r.out.match(/^error TS\d+: .*$/gm)
   if (global) return { status: 'error', reason: global.join('\n'), fix_hint: 'Open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/' }
   const errors = [...r.out.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+): (.*)$/gm)]
@@ -256,36 +751,78 @@ function tscCheck(project, mod, timeout) {
 
 // ---- main -----------------------------------------------------------------------------------------------------
 function main(argv) {
-  const opts = { json: false, only: CHECKS, skip: [], timeout: 300_000, mods: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i], v = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i] }
-    if (a === '--json') opts.json = true
-    else if (a === '--only') opts.only = v().split(',')
-    else if (a === '--skip') opts.skip = v().split(',')
-    else if (a === '--timeout') opts.timeout = Number(v()) * 1000
-    else if (a === '--types') opts.types = v()
-    else if (a === '--exceptions') opts.exceptions = v()
-    else if (a === '--allow') opts.allowFile = v()
-    else if (a === '--help' || a === '-h') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0].replace(/^#!.*\n/, '').replace(/^\/\/ ?/gm, '')); return 0 }
-    else if (a.startsWith('--')) return usage(`unknown flag ${a}`)
-    else opts.mods.push(a)
+  const jsonWanted = argv.includes('--json')
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: argv,
+      options: {
+        json: { type: 'boolean', default: false },
+        only: { type: 'string' },
+        skip: { type: 'string' },
+        timeout: { type: 'string' },
+        types: { type: 'string' },
+        exceptions: { type: 'string' },
+        allow: { type: 'string' },
+        help: { type: 'boolean', short: 'h', default: false },
+      },
+      allowPositionals: true,
+      strict: true,
+    })
+  } catch (err) {
+    return usage(err.message, jsonWanted)
   }
+
+  if (parsed.values.help) {
+    console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0].replace(/^#!.*\r?\n/, '').replace(/^\/\/ ?/gm, ''))
+    return 0
+  }
+
+  const opts = {
+    json: parsed.values.json,
+    only: parsed.values.only !== undefined ? parsed.values.only.split(',') : CHECKS,
+    skip: parsed.values.skip !== undefined ? parsed.values.skip.split(',') : [],
+    timeout: parsed.values.timeout !== undefined ? Number(parsed.values.timeout) * 1000 : 300_000,
+    types: parsed.values.types,
+    exceptions: parsed.values.exceptions,
+    allowFile: parsed.values.allow,
+    mods: parsed.positionals,
+  }
+
   const bad = [...opts.only, ...opts.skip].filter((c) => !CHECKS.includes(c))
-  if (bad.length) return usage(`unknown check ${bad.join(', ')}; checks are ${CHECKS.join(', ')}`)
-  if (!opts.mods.length) return usage('name at least one mod folder')
-  if (!(opts.timeout > 0)) return usage('--timeout takes seconds > 0')
-  for (const m of opts.mods) if (!fs.existsSync(path.join(m, '.claude-plugin', 'plugin.json'))) return usage(`${m} has no .claude-plugin/plugin.json`)
-  let allow = []
-  if (opts.allowFile) {
-    allow = JSON.parse(fs.readFileSync(opts.allowFile, 'utf8'))
-    if (!Array.isArray(allow)) return usage(`--allow takes a JSON array of { file, value, reason, by, approved }, not ${typeof allow}`)
-    const wrong = allow.find((a) => !a.file || !a.value || !a.reason || !a.by || !/^\d{4}-\d{2}-\d{2}$/.test(a.approved ?? ''))
-    if (wrong) return usage(`allow entry needs file, value, reason, by, approved (YYYY-MM-DD): ${JSON.stringify(wrong)}`)
+  if (bad.length) return usage(`unknown check ${bad.join(', ')}; checks are ${CHECKS.join(', ')}`, opts.json)
+  if (!opts.mods.length) return usage('name at least one mod folder', opts.json)
+  if (!Number.isFinite(opts.timeout) || !(opts.timeout > 0)) return usage('--timeout takes seconds > 0', opts.json)
+  for (const m of opts.mods) if (!fs.existsSync(path.join(m, '.claude-plugin', 'plugin.json'))) return usage(`${m} has no .claude-plugin/plugin.json`, opts.json)
+
+  if (opts.types !== undefined && !fs.existsSync(opts.types)) {
+    return usage(`--types file not found: ${opts.types}`, opts.json, 'Pass a valid claude-code.d.ts path to --types')
   }
+
+  if (opts.exceptions !== undefined) {
+    let rawEx
+    try { rawEx = JSON.parse(fs.readFileSync(opts.exceptions, 'utf8')) } catch (err) {
+      return usage(`cannot read --exceptions ${opts.exceptions}: ${err.message}`, opts.json, 'Pass an existing JSON file to --exceptions')
+    }
+    if (!Array.isArray(rawEx) && (!rawEx || typeof rawEx !== 'object' || (rawEx.exceptions !== undefined && !Array.isArray(rawEx.exceptions)))) {
+      return usage(`--exceptions takes a JSON array or { exceptions: [...] }, not ${typeof rawEx}`, opts.json, 'Fix the --exceptions JSON file shape')
+    }
+  }
+
+  let allow = []
+  if (opts.allowFile !== undefined) {
+    try { allow = JSON.parse(fs.readFileSync(opts.allowFile, 'utf8')) } catch (err) {
+      return usage(`cannot read --allow ${opts.allowFile}: ${err.message}`, opts.json, 'Pass an existing JSON array file to --allow')
+    }
+    if (!Array.isArray(allow)) return usage(`--allow takes a JSON array of { file, value, reason, by, approved }, not ${typeof allow}`, opts.json)
+    const wrong = allow.find((a) => !a || typeof a !== 'object' || !a.file || !a.value || !a.reason || !a.by || !/^\d{4}-\d{2}-\d{2}$/.test(a.approved ?? ''))
+    if (wrong) return usage(`allow entry needs file, value, reason, by, approved (YYYY-MM-DD): ${JSON.stringify(wrong)}`, opts.json)
+  }
+
   // One mod's engine-laid types serve every mod named, since ThemeKey is the engine's, not the mod's.
   opts.types ??= opts.mods.map((m) => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find((p) => fs.existsSync(p))
   const wanted = CHECKS.filter((c) => opts.only.includes(c) && !opts.skip.includes(c))
-  if (!opts.types && wanted.includes('colors')) opts.types = opts.bundledTypes = bundledTypes()
+  if (!opts.types && (wanted.includes('colors') || wanted.includes('types'))) opts.types = opts.bundledTypes = bundledTypes()
   const report = { ok: true, mods: [] }
   for (const mod of opts.mods) {
     const checks = []
@@ -314,7 +851,12 @@ function main(argv) {
   }
   return report.mods.some((m) => m.checks.some((c) => c.status === 'error')) ? 2 : report.ok ? 0 : 1
 }
-function usage(msg) { console.error(`mod-check: ${msg}\nusage: mod-check.mjs [--json] [--only a,b] [--skip a,b] [--timeout s] [--types d.ts] [--exceptions json] [--allow json] <mod dir>...`); return 2 }
 
-// A flag with no value, or an --allow file that cannot be read, is a usage error (2), never a finding (1).
-try { process.exitCode = main(process.argv.slice(2)) } catch (err) { process.exitCode = usage(err.message) }
+function usage(msg, json = false, fix_hint = 'Run `node scripts/mod-check.mjs --help` for valid flags and arguments') {
+  console.error(`mod-check: ${msg}\nusage: mod-check.mjs [--json] [--only a,b] [--skip a,b] [--timeout s] [--types d.ts] [--exceptions json] [--allow json] <mod dir>...`)
+  if (json) console.log(JSON.stringify({ ok: false, error: { code: 'USAGE_ERROR', message: msg, fix_hint } }, null, 1))
+  return 2
+}
+
+// A flag with no value, or an --allow/--exceptions file that cannot be read, is a usage error (2), never a finding (1).
+try { process.exitCode = main(process.argv.slice(2)) } catch (err) { process.exitCode = usage(err.message, process.argv.slice(2).includes('--json')) }

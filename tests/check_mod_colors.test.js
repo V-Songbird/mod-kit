@@ -121,3 +121,77 @@ test("a types file with no ThemeKey union is a usage error", () => {
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /no ThemeKey union/);
 });
+
+test("resolves const, object, dynamic index, ternary and relative-import color bindings without flagging ternary conditions", () => {
+  const mod = path.join(tempDir("mod-colors-const-"), "const-mod");
+  fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mod, "hooks", "palette.ts"),
+    [
+      "export const IMPORTED_BAD = 'brand'",
+      "export const IMPORTED_CSS = 'orange'",
+      "export const IMPORTED_OK = 'success'",
+    ].join("\n") + "\n"
+  );
+  fs.writeFileSync(
+    path.join(mod, "hooks", "register.tsx"),
+    [
+      "import { IMPORTED_BAD, IMPORTED_CSS, IMPORTED_OK } from './palette.js'",
+      "const LOCAL_KEY = 'ghost'",
+      "const LOCAL_CSS = 'red'",
+      "const MAP: Record<string, string> = { ok: 'success', bad: 'crimsonKey', nested: { css: 'blue' } } as const",
+      "export const register = (mode: string, key: string) => {",
+      "  const c = 'success'",
+      "  const a = <Text color={c} />",
+      "  const b = <Text color={LOCAL_KEY} backgroundColor={LOCAL_CSS} />",
+      "  const d = <Text color={MAP.bad} borderColor={MAP.nested.css} />",
+      "  const e = <Text color={MAP[key]} />",
+      "  const f = <Text color={mode === 'dark' ? IMPORTED_OK : IMPORTED_BAD} borderTopColor={mode === 'light' && IMPORTED_CSS} />",
+      "  return [a, b, d, e, f]",
+      "}",
+    ].join("\n") + "\n"
+  );
+  const r = run([mod]);
+  assert.equal(r.status, 1);
+  const got = r.report.findings.map((f) => `${f.rule}:${f.value}`).sort();
+  assert.deepEqual(got, [
+    "raw-color-prop:blue",
+    "raw-color-prop:blue",
+    "raw-color-prop:orange",
+    "raw-color-prop:red",
+    "unknown-theme-key:brand",
+    "unknown-theme-key:crimsonKey",
+    "unknown-theme-key:crimsonKey",
+    "unknown-theme-key:ghost",
+  ]);
+});
+
+test("cross-file raw theme palette imported into a painted prop is caught as raw-color-prop", () => {
+  const mod = path.join(tempDir("mod-colors-theme-import-"), "theme-import-mod");
+  fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+  fs.writeFileSync(path.join(mod, "hooks", "theme.ts"), "export const TINT = '#123456'\nexport const set = ($) => $.theme.set({ glass: { tint: TINT } })\n");
+  fs.writeFileSync(path.join(mod, "hooks", "band.tsx"), "import { TINT } from './theme.js'\nexport const view = () => <Text color={TINT}>hi</Text>\n");
+  const r = run([mod]);
+  assert.equal(r.status, 1);
+  assert.ok(r.report.findings.some((f) => f.file === "hooks/band.tsx" && f.rule === "raw-color-prop" && f.value === "#123456"), JSON.stringify(r.report.findings));
+});
+
+test("CLI parseArgs: --help exits 0, unknown flag, missing mod dir and missing --exceptions exit 2 without stack traces", () => {
+  const help = spawnSync(process.execPath, [SCRIPT, "--help"], { encoding: "utf8" });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /Usage: node scripts\/check-mod-colors\.js/);
+
+  const bogus = spawnSync(process.execPath, [SCRIPT, "--bogus", path.join(FIX, "pass-mod")], { encoding: "utf8" });
+  assert.equal(bogus.status, 2);
+  assert.doesNotMatch(bogus.stderr, /\n\s+at /);
+
+  const missingMod = spawnSync(process.execPath, [SCRIPT, "--types", TYPES, path.join(FIX, "does-not-exist")], { encoding: "utf8" });
+  assert.equal(missingMod.status, 2);
+  assert.match(missingMod.stderr, /not found/);
+  assert.doesNotMatch(missingMod.stderr, /\n\s+at /);
+
+  const missingEx = spawnSync(process.execPath, [SCRIPT, "--types", TYPES, "--exceptions", path.join(FIX, "nope.json"), path.join(FIX, "pass-mod")], { encoding: "utf8" });
+  assert.equal(missingEx.status, 2);
+  assert.match(missingEx.stderr, /--exceptions/);
+  assert.doesNotMatch(missingEx.stderr, /\n\s+at /);
+});

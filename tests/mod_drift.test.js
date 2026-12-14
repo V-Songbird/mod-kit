@@ -250,3 +250,65 @@ declare module 'claude-code' {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("isGateUnchanged never treats null dts === null dts, carried types, or failed docs as unchanged", () => {
+  const old = base();
+  const gate = {
+    desktop: old.sources.desktop.version,
+    asar: old.sources.desktop.asarSha256,
+    engine: old.sources_engine.version,
+    dts: old.sources_engine.dtsSha256,
+    docs: { ...old.docs },
+  };
+  assert.equal(drift.isGateUnchanged(old, gate), true);
+
+  // Null dts on both sides must NOT short-circuit to unchanged (exit 0)
+  const nullOld = { ...base(), sources_engine: { version: "2.1.1", dtsVersion: null, dtsSha256: null }, api: null };
+  assert.equal(drift.isGateUnchanged(nullOld, { ...gate, dts: null }), false);
+
+  // Carried engine types in baseline must NOT short-circuit to unchanged
+  const carriedOld = { ...base(), sources_engine: { ...old.sources_engine, carried: true } };
+  assert.equal(drift.isGateUnchanged(carriedOld, gate), false);
+
+  // Failed docs fetch must NOT short-circuit to unchanged unless --no-docs
+  const badDocs = { ...gate.docs, api: "fetch-failed" };
+  const badDocsOld = { ...base(), docs: badDocs };
+  assert.equal(drift.isGateUnchanged(badDocsOld, { ...gate, docs: badDocs }), false);
+  assert.equal(drift.isGateUnchanged(badDocsOld, { ...gate, docs: badDocs }, { noDocs: true }), true);
+});
+
+test("CLI parseArgs and exit codes: --help exits 0, unknown flag and missing input files exit 2 (not 3), compare reports 0/1/3", () => {
+  const SCRIPT = path.join(__dirname, "..", "scripts", "mod-drift.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mod-drift-cli-"));
+  try {
+    const runCli = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+
+    const help = runCli(["--help"]);
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /mod-drift:/);
+
+    assert.equal(runCli(["--bogus"]).status, 2);
+    assert.equal(runCli(["compare", path.join(dir, "nope-a.json"), path.join(dir, "nope-b.json")]).status, 2);
+    assert.equal(runCli(["compare", path.join(dir, "only-one.json")]).status, 2);
+    assert.equal(runCli(["stale", path.join(dir, "nope-report.json")]).status, 2);
+    assert.equal(runCli(["from-tsv", path.join(dir, "nope.tsv"), "--desktop-version", "1.0"]).status, 2);
+    assert.equal(runCli(["snapshot", "--asar", path.join(dir, "nope.asar")]).status, 2);
+
+    const aPath = path.join(dir, "a.json");
+    const bPath = path.join(dir, "b.json");
+    const missingApiPath = path.join(dir, "missing-api.json");
+    const changedPath = path.join(dir, "changed.json");
+    fs.writeFileSync(aPath, drift.stable(base()));
+    fs.writeFileSync(bPath, drift.stable(base()));
+    fs.writeFileSync(missingApiPath, drift.stable({ ...base(), api: null }));
+    const changed = base();
+    changed.sources.desktop.version = "2.0";
+    fs.writeFileSync(changedPath, drift.stable(changed));
+
+    assert.equal(runCli(["compare", aPath, bPath, "--json"]).status, 0);
+    assert.equal(runCli(["compare", aPath, changedPath, "--json"]).status, 1);
+    assert.equal(runCli(["compare", aPath, missingApiPath, "--json"]).status, 3);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

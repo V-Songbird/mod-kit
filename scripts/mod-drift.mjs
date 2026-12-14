@@ -9,7 +9,7 @@
 //   node scripts/mod-drift.mjs run [--baseline <file>] [--state <dir>]   (gate, then snapshot and compare)
 //   node scripts/mod-drift.mjs stale <report.json> [--refs <skill folder>]   (the reference lines each finding touches)
 //
-// Exit codes: 0 no change, 1 changes found, 2 usage, 3 a source is missing and nothing else changed.
+// Exit codes: 0 no change (or --help), 1 changes found, 2 usage or unreadable CLI inputs, 3 a source is missing and nothing else changed.
 // A snapshot holds versions, hashes, token values, selector names, anchor status and API names. It never holds
 // a file or a code excerpt from the app; the extracted bundle stays in a cache outside any Git work tree.
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -19,6 +19,7 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const MOD_KIT_ROOT = process.env.MOD_KIT_ROOT ?? path.resolve(here, '..')
@@ -29,12 +30,23 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex')
 const sortObj = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
 export const stable = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? sortObj(x) : x), 1) + '\n'
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
+const isDocHash = (h) => /^[0-9a-f]{16}$/.test(h ?? '')
+
+export class UsageError extends Error {}
+
+function dtsHash(dtsPath) {
+  const buf = fs.readFileSync(dtsPath)
+  return sha(buf.subarray(buf.indexOf(10) + 1))
+}
 
 // ---------- sources ----------
 
 /** Desktop's version and asar path (Windows Store install; others need --asar and --desktop-version). */
 export function findDesktop(args) {
-  if (args.asar) return { asar: args.asar, version: args['desktop-version'] ?? 'unknown' }
+  if (args.asar) {
+    if (!fs.existsSync(args.asar)) throw new UsageError(`--asar file not found: ${args.asar}`)
+    return { asar: args.asar, version: args['desktop-version'] ?? 'unknown' }
+  }
   if (process.platform !== 'win32') throw new Error('only the Windows Store install is found on its own; pass --asar and --desktop-version')
   const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8' }).trim()
   const [version, loc] = out.split('|')
@@ -241,10 +253,11 @@ export async function snapshot(args) {
 }
 
 function apiSection(args, engine) {
+  if (args.dts && !fs.existsSync(args.dts)) throw new UsageError(`--dts file not found: ${args.dts}`)
   const types = findTypes()
   const dts = args.dts ?? (engine && types.get(engine))
   const dtsVersion = dts && /Written by Claude Code (\d+\.\d+\.\d+)/.exec(fs.readFileSync(dts, 'utf8').slice(0, 200))?.[1]
-  const source = { version: engine ?? 'unknown', dtsVersion: dtsVersion ?? null, dtsSha256: dts ? sha(fs.readFileSync(dts).subarray(fs.readFileSync(dts).indexOf(10) + 1)) : null }
+  const source = { version: engine ?? 'unknown', dtsVersion: dtsVersion ?? null, dtsSha256: dts ? dtsHash(dts) : null }
   if (!dts) return { sources_engine: source, api: null }
   const ts = loadTs()
   if (!ts) return { sources_engine: { ...source, error: 'typescript not found' }, api: null }
@@ -310,21 +323,40 @@ export function compare(a, b) {
   map('selector', a.selectors, b.selectors)
   map('anchor', a.anchors, b.anchors)
   for (const k of ['events', 'calls', 'components', 'types']) list(k === 'events' ? 'event' : k.slice(0, -1), a.api?.[k], b.api?.[k])
-  const isHash = (h) => /^[0-9a-f]{16}$/.test(h ?? '')
   if (a.docs && b.docs) {
     for (const p of new Set([...Object.keys(a.docs), ...Object.keys(b.docs)])) {
       const [o, n] = [a.docs[p], b.docs[p]]
-      if (o !== undefined && n !== undefined && (!isHash(o) || !isHash(n))) continue
+      if (o !== undefined && n !== undefined && (!isDocHash(o) || !isDocHash(n))) continue
       if (o !== n) push('doc', p, o, n)
     }
   } else if (a.docs || b.docs) missing.push('doc')
   for (const [k, v] of Object.entries(b.anchors ?? {})) if (v === 'broken' && !findings.some((f) => f.kind === 'anchor' && f.key === k)) push('anchor', k, null, 'broken')
   const sourceMissing = [...new Set(missing)].map((kind) => ({ kind: 'source-missing', key: kind, old: null, new: null, reference_page: PAGE[kind], label: 'UNVERIFIED' }))
   if (b.api == null) sourceMissing.push({ kind: 'source-missing', key: `engine.dts ${b.sources_engine?.version ?? ''}`.trim(), old: null, new: b.sources_engine?.error ?? 'no claude-code.d.ts written by this engine on this machine; a session that loads plugin-authoring writes one', reference_page: PAGE.event, label: 'UNVERIFIED' })
-  for (const [p, h] of Object.entries(b.docs ?? {})) if (!isHash(h)) sourceMissing.push({ kind: 'source-missing', key: `doc.${p}`, old: null, new: h, reference_page: PAGE.doc, label: 'UNVERIFIED' })
+  for (const [p, h] of Object.entries(b.docs ?? {})) if (!isDocHash(h)) sourceMissing.push({ kind: 'source-missing', key: `doc.${p}`, old: null, new: h, reference_page: PAGE.doc, label: 'UNVERIFIED' })
   const order = (f) => `${f.kind}\u0000${f.key}`
   findings.sort((x, y) => (order(x) < order(y) ? -1 : 1))
   return { findings, sourceMissing, code: findings.length ? 1 : sourceMissing.length ? 3 : 0 }
+}
+
+/**
+ * True only when every required source is present (non-null dts hash, non-carried engine types, complete baseline,
+ * valid doc hashes unless --no-docs) and matches the baseline byte for byte. Null dts never equals null dts.
+ */
+export function isGateUnchanged(old, gate, { noDocs = false } = {}) {
+  if (!old || !gate) return false
+  if (gate.desktop == null || gate.desktop !== old.sources?.desktop?.version) return false
+  if (gate.asar == null || gate.asar !== old.sources?.desktop?.asarSha256) return false
+  if (gate.engine == null || gate.engine !== old.sources_engine?.version) return false
+  if (gate.dts == null || gate.dts !== old.sources_engine?.dtsSha256 || old.sources_engine?.carried) return false
+  if (old.api == null || old.selectors == null || old.anchors == null) return false
+  if (!noDocs) {
+    if (!gate.docs || !old.docs) return false
+    const vals = Object.values(gate.docs)
+    if (!vals.length || !vals.every(isDocHash)) return false
+    if (stable(gate.docs) !== stable(old.docs)) return false
+  }
+  return true
 }
 
 /**
@@ -338,7 +370,7 @@ export function nextLatest(old, snap) {
     next.api = old.api
     next.sources_engine = { ...next.sources_engine, dtsVersion: old.sources_engine?.dtsVersion ?? null, dtsSha256: old.sources_engine?.dtsSha256 ?? null, carried: true }
   }
-  if (next.docs && old.docs) for (const [p, h] of Object.entries(next.docs)) if (!/^[0-9a-f]{16}$/.test(h) && old.docs[p] !== undefined) next.docs[p] = old.docs[p]
+  if (next.docs && old.docs) for (const [p, h] of Object.entries(next.docs)) if (!isDocHash(h) && old.docs[p] !== undefined) next.docs[p] = old.docs[p]
   return next
 }
 
@@ -385,58 +417,116 @@ export function reportMd(a, b, r) {
 // ---------- cli ----------
 
 function parse(argv) {
-  const args = { _: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]
-    if (!a.startsWith('--')) { args._.push(a); continue }
-    const k = a.slice(2)
-    if (['no-docs', 'json'].includes(k)) args[k] = true
-    else args[k] = argv[++i]
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: argv,
+      options: {
+        out: { type: 'string' },
+        asar: { type: 'string' },
+        'desktop-version': { type: 'string' },
+        'engine-version': { type: 'string' },
+        dts: { type: 'string' },
+        'no-docs': { type: 'boolean', default: false },
+        'mod-kit-ref': { type: 'string' },
+        json: { type: 'boolean', default: false },
+        baseline: { type: 'string' },
+        state: { type: 'string' },
+        refs: { type: 'string' },
+        help: { type: 'boolean', short: 'h', default: false },
+      },
+      allowPositionals: true,
+      strict: true,
+    })
+  } catch (err) {
+    throw new UsageError(err.message)
   }
-  return args
+  return { ...parsed.values, _: parsed.positionals }
 }
-const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'))
+
+function readTextUsage(f, label) {
+  if (!f) throw new UsageError(`missing ${label}`)
+  try { return fs.readFileSync(f, 'utf8') } catch (err) { throw new UsageError(`cannot read ${label} ${f}: ${err.message}`) }
+}
+
+function readJsonUsage(f, label) {
+  const text = readTextUsage(f, label)
+  let parsed
+  try { parsed = JSON.parse(text) } catch (err) { throw new UsageError(`invalid JSON in ${label} ${f}: ${err.message}`) }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new UsageError(`${label} ${f} must be a JSON object`)
+  return parsed
+}
+
 const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s) }
 
 async function main() {
   const args = parse(process.argv.slice(2))
+  if (args.help) {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0].replace(/^#!.*\r?\n/, '').replace(/^\/\/ ?/gm, '')
+    process.stdout.write(head)
+    return 0
+  }
   const [cmd, ...rest] = args._
   if (cmd === 'snapshot') {
+    if (rest.length) throw new UsageError(`snapshot takes no positional arguments, got: ${rest.join(' ')}`)
     const s = stable(await snapshot(args))
     args.out ? write(args.out, s) : process.stdout.write(s)
     return 0
   }
   if (cmd === 'from-tsv') {
-    const s = stable(fromTsv(fs.readFileSync(rest[0], 'utf8'), args))
+    if (rest.length !== 1) throw new UsageError('usage: mod-drift.mjs from-tsv <cds-colors.tsv> --desktop-version <v> [--dts <file>] [--out <file>]')
+    if (!args['desktop-version']) throw new UsageError('from-tsv requires --desktop-version <v>')
+    const s = stable(fromTsv(readTextUsage(rest[0], 'TSV file'), args))
     args.out ? write(args.out, s) : process.stdout.write(s)
     return 0
   }
   if (cmd === 'compare') {
-    const [a, b] = rest.map(readJson)
+    if (rest.length !== 2) throw new UsageError('usage: mod-drift.mjs compare <old.json> <new.json> [--json]')
+    const a = readJsonUsage(rest[0], 'old snapshot')
+    const b = readJsonUsage(rest[1], 'new snapshot')
     const r = compare(a, b)
     process.stdout.write(args.json ? stable(r) : reportMd(a, b, r))
     return r.code
   }
   if (cmd === 'stale') {
+    if (rest.length !== 1) throw new UsageError('usage: mod-drift.mjs stale <report.json> [--refs <skill folder>]')
+    const report = readJsonUsage(rest[0], 'report')
+    if (!Array.isArray(report.findings)) throw new UsageError(`report ${rest[0]} has no findings array`)
     const dir = args.refs ?? path.join(MOD_KIT_ROOT, 'skills', 'mod-native-guide')
-    const md = [path.join(dir, 'SKILL.md'), ...fs.readdirSync(path.join(dir, 'references')).filter((f) => f.endsWith('.md')).sort().map((f) => path.join(dir, 'references', f))]
+    const refsDir = path.join(dir, 'references')
+    if (!fs.existsSync(refsDir)) throw new UsageError(`references folder not found: ${refsDir}`)
+    const skillMd = path.join(dir, 'SKILL.md')
+    const md = [
+      ...(fs.existsSync(skillMd) ? [skillMd] : []),
+      ...fs.readdirSync(refsDir).filter((f) => f.endsWith('.md')).sort().map((f) => path.join(refsDir, f)),
+    ]
     const files = md.map((f) => ({ file: path.relative(dir, f).split(path.sep).join('/'), text: fs.readFileSync(f, 'utf8') }))
-    const rows = staleLines(readJson(rest[0]).findings, files)
+    const rows = staleLines(report.findings, files)
     process.stdout.write(stable({ strong: rows.filter((r) => r.strong.length).length, mentionsOnly: rows.filter((r) => !r.strong.length && r.mentions.length).length, untouched: rows.filter((r) => !r.strong.length && !r.mentions.length).length, needsCapture: rows.filter((r) => r.obs).length, rows }))
     return 0
   }
   if (cmd === 'run') {
+    if (rest.length) throw new UsageError(`run takes no positional arguments, got: ${rest.join(' ')}`)
     const state = args.state ?? STATE
     const last = path.join(state, 'latest.json')
     const baseline = args.baseline ?? last
-    if (!fs.existsSync(baseline)) { console.error(`no baseline at ${baseline}; run snapshot --out ${last} first`); return 2 }
-    const old = readJson(baseline)
+    if (!fs.existsSync(baseline)) throw new UsageError(`no baseline at ${baseline}; run snapshot --out ${last} first`)
+    const old = readJsonUsage(baseline, 'baseline')
     const d = findDesktop(args), engine = findEngineVersion(args)
+    if (args.dts && !fs.existsSync(args.dts)) throw new UsageError(`--dts file not found: ${args.dts}`)
     const types = findTypes()
-    const dts = engine && types.get(engine)
-    const gate = { desktop: d.version, asar: sha(fs.readFileSync(d.asar)), engine, dts: dts ? sha(fs.readFileSync(dts).subarray(fs.readFileSync(dts).indexOf(10) + 1)) : null, docs: args['no-docs'] ? old.docs : await docsOf() }
-    const same = gate.desktop === old.sources?.desktop?.version && gate.asar === old.sources?.desktop?.asarSha256 && gate.engine === old.sources_engine?.version && gate.dts === old.sources_engine?.dtsSha256 && stable(gate.docs ?? {}) === stable(old.docs ?? {})
-    if (same) { console.log(`no change since ${baseline}: Desktop ${gate.desktop}, engine ${gate.engine}`); return 0 }
+    const dts = args.dts ?? (engine && types.get(engine))
+    const gate = {
+      desktop: d.version,
+      asar: sha(fs.readFileSync(d.asar)),
+      engine,
+      dts: dts ? dtsHash(dts) : null,
+      docs: args['no-docs'] ? old.docs : await docsOf(),
+    }
+    if (isGateUnchanged(old, gate, { noDocs: Boolean(args['no-docs']) })) {
+      console.log(`no change since ${baseline}: Desktop ${gate.desktop}, engine ${gate.engine}`)
+      return 0
+    }
     const snap = await snapshot(args)
     const r = compare(old, snap)
     const tag = `${snap.sources.desktop.version}-${snap.sources_engine.version}`
@@ -447,10 +537,12 @@ async function main() {
     console.log(`${r.findings.length} findings, ${r.sourceMissing.length} missing sources: ${path.join(state, 'reports', `${tag}.md`)}`)
     return r.code
   }
-  console.error('usage: mod-drift.mjs snapshot|from-tsv|compare|stale|run (see the header)')
-  return 2
+  throw new UsageError('usage: mod-drift.mjs snapshot|from-tsv|compare|stale|run (use --help for details)')
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().then((c) => { process.exitCode = c }, (e) => { console.error(e.message); process.exitCode = 3 })
+  main().then(
+    (c) => { process.exitCode = c },
+    (e) => { console.error(`mod-drift: ${e.message}`); process.exitCode = e instanceof UsageError ? 2 : 3 }
+  )
 }

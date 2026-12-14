@@ -132,10 +132,26 @@ test("a folder that is not a plugin, an unknown check and no mod are usage error
   }
 });
 
-test("a mod with no tsconfig.json skips types with a reason", () => {
+test("a TS mod with no tsconfig.json and no engine types fails closed (exit 2), while a non-TS mod skips types", () => {
   const r = check(["--only", "types", path.join(FIX, "look-pass")]);
-  assert.equal(r.status, 0);
-  assert.equal(r.report.mods[0].checks[0].status, "skipped");
+  assert.equal(r.status, 2, JSON.stringify(r.report));
+  const c = r.report.mods[0].checks[0];
+  assert.equal(c.status, "error");
+  assert.match(c.reason, /no tsconfig\.json and no engine types/);
+  assert.match(c.fix_hint, /--types/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-js-only-"));
+  try {
+    fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "js-only" }));
+    fs.writeFileSync(path.join(dir, "hooks", "register.mjs"), "export const register = () => {}\n");
+    const jsOnly = check(["--only", "types", dir]);
+    assert.equal(jsOnly.status, 0, JSON.stringify(jsOnly.report));
+    assert.equal(jsOnly.report.mods[0].checks[0].status, "skipped");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a mod with no tsconfig.json is type-checked against the bundled types, and its own errors are findings", { skip: !HAS_TSC && "tsc is not on PATH" }, () => {
@@ -215,3 +231,180 @@ for (const [name, want, status] of [
     assert.equal(r.report.mods[0].checks[0].status, status);
   });
 }
+
+test("JSX-text-aware brand check flags Claude/Anthropic/brand glyph/plugin name without false positives on TS code or duplicate lines", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-brand-"));
+  try {
+    const mk = (name, code) => {
+      const m = path.join(dir, name);
+      fs.mkdirSync(path.join(m, ".claude-plugin"), { recursive: true });
+      fs.mkdirSync(path.join(m, "hooks"), { recursive: true });
+      fs.writeFileSync(path.join(m, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
+      fs.writeFileSync(path.join(m, "hooks", "register.tsx"), code);
+      return m;
+    };
+    const clean = mk(
+      "clean-brand",
+      [
+        "import type { Register } from 'claude-code'",
+        "// Claude comment is ignored",
+        "const check = <T extends string>(claude: T, limit: number) => limit > 0 && claude < 'z'",
+        "export const register: Register = on => {",
+        "  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {",
+        "    const { Box, Text } = $.ui.resolve(e)",
+        "    const mode = 'Claude'",
+        "    return <Box><Text color=\"claude\">{mode === 'Claude' ? 'Ready' : 'Idle'} {String(check('a', 1))}</Text>{await next(e)}</Box>",
+        "  })",
+        "}",
+      ].join("\n") + "\n"
+    );
+    const rClean = check(["--only", "look", clean]);
+    assert.equal(rClean.status, 0, JSON.stringify(rClean.report));
+
+    const bad = mk(
+      "my-widget",
+      [
+        "import type { Register } from 'claude-code'",
+        "const EN = { title: 'Ask Claude' }",
+        "export const register: Register = on => {",
+        "  on('session.start', async $ => { await $.ui.toast('my-widget: saved') })",
+        "  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {",
+        "    const { Box, Text } = $.ui.resolve(e)",
+        "    const ok = true",
+        "    return (",
+        "      <Box>",
+        "        <Text>Powered by Anthropic</Text>",
+        "        <Text>{ok ? '✻ Ready' : 'Done'}</Text>",
+        "        {await next(e)}",
+        "      </Box>",
+        "    )",
+        "  })",
+        "}",
+      ].join("\n") + "\n"
+    );
+    const rBad = check(["--only", "look", bad]);
+    assert.equal(rBad.status, 1, JSON.stringify(rBad.report));
+    const findings = rBad.report.mods[0].checks[0].findings;
+    assert.deepEqual(
+      findings.map((f) => `${f.line}:${f.rule}:${f.value}`),
+      [
+        "2:16:Claude",
+        "4:16:my-widget",
+        "10:16:Anthropic",
+        "11:16:✻",
+      ]
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("deterministic theme lints pass clean theme skeleton and flag bad tint, lineHeight, image, SVG, shader, Backdrop, tool.call await and Heading", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-theme-"));
+  try {
+    const mk = (name, code) => {
+      const m = path.join(dir, name);
+      fs.mkdirSync(path.join(m, ".claude-plugin"), { recursive: true });
+      fs.mkdirSync(path.join(m, "hooks"), { recursive: true });
+      fs.writeFileSync(path.join(m, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
+      fs.writeFileSync(path.join(m, "hooks", "register.tsx"), code);
+      return m;
+    };
+    const clean = mk(
+      "clean-theme",
+      [
+        "import type { Register, ThemeStyle } from 'claude-code'",
+        "const PLUGIN = 'clean-theme'",
+        "const SCENE = `<svg viewBox=\"0 0 100 100\"><style>@keyframes d{to{opacity:.5}} @media (prefers-reduced-motion: reduce){.a{animation:none}}</style><defs><linearGradient id=\"sky-grad\"/></defs><use href=\"#sky-grad\"/></svg>`",
+        "const STYLE: ThemeStyle = { Heading: { fontWeight: 'semibold' }, AssistantMessage: { backgroundColor: 'surface-1', fontSize: 14, lineHeight: 20 } }",
+        "export const register: Register = on => {",
+        "  on('session.start', async $ => { await $.theme.set({ overrideColorScheme: 'light', backdrop: { scene: 'sky-calm', glass: { tint: '#f4f7f6', blur: 16, opacity: 0.5 } }, style: STYLE }) })",
+        "  on('ui.render', { component: 'Backdrop' }, ($, e, next) => {",
+        "    if (e.props.plugin !== PLUGIN) return next(e)",
+        "    const { Svg } = $.ui.resolve(e)",
+        "    return <Svg source={SCENE} alt=\"Calm sky\" />",
+        "  })",
+        "}",
+      ].join("\n") + "\n"
+    );
+    const rClean = check(["--only", "look", clean]);
+    assert.equal(rClean.status, 0, JSON.stringify(rClean.report));
+
+    const bad = mk(
+      "bad-theme",
+      [
+        "import type { Register, ThemeStyle } from 'claude-code'",
+        "const SCENE = `<svg viewBox=\"0 0 100 100\"><style>@keyframes spin{to{opacity:0}}</style><defs><linearGradient id=\"open\"/></defs><use href=\"https://example.com/a.svg\"/></svg>`",
+        "const STYLE: ThemeStyle = { AssistantMessage: { fontSize: 16, lineHeight: 1.5 }, UserMessage: { fontSize: 18, lineHeight: 14 } }",
+        "const shaderPath = './scenes/a.ts'",
+        "export const register: Register = on => {",
+        "  on('session.start', async $ => {",
+        "    $.command.register({ name: 'theme', run: () => {} })",
+        "    await $.theme.set({ overrideColorScheme: 'light', backdrop: { image: 'x.png', glass: { tint: '#111111' } }, style: STYLE })",
+        "  })",
+        "  on('tool.call', async ($, e, next) => { await $.state.get('k'); return next(e) })",
+        "  on('ui.render', { component: 'Backdrop' }, ($, e) => {",
+        "    const { Shader, Svg } = $.ui.resolve(e)",
+        "    return <Shader module={shaderPath} values={{ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9 }}><Svg source={SCENE} alt=\"Scene\" /></Shader>",
+        "  })",
+        "}",
+      ].join("\n") + "\n"
+    );
+    const rBad = check(["--only", "look", bad]);
+    assert.equal(rBad.status, 1, JSON.stringify(rBad.report));
+    const got = rBad.report.mods[0].checks[0].findings.map((f) => `${f.message.split(":")[0]}:${f.rule}:${f.value}`).sort();
+    assert.deepEqual(got, [
+      "theme-backdrop-guard:themes:Backdrop",
+      "theme-command:themes:theme",
+      "theme-heading:themes:AssistantMessage",
+      "theme-image:themes:backdrop.image",
+      "theme-line-height:themes:lineHeight:1.5",
+      "theme-line-height:themes:lineHeight:14<fontSize:18",
+      "theme-shader-anim:themes:@keyframes",
+      "theme-shader-module:themes:module={shaderPath}",
+      "theme-shader-values:themes:9 values",
+      "theme-svg-href:themes:https://example.com/a.svg",
+      "theme-svg-id:themes:open",
+      "theme-tint:themes:light:#111111",
+      "theme-tool-await:themes:tool.call",
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("missing --exceptions and parseArgs errors still emit valid JSON under --json with exit 2", () => {
+  const missingEx = check(["--only", "colors", "--types", path.join(COLORS, "types.d.ts"), "--exceptions", path.join(COLORS, "missing.json"), path.join(COLORS, "pass-mod")]);
+  assert.equal(missingEx.status, 2);
+  assert.equal(missingEx.report?.ok, false);
+  assert.equal(missingEx.report?.error?.code, "USAGE_ERROR");
+  assert.match(missingEx.report?.error?.message ?? "", /--exceptions/);
+
+  const unknownFlag = check(["--bogus-flag", path.join(FIX, "look-pass")]);
+  assert.equal(unknownFlag.status, 2);
+  assert.equal(unknownFlag.report?.ok, false);
+  assert.equal(unknownFlag.report?.error?.code, "USAGE_ERROR");
+
+  const nanTimeout = check(["--timeout", "NaN", path.join(FIX, "look-pass")]);
+  assert.equal(nanTimeout.status, 2);
+  assert.equal(nanTimeout.report?.ok, false);
+});
+
+test("types runs shell-free on Windows (handles spaces and & in folder path, and passes --types through)", { skip: !HAS_TSC && "tsc is not on PATH" }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-shellfree-"));
+  try {
+    const typesFile = path.join(root, "claude-code.d.ts");
+    fs.writeFileSync(typesFile, "declare module 'claude-code' { export const version: string }\n");
+    const mod = path.join(root, "my & mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "amp-mod" }));
+    fs.writeFileSync(path.join(mod, "hooks", "register.ts"), "import { version } from 'claude-code'\nexport const v: string = version\n");
+    const r = check(["--only", "types", "--types", typesFile, mod]);
+    assert.equal(r.status, 0, JSON.stringify(r.report));
+    assert.equal(r.report.mods[0].checks[0].status, "pass");
+    assert.equal(r.report.mods[0].checks[0].types_from, typesFile);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

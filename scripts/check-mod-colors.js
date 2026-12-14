@@ -6,8 +6,8 @@
 // a painting prop takes a ThemeKey, which follows the person's theme. A raw color
 // (hex, rgb(), hsl() or a CSS color name) in a mod's source is a violation unless the
 // exceptions file lists that file and value with the owner's approval and its date.
-// A value passed by name (a constant holding a key or color) is not followed, so it is never a finding, and its
-// exception is stale only once the file no longer holds the value at all.
+// Constants and object bindings passed to painting props (including ternary/logical
+// expressions and local relative imports) are resolved to their string values.
 // A theme's colors are raw by nature (makeColors inputs, glass.tint, message colors): in a mod whose source calls
 // theme.set(, a raw literal outside a painting prop is a 'theme-input' finding, listed but not a violation, unless its
 // file also paints a prop by name (color={x}), and a raw value given to a painting prop stays a violation. The
@@ -15,26 +15,71 @@
 // ThemeKey is read from the engine's own types file, never from a copy kept here: --types, or else the
 // .claude-plugin/types/claude-code/index.d.ts the engine lays in the first mod named that has one.
 // Usage: node scripts/check-mod-colors.js [--types <claude-code.d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...
-// Exit 0: no violations. 1: violations, unapproved or stale exceptions. 2: bad arguments or no types file.
+// Exit 0: no violations. 1: violations, unapproved or stale exceptions. 2: bad arguments, unreadable files or no types file.
 const fs = require('node:fs')
 const path = require('node:path')
+const { parseArgs } = require('node:util')
 
-const args = process.argv.slice(2)
-let types = null, exceptionsFile = null, jsonOut = null
-const mods = []
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--types') types = args[++i]
-  else if (args[i] === '--exceptions') exceptionsFile = args[++i]
-  else if (args[i] === '--json') jsonOut = args[++i]
-  else mods.push(args[i])
+const failUsage = (msg) => { console.error(`check-mod-colors: ${msg}`); process.exit(2) }
+const printHelp = () => {
+  const head = fs.readFileSync(__filename, 'utf8').split('\nconst fs =')[0].replace(/^#!.*\r?\n/, '').replace(/^"use strict";\r?\n\r?\n?/, '').replace(/^\/\/ ?/gm, '')
+  console.log(head.trimEnd())
 }
-if (!mods.length) { console.error('usage: [--types <d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...'); process.exit(2) }
-types ??= mods.map(m => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find(p => fs.existsSync(p))
-if (!types) { console.error('no engine types: open a Claude Code session with the mod loaded once so it lays .claude-plugin/types/, or pass --types <claude-code.d.ts>'); process.exit(2) }
-const union = fs.readFileSync(types, 'utf8').match(/export type ThemeKey\s*=\s*([^;]+);/)
-if (!union) { console.error(`no ThemeKey union in ${types}`); process.exit(2) }
+
+let parsed
+try {
+  parsed = parseArgs({
+    args: process.argv.slice(2),
+    options: {
+      types: { type: 'string' },
+      exceptions: { type: 'string' },
+      json: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+    allowPositionals: true,
+    strict: true,
+  })
+} catch (err) {
+  failUsage(err.message)
+}
+
+if (parsed.values.help) { printHelp(); process.exit(0) }
+
+let types = parsed.values.types ?? null
+const exceptionsFile = parsed.values.exceptions ?? null
+const jsonOut = parsed.values.json ?? null
+const mods = parsed.positionals
+
+if (!mods.length) failUsage('usage: [--types <d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...')
+for (const m of mods) {
+  let st
+  try { st = fs.statSync(m) } catch { failUsage(`${m}: mod folder not found`) }
+  if (!st.isDirectory()) failUsage(`${m}: not a directory`)
+}
+
+if (types !== null) {
+  if (!fs.existsSync(types)) failUsage(`--types file not found: ${types}`)
+} else {
+  types = mods.map(m => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find(p => fs.existsSync(p))
+}
+if (!types) failUsage('no engine types: open a Claude Code session with the mod loaded once so it lays .claude-plugin/types/, or pass --types <claude-code.d.ts>')
+
+let typesText
+try { typesText = fs.readFileSync(types, 'utf8') } catch (err) { failUsage(`cannot read --types ${types}: ${err.message}`) }
+const union = typesText.match(/export type ThemeKey\s*=\s*([^;]+);/)
+if (!union) failUsage(`no ThemeKey union in ${types}`)
 const THEME = new Set([...union[1].matchAll(/'([^']+)'/g)].map(m => m[1]))
-const rawExceptions = exceptionsFile ? JSON.parse(fs.readFileSync(exceptionsFile, 'utf8')) : {}
+
+let rawExceptions = {}
+if (exceptionsFile !== null) {
+  let text
+  try { text = fs.readFileSync(exceptionsFile, 'utf8') } catch (err) { failUsage(`cannot read --exceptions ${exceptionsFile}: ${err.message}`) }
+  try { rawExceptions = JSON.parse(text) } catch (err) { failUsage(`invalid JSON in --exceptions ${exceptionsFile}: ${err.message}`) }
+  if (!Array.isArray(rawExceptions) && (!rawExceptions || typeof rawExceptions !== 'object' || (rawExceptions.exceptions !== undefined && !Array.isArray(rawExceptions.exceptions)))) {
+    failUsage(`--exceptions takes a JSON array or { exceptions: [...] }, not ${typeof rawExceptions}`)
+  }
+}
+
 // A flat list ({file, value, reason, by, approved}, file from any folder above the mod) is the format --allow takes in mod-check.
 const names = mods.map(m => path.basename(path.resolve(m)))
 const exceptions = !Array.isArray(rawExceptions) ? rawExceptions.exceptions ?? [] : rawExceptions.map(e => {
@@ -47,56 +92,494 @@ function files(d, out = []) {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, e.name)
     if (e.isDirectory()) { if (!/^(node_modules|types|\.claude-plugin)$/.test(e.name)) files(p, out) }
-    else if (/\.(tsx?|jsx?)$/.test(e.name) && !/\.test\.|\.d\.ts$/.test(e.name)) out.push(p)
+    else if (/\.(tsx?|jsx?|mjs)$/.test(e.name) && !/\.test\.|\.d\.ts$/.test(e.name)) out.push(p)
+  }
+  return out
+}
+
+// Strips // and /* */ comments while keeping string literals intact and preserving newline count for exact line numbers.
+function stripComments(src) {
+  let out = ''
+  let i = 0
+  const tplDepth = []
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1]
+    if (c === '/' && n === '/') {
+      out += '  '; i += 2
+      while (i < src.length && src[i] !== '\n') { out += src[i] === '\r' ? '\r' : ' '; i++ }
+    } else if (c === '/' && n === '*') {
+      out += '  '; i += 2
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        out += src[i] === '\n' || src[i] === '\r' ? src[i] : ' '; i++
+      }
+      if (i < src.length) { out += '  '; i += 2 }
+    } else if (c === '"' || c === "'") {
+      const q = c; out += c; i++
+      while (i < src.length) {
+        if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
+        else { out += src[i]; const done = src[i] === q; i++; if (done) break }
+      }
+    } else if (c === '`') {
+      out += c; i++
+      while (i < src.length) {
+        if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
+        else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
+        else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
+      }
+    } else if (c === '{' && tplDepth.length) {
+      tplDepth[tplDepth.length - 1]++; out += c; i++
+    } else if (c === '}' && tplDepth.length) {
+      tplDepth[tplDepth.length - 1]--; out += c; i++
+      if (tplDepth[tplDepth.length - 1] === 0) {
+        tplDepth.pop()
+        while (i < src.length) {
+          if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
+          else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
+          else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
+        }
+      }
+    } else {
+      out += c; i++
+    }
+  }
+  return out
+}
+
+function readBalanced(src, openAt, openCh, closeCh) {
+  let depth = 0, q = ''
+  for (let i = openAt; i < src.length; i++) {
+    const c = src[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === openCh) depth++
+    else if (c === closeCh && --depth === 0) return { text: src.slice(openAt, i + 1), end: i + 1 }
+  }
+  return { text: src.slice(openAt), end: src.length }
+}
+
+function readStringLiteral(src, at) {
+  const q = src[at]
+  let i = at + 1
+  while (i < src.length) {
+    if (src[i] === '\\') { i += 2; continue }
+    if (src[i] === q) return { text: src.slice(at + 1, i), end: i + 1, hasInterp: q === '`' && src.slice(at + 1, i).includes('${') }
+    i++
+  }
+  return null
+}
+
+function splitTopLevel(expr, sep) {
+  const parts = []
+  let depthP = 0, depthB = 0, depthC = 0, q = '', start = 0
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '(') depthP++
+    else if (c === ')') depthP--
+    else if (c === '[') depthB++
+    else if (c === ']') depthB--
+    else if (c === '{') depthC++
+    else if (c === '}') depthC--
+    else if (depthP === 0 && depthB === 0 && depthC === 0 && expr.startsWith(sep, i)) {
+      parts.push(expr.slice(start, i))
+      start = i + sep.length
+      i += sep.length - 1
+    }
+  }
+  parts.push(expr.slice(start))
+  return parts
+}
+
+function splitTernary(expr) {
+  let depthP = 0, depthB = 0, depthC = 0, q = '', qPos = -1, ternDepth = 0
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '(') depthP++
+    else if (c === ')') depthP--
+    else if (c === '[') depthB++
+    else if (c === ']') depthB--
+    else if (c === '{') depthC++
+    else if (c === '}') depthC--
+    else if (depthP === 0 && depthB === 0 && depthC === 0) {
+      if (c === '?' && expr[i + 1] !== '?' && expr[i + 1] !== '.' && expr[i - 1] !== '?') {
+        if (qPos < 0) qPos = i
+        ternDepth++
+      } else if (c === ':' && qPos >= 0) {
+        if (--ternDepth === 0) return [expr.slice(qPos + 1, i), expr.slice(i + 1)]
+      }
+    }
+  }
+  return null
+}
+
+function unwrapExpr(raw) {
+  let s = raw.trim()
+  while (s.length) {
+    if (s.startsWith('(') && s.endsWith(')') && readBalanced(s, 0, '(', ')').end === s.length) {
+      s = s.slice(1, -1).trim(); continue
+    }
+    const stripped = s.replace(/\s+(?:as|satisfies)\s+[A-Za-z_$][\w$.<>,\s[\]|&'"()?:-]*$/, '').replace(/!+$/, '').trim()
+    if (stripped !== s) { s = stripped; continue }
+    break
+  }
+  return s
+}
+
+function parseObjectLiteral(body, file) {
+  const inner = body.slice(1, -1)
+  const props = new Map()
+  for (const entry of splitTopLevel(inner, ',')) {
+    const t = entry.trim()
+    if (!t || t.startsWith('...')) continue
+    let key = null, valExpr = null
+    let i = 0
+    if (t[0] === '"' || t[0] === "'") {
+      const lit = readStringLiteral(t, 0)
+      if (!lit) continue
+      key = lit.text; i = lit.end
+    } else {
+      const id = /^[A-Za-z_$][\w$]*/.exec(t)
+      if (!id) continue
+      key = id[0]; i = id[0].length
+    }
+    while (i < t.length && /\s/.test(t[i])) i++
+    if (t[i] === ':') {
+      valExpr = t.slice(i + 1).trim()
+    } else if (i === t.length) {
+      valExpr = key // shorthand { accent }
+    } else {
+      continue
+    }
+    const cleanVal = unwrapExpr(valExpr)
+    if (cleanVal.startsWith('{') && readBalanced(cleanVal, 0, '{', '}').end === cleanVal.length) {
+      props.set(key, { kind: 'object', props: parseObjectLiteral(cleanVal, file), file })
+    } else {
+      props.set(key, { kind: 'expr', expr: cleanVal, file })
+    }
+  }
+  return props
+}
+
+function readRhs(src, from) {
+  let i = from
+  while (i < src.length && /\s/.test(src[i])) i++
+  if (src[i] === '{') {
+    const b = readBalanced(src, i, '{', '}')
+    return { kind: 'object', raw: b.text, end: b.end }
+  }
+  let depthP = 0, depthB = 0, depthC = 0, q = ''
+  const start = i
+  for (; i < src.length; i++) {
+    const c = src[i]
+    if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '(') depthP++
+    else if (c === ')') depthP--
+    else if (c === '[') depthB++
+    else if (c === ']') depthB--
+    else if (c === '{') depthC++
+    else if (c === '}') { if (depthC === 0) break; depthC-- }
+    else if (depthP === 0 && depthB === 0 && depthC === 0) {
+      if (c === ';') break
+      if (c === '\n') {
+        const before = src.slice(start, i).trimEnd()
+        const after = src.slice(i + 1).trimStart()
+        if (before && !/[?:|&=,(\[+]$/.test(before) && !/^[?:|&.]/.test(after)) break
+      }
+    }
+  }
+  return { kind: 'expr', raw: src.slice(start, i).trim(), end: i }
+}
+
+function collectBindings(cleanSrc, file) {
+  const bindings = new Map()
+  const addBinding = (name, entry) => {
+    const list = bindings.get(name) ?? []
+    list.push(entry)
+    bindings.set(name, list)
+  }
+  const declRe = /(?:^|[;\n])\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)/g
+  for (let m; (m = declRe.exec(cleanSrc));) {
+    const name = m[1]
+    let i = m.index + m[0].length
+    // Skip optional TypeScript type annotation `: ...` before `=`, respecting nested `<>`, `{}`, `()`, `[]`
+    let depth = 0, q = ''
+    while (i < cleanSrc.length) {
+      const c = cleanSrc[i]
+      if (q) { if (c === '\\') i++; else if (c === q) q = '' }
+      else if (c === '"' || c === "'" || c === '`') q = c
+      else if (c === '(' || c === '[' || c === '{' || c === '<') depth++
+      else if (c === ')' || c === ']' || c === '}' || c === '>') { if (depth > 0) depth-- }
+      else if (depth === 0 && c === '=' && cleanSrc[i + 1] !== '>' && cleanSrc[i + 1] !== '=') { i++; break }
+      else if (depth === 0 && (c === ';' || c === '\n')) { i = -1; break }
+      i++
+    }
+    if (i < 0 || i >= cleanSrc.length) continue
+    const rhs = readRhs(cleanSrc, i)
+    if (rhs.kind === 'object') {
+      addBinding(name, { kind: 'object', props: parseObjectLiteral(rhs.raw, file), file, at: m.index })
+    } else if (rhs.raw) {
+      const clean = unwrapExpr(rhs.raw)
+      if (clean.startsWith('{') && readBalanced(clean, 0, '{', '}').end === clean.length) {
+        addBinding(name, { kind: 'object', props: parseObjectLiteral(clean, file), file, at: m.index })
+      } else {
+        addBinding(name, { kind: 'expr', expr: clean, file, at: m.index })
+      }
+    }
+  }
+  return bindings
+}
+
+function lookupBinding(env, name, atIndex, currentFile) {
+  const list = env.get(name)
+  if (!list || !list.length) return null
+  if (list.length === 1) return list[0]
+  // Prefer nearest preceding declaration in the current file; otherwise fall back to last matching declaration.
+  let best = null
+  for (const b of list) {
+    if (b.file === currentFile && b.at <= atIndex) best = b
+  }
+  return best ?? list.at(-1)
+}
+
+function resolveImportFile(fromFile, spec, byFile) {
+  if (!spec.startsWith('.')) return null
+  const base = path.resolve(path.dirname(fromFile), spec)
+  const stripped = base.replace(/\.(?:[cm]?js|jsx|tsx?)$/, '')
+  for (const cand of [
+    base,
+    `${stripped}.ts`, `${stripped}.tsx`, `${stripped}.js`, `${stripped}.jsx`, `${stripped}.mjs`,
+    path.join(base, 'index.ts'), path.join(base, 'index.tsx'), path.join(base, 'index.js'), path.join(base, 'index.jsx'), path.join(base, 'index.mjs'),
+  ]) {
+    if (byFile.has(cand)) return cand
+  }
+  return null
+}
+
+function mergeImports(cleanSrc, file, baseBindings, byFile) {
+  const env = new Map(baseBindings)
+  const impRe = /(?:^|[;\n])\s*import\s+(?!type\b)\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]/g
+  for (const m of cleanSrc.matchAll(impRe)) {
+    const target = resolveImportFile(file, m[2], byFile)
+    if (!target) continue
+    const targetBindings = byFile.get(target).bindings
+    for (const part of m[1].split(',')) {
+      const t = part.trim().replace(/^type\s+/, '')
+      if (!t) continue
+      const asM = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(t)
+      const orig = asM ? asM[1] : t
+      const local = asM ? asM[2] : t
+      if (targetBindings.has(orig) && !env.has(local)) env.set(local, targetBindings.get(orig))
+    }
+  }
+  return env
+}
+
+function collectObjectStrings(obj, env, currentFile, atIndex, seen, out) {
+  for (const entry of obj.props.values()) {
+    if (entry.kind === 'object') collectObjectStrings(entry, env, currentFile, atIndex, seen, out)
+    else resolveExpr(entry.expr, env, currentFile, atIndex, false, entry.file === currentFile, seen, out)
+  }
+}
+
+function resolveMemberChain(expr, env, currentFile, atIndex) {
+  // Matches OBJ.a.b or OBJ['a'].b or OBJ[dyn]
+  const head = /^([A-Za-z_$][\w$]*)/.exec(expr)
+  if (!head) return null
+  let cur = lookupBinding(env, head[1], atIndex, currentFile)
+  if (!cur) return null
+  let i = head[0].length
+  while (i < expr.length) {
+    if (expr[i] === '.') {
+      const p = /^\.([A-Za-z_$][\w$]*)/.exec(expr.slice(i))
+      if (!p) return null
+      i += p[0].length
+      if (cur?.kind !== 'object') return null
+      if (!cur.props.has(p[1])) return null
+      cur = cur.props.get(p[1])
+    } else if (expr[i] === '[') {
+      const b = readBalanced(expr, i, '[', ']')
+      i = b.end
+      if (cur?.kind !== 'object') return null
+      const inner = b.text.slice(1, -1).trim()
+      if ((inner.startsWith("'") || inner.startsWith('"')) && readStringLiteral(inner, 0)?.end === inner.length) {
+        const key = readStringLiteral(inner, 0).text
+        if (!cur.props.has(key)) return null
+        cur = cur.props.get(key)
+      } else {
+        // Dynamic index into object literal: resolve all values in the object
+        return { kind: 'all-values', obj: cur }
+      }
+    } else {
+      return null
+    }
+  }
+  return cur
+}
+
+function resolveExpr(raw, env, currentFile, atIndex, inline, sameFile, seen = new Set(), out = []) {
+  const expr = unwrapExpr(raw)
+  if (!expr || /^(?:undefined|null|true|false|-?\d+(?:\.\d+)?)$/.test(expr)) return out
+  // Direct string literal
+  if ((expr[0] === '"' || expr[0] === "'" || expr[0] === '`')) {
+    const lit = readStringLiteral(expr, 0)
+    if (lit && lit.end === expr.length && !lit.hasInterp) {
+      out.push({ value: lit.text, inline, sameFile })
+      return out
+    }
+  }
+  // Ternary: evaluate consequent and alternate only (never the condition)
+  const tern = splitTernary(expr)
+  if (tern) {
+    resolveExpr(tern[0], env, currentFile, atIndex, inline, sameFile, seen, out)
+    resolveExpr(tern[1], env, currentFile, atIndex, inline, sameFile, seen, out)
+    return out
+  }
+  // Nullish coalescing and logical OR: evaluate all branches
+  for (const op of ['??', '||']) {
+    const parts = splitTopLevel(expr, op)
+    if (parts.length > 1) {
+      for (const p of parts) resolveExpr(p, env, currentFile, atIndex, inline, sameFile, seen, out)
+      return out
+    }
+  }
+  // Logical AND: evaluate only the value branch (right-hand side)
+  const andParts = splitTopLevel(expr, '&&')
+  if (andParts.length > 1) {
+    resolveExpr(andParts.at(-1), env, currentFile, atIndex, inline, sameFile, seen, out)
+    return out
+  }
+  // Plain identifier or object member access
+  if (/^[A-Za-z_$][\w$]*$/.test(expr)) {
+    const key = `id:${expr}`
+    const b = lookupBinding(env, expr, atIndex, currentFile)
+    if (!seen.has(key) && b) {
+      const nextSeen = new Set(seen); nextSeen.add(key)
+      if (b.kind === 'expr') resolveExpr(b.expr, env, currentFile, b.at, false, b.file === currentFile, nextSeen, out)
+    }
+    return out
+  }
+  const member = resolveMemberChain(expr, env, currentFile, atIndex)
+  if (member) {
+    const key = `mem:${expr}`
+    if (!seen.has(key)) {
+      const nextSeen = new Set(seen); nextSeen.add(key)
+      if (member.kind === 'all-values') collectObjectStrings(member.obj, env, currentFile, atIndex, nextSeen, out)
+      else if (member.kind === 'expr') resolveExpr(member.expr, env, currentFile, atIndex, false, member.file === currentFile, nextSeen, out)
+    }
   }
   return out
 }
 
 const findings = []
 const used = new Set()
+const seenFinding = new Set()
+const pushFinding = (f) => {
+  const k = `${f.mod}\0${f.file}\0${f.line}\0${f.rule}\0${f.value}\0${f.status}`
+  if (seenFinding.has(k)) return
+  seenFinding.add(k)
+  findings.push(f)
+}
+
 const GENERATED = /^\/\/ make-colors\.js: [^\n]*\n\/\/ Generated from the design system's theme code/
 const PAINT_BY_NAME = /(?<![-\w])(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*\{\s*(?!["'`])/
+const PROP_RE = /(?<![-\w])(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*/g
+
 for (const mod of mods) {
   const root = path.resolve(mod)
-  const sources = files(root).map(f => [f, fs.readFileSync(f, 'utf8')]).filter(([, s]) => !GENERATED.test(s))
-  const isTheme = sources.some(([, s]) => /\btheme\.set\s*\(/.test(s))
-  for (const [f, src] of sources) {
+  const modName = path.basename(root)
+  const sources = files(root).map(f => {
+    const raw = fs.readFileSync(f, 'utf8')
+    return { f, raw, clean: stripComments(raw) }
+  }).filter(({ raw }) => !GENERATED.test(raw))
+  const isTheme = sources.some(({ clean }) => /\btheme\.set\s*\(/.test(clean))
+
+  const byFile = new Map()
+  for (const s of sources) {
+    byFile.set(s.f, { ...s, bindings: collectBindings(s.clean, s.f) })
+  }
+
+  for (const { f, clean } of sources) {
     const relf = path.relative(root, f).split(path.sep).join('/')
-    const modName = path.basename(root)
+    const env = mergeImports(clean, f, byFile.get(f).bindings, byFile)
     // A file that paints a prop by name (color={x}) may paint with any literal it holds, so its literals stay violations.
-    const isInput = isTheme && !PAINT_BY_NAME.test(src)
-    src.split(/\r?\n/).forEach((line, i) => {
-      if (/^\s*(\/\/|\*)/.test(line)) return
-      const at = { mod: modName, file: relf, line: i + 1 }
-      const inProp = []
-      // A painting prop given a literal string.
-      for (const m of line.matchAll(/(?<![-\w])(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*\{?\s*["'`]([^"'`]+)["'`]/g)) {
-        const v = m[2]
-        if (THEME.has(v)) continue
-        const raw = /^#|^rgb|^hsl/.test(v)
-        if (raw && !isTheme) continue // the literal rule below reports it once
-        const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(raw ? v.replace(/\(.*$/, '') : v) && e.approvedBy && e.approvedOn)
-        if (raw) inProp.push([m.index, m.index + m[0].length])
-        if (ex) { used.add(ex); continue }
-        if (raw || CSS_NAMES.has(v.toLowerCase())) findings.push({ ...at, rule: 'raw-color-prop', value: raw ? v.replace(/\(.*$/, '') : v, status: 'violation' })
-        else findings.push({ ...at, rule: 'unknown-theme-key', value: v, status: 'violation' })
+    const isInput = isTheme && !PAINT_BY_NAME.test(clean)
+    const lineOf = (idx) => clean.slice(0, idx).split('\n').length
+    const inPropSpans = []
+
+    // Painting props: direct literals, expressions, constants, and object lookups.
+    for (const m of clean.matchAll(PROP_RE)) {
+      const valStart = m.index + m[0].length
+      const ch = clean[valStart]
+      let resolved = []
+      let propEnd = valStart
+      if (ch === '"' || ch === "'" || ch === '`') {
+        const lit = readStringLiteral(clean, valStart)
+        if (!lit || lit.hasInterp) continue
+        propEnd = lit.end
+        resolved = [{ value: lit.text, inline: true, sameFile: true }]
+      } else if (ch === '{') {
+        const b = readBalanced(clean, valStart, '{', '}')
+        propEnd = b.end
+        resolved = resolveExpr(b.text.slice(1, -1), env, f, m.index, true, true)
+      } else {
+        continue
       }
-      // Raw color literals anywhere in source.
+      const at = { mod: modName, file: relf, line: lineOf(m.index) }
+      for (const { value: v, inline, sameFile } of resolved) {
+        if (!v || THEME.has(v)) continue
+        const raw = /^#|^rgba?\(|^hsla?\(/i.test(v)
+        const norm = raw ? v.replace(/\(.*$/, '') : v
+        if (raw) {
+          if (inline && !isTheme) continue // the literal rule below reports it once
+          if (!inline && sameFile) continue // already reported once by the literal rule at its declaration
+        }
+        const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(norm))
+        if (raw && inline) inPropSpans.push([m.index, propEnd])
+        if (ex) {
+          used.add(ex)
+          if (ex.approvedBy && ex.approvedOn) continue
+          const rule = raw || CSS_NAMES.has(v.toLowerCase()) ? 'raw-color-prop' : 'unknown-theme-key'
+          pushFinding({ ...at, rule, value: norm, status: 'exception-pending-approval', reason: ex.reason })
+          continue
+        }
+        if (raw || CSS_NAMES.has(v.toLowerCase())) pushFinding({ ...at, rule: 'raw-color-prop', value: norm, status: 'violation' })
+        else pushFinding({ ...at, rule: 'unknown-theme-key', value: v, status: 'violation' })
+      }
+    }
+
+    // Raw color literals anywhere in source.
+    let offset = 0
+    for (const [i, line] of clean.split('\n').entries()) {
+      const lineStart = offset
+      offset += line.length + 1
+      const at = { mod: modName, file: relf, line: i + 1 }
       for (const m of line.matchAll(/["'`](#[0-9a-fA-F]{3,8})["'`]|\b(rgba?|hsla?)\(/g)) {
-        if (inProp.some(([a, b]) => m.index >= a && m.index < b)) continue
+        const abs = lineStart + m.index
+        if (inPropSpans.some(([a, b]) => abs >= a && abs < b)) continue
         const v = m[1] ?? m[2]
         const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(v))
-        if (ex) { used.add(ex); if (ex.approvedBy && ex.approvedOn) continue; findings.push({ ...at, rule: 'raw-color-literal', value: v, status: 'exception-pending-approval', reason: ex.reason }); continue }
-        findings.push({ ...at, rule: 'raw-color-literal', value: v, status: isInput ? 'theme-input' : 'violation' })
+        if (ex) {
+          used.add(ex)
+          if (ex.approvedBy && ex.approvedOn) continue
+          pushFinding({ ...at, rule: 'raw-color-literal', value: v, status: 'exception-pending-approval', reason: ex.reason })
+          continue
+        }
+        pushFinding({ ...at, rule: 'raw-color-literal', value: v, status: isInput ? 'theme-input' : 'violation' })
       }
-    })
+    }
   }
 }
-// Stale: no finding used it and its file no longer holds the value (a value passed by name is never a finding).
+
+// Stale: no finding used it and its file no longer holds the value.
 const dirOf = Object.fromEntries(mods.map(m => [path.basename(path.resolve(m)), path.resolve(m)]))
 const holds = e => { try { const s = fs.readFileSync(path.join(dirOf[e.mod], e.file), 'utf8'); return (e.values ?? []).some(v => s.includes(v)) } catch { return false } }
 const stale = exceptions.filter(e => !used.has(e) && e.mod in dirOf && !holds(e))
-for (const e of stale) findings.push({ mod: e.mod, file: e.file, line: 0, rule: 'stale-exception', value: (e.values ?? []).join(','), status: 'violation' })
+for (const e of stale) pushFinding({ mod: e.mod, file: e.file, line: 0, rule: 'stale-exception', value: (e.values ?? []).join(','), status: 'violation' })
+
 const count = s => findings.filter(f => f.status === s).length
 const summary = { mods: mods.length, themeKeys: THEME.size, violations: count('violation'), pending: count('exception-pending-approval'), themeInputs: count('theme-input') }
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ summary, findings }, null, 2))

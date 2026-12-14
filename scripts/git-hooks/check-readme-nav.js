@@ -1,24 +1,23 @@
 #!/usr/bin/env node
 "use strict";
 
-// House rule: every public front page carries a nav line under the badges, so
-// a reader who only wants the install steps does not scroll the whole pitch.
+// Front-page navigation, heading anchor, relative link, and asset path check.
 //
-// The half a human reviewer cannot hold: GitHub builds a heading's anchor from
-// its TEXT, so renaming a section silently breaks every link pointing at it,
-// from the same page or from another one. Nothing warns you -- the link just
-// scrolls nowhere. This resolves every in-page anchor, and every relative link
-// to another page's anchor (other.md#section), against the headings actually
-// in the target page.
+// GitHub builds a heading's anchor from its text, so renaming a section
+// silently breaks every link pointing at it from the same page or another one.
+// Renaming or deleting a linked file or image breaks links just as quietly.
+// This resolves every in-page anchor, every relative link to another page's
+// anchor (other.md#section), every anchor-less relative link (other.md,
+// LICENSE, references/), and every relative image/asset path (including
+// staged deletions).
 //
 //   node check-readme-nav.js                  -- every Markdown file Git tracks
-//   node check-readme-nav.js staged           -- the same, from the index, if a .md file is staged
+//   node check-readme-nav.js staged           -- the same, from the index, when a .md file is staged or any file is staged for deletion
 //   node check-readme-nav.js a.md b.md        -- those files
 //
-// The nav is required of the ROOT README.md only, or of a README.md named on
-// the command line. Benchmark and fixture READMEs are reference pages for
-// someone already deep in the repo; a nav on them is noise, and requiring one
-// would be a rule nobody could defend. Their anchors still have to resolve.
+// The nav line is required of the root README.md only, or of a README.md named
+// on the command line. Nested and fixture READMEs need no nav line, though
+// their anchors, relative links, and asset paths still have to resolve.
 
 const fs = require("fs");
 const path = require("path");
@@ -103,14 +102,14 @@ function withoutCode(markdown) {
   let text = linesOutsideFences(markdown).join("\n").replace(CODE_SPAN, (match, run) => (run ? " " : match));
   const hrefsInHtmlBlock = (element, at, whole) =>
     HTML_BLOCK.test((whole.slice(0, at) + element).split(/\n\s*\n/).pop().replace(/^\n+/, "").split("\n")[0])
-      ? ` ${(element.match(/href="[^"]*"/g) || []).join(" ")} `
+      ? ` ${(element.match(/(?<![\w-])(?:href|src|srcset)\s*=\s*(?:"[^"]*"|'[^']*')/gi) || []).join(" ")} `
       : element.replace(/<\/?code\b/gi, (tag) => tag.replace("<", "&lt;"));
   for (let prev; prev !== text;) [prev, text] = [text, text.replace(CODE_ELEMENT, hrefsInHtmlBlock)];
   return text;
 }
 
-// Headings inside a fenced block are content, not sections -- flint's README
-// quotes a reply whose ten `##` lines would otherwise register as anchors.
+// Headings inside a fenced block are content, not sections -- a README can
+// quote Markdown whose `##` lines would otherwise register as anchors.
 function headingSlugs(markdown) {
   const slugs = new Set();
   for (const line of linesOutsideFences(markdown)) {
@@ -142,8 +141,61 @@ function anchorsIn(markdown) {
 function linkedAnchorsIn(markdown) {
   markdown = withoutCode(markdown);
   const found = [];
-  for (const m of markdown.matchAll(/(?:href="|\]\()(?![a-z][a-z\d+.-]*:|\/)([^"()#\s]+\.md)#([^")\s]+)/gi)) {
-    found.push([m[1], m[2]]);
+  for (const m of markdown.matchAll(
+    /(?:href="([^"()#\s]+\.md)#([^")\s]+)"|href='([^'()#\s]+\.md)#([^')\s]+)'|\]\(([^"()#\s]+\.md)#([^")\s]+))/gi
+  )) {
+    const page = m[1] ?? m[3] ?? m[5];
+    const anchor = m[2] ?? m[4] ?? m[6];
+    if (/^[a-z][a-z\d+.-]*:|^\//i.test(page)) continue;
+    found.push([page, anchor]);
+  }
+  return found;
+}
+
+// Relative file, directory, and asset links that do not target a Markdown
+// heading anchor: anchor-less links ([x](other.md), [LICENSE](LICENSE),
+// [refs](dir/), href="...") and image/asset paths (![x](img.png),
+// src="img.png#gh-light-mode-only", srcset="..."). Query strings and fragments
+// (such as #gh-light-mode-only or #L10) are stripped before existence checks.
+function relativeLinksIn(markdown) {
+  markdown = withoutCode(markdown);
+  const found = [];
+  const add = (raw, isLinkAttr) => {
+    const trimmed = raw.trim();
+    if (!trimmed || /^[a-z][a-z\d+.-]*:/i.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#")) return;
+    const hashAt = trimmed.indexOf("#");
+    const queryAt = trimmed.indexOf("?");
+    const pathEnd = Math.min(hashAt === -1 ? trimmed.length : hashAt, queryAt === -1 ? trimmed.length : queryAt);
+    const filePart = trimmed.slice(0, pathEnd);
+    if (!filePart) return;
+    // Relative links to a Markdown heading anchor (other.md#heading) are
+    // checked by linkedAnchorsIn (which checks both the file and the heading).
+    if (
+      isLinkAttr &&
+      queryAt === -1 &&
+      hashAt !== -1 &&
+      hashAt < trimmed.length - 1 &&
+      !/["'()\s]/.test(trimmed) &&
+      /\.md$/i.test(filePart)
+    ) {
+      return;
+    }
+    found.push(filePart);
+  };
+  for (const m of markdown.matchAll(/(?<![\w-])href\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    add(m[1] ?? m[2], true);
+  }
+  for (const m of markdown.matchAll(/(?<![\w-])src\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    add(m[1] ?? m[2], false);
+  }
+  for (const m of markdown.matchAll(/(?<![\w-])srcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    for (const candidate of (m[1] ?? m[2]).split(",")) {
+      const url = candidate.trim().split(/\s+/)[0];
+      if (url) add(url, false);
+    }
+  }
+  for (const m of markdown.matchAll(/(?<!\\)\]\(\s*(?:<([^<>\r\n]+)>|([^\s()]+(?:\([^\s()]*\)[^\s()]*)*))/g)) {
+    add(m[1] ?? m[2], true);
   }
   return found;
 }
@@ -157,8 +209,10 @@ function navRegion(markdown) {
 }
 
 // readLinked(page) returns a linked page's text, or null when it does not
-// exist; without it, links to other pages go unchecked.
-function checkMarkdown(markdown, label, { nav = true, readLinked } = {}) {
+// exist; targetExists(target) returns whether a relative file, directory, or
+// asset exists (falling back to readLinked when omitted). Without either,
+// links to other files go unchecked.
+function checkMarkdown(markdown, label, { nav = true, readLinked, targetExists } = {}) {
   const problems = [];
   const heads = headingSlugs(markdown);
 
@@ -195,41 +249,113 @@ function checkMarkdown(markdown, label, { nav = true, readLinked } = {}) {
       );
     }
   }
+
+  const exists = targetExists || (readLinked ? (target) => readLinked(target) !== null : null);
+  for (const raw of exists ? relativeLinksIn(markdown) : []) {
+    let target;
+    try { target = decodeURIComponent(raw); }
+    catch { problems.push(`${label}: invalid encoded link ${raw}`); continue; }
+    if (!exists(target)) {
+      problems.push(`${label}: "${target}" points at a file or asset that does not exist.`);
+    }
+  }
   return problems;
 }
 
+function resolveTarget(page, target) {
+  const dir = path.posix.dirname(page.split(path.sep).join("/"));
+  return path.posix.normalize(path.posix.join(dir, target));
+}
+
 // read(page) returns a page's text, or null when it does not exist. A page's
-// links are read the same way, from the page's own directory.
-function checkPages(pages, read, needsNav, suffix = "") {
+// links are read the same way, from the page's own directory. When exists is
+// omitted, relative link existence falls back to read(target) !== null.
+function checkPages(pages, read, needsNav, suffix = "", exists) {
   const problems = [];
   for (const page of pages) {
     const text = read(page);
     if (text === null) continue;
-    const readLinked = (target) => read(path.join(path.dirname(page), target).split(path.sep).join("/"));
-    problems.push(...checkMarkdown(text, page + suffix, { nav: needsNav(page), readLinked }));
+    const readLinked = (target) => read(resolveTarget(page, target));
+    const targetExists = exists ? (target) => exists(resolveTarget(page, target)) : undefined;
+    problems.push(...checkMarkdown(text, page + suffix, { nav: needsNav(page), readLinked, targetExists }));
   }
   return problems;
 }
 
 function readFile(file) {
-  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
+  try {
+    return fs.statSync(file).isFile() ? fs.readFileSync(file, "utf-8") : null;
+  } catch {
+    return null;
+  }
+}
+
+function pathExists(file, mustBeDir = false) {
+  try {
+    const stat = fs.statSync(file);
+    return mustBeDir ? stat.isDirectory() : true;
+  } catch {
+    return false;
+  }
+}
+
+function inRepo(rel) {
+  const clean = rel.replace(/\/+$/, "");
+  return !(clean === ".." || clean.startsWith("../") || path.posix.isAbsolute(clean));
 }
 
 function trackedPages(root) {
   return execFileSync("git", ["ls-files", "-z", "--", "*.md"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
 }
 
-// A renamed heading breaks links in pages that are not staged, so any staged
-// Markdown file, a deleted one included, checks every tracked page.
+function indexEntries(root) {
+  const files = new Set(
+    execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean)
+  );
+  const dirs = new Set();
+  for (const file of files) {
+    let dir = path.posix.dirname(file);
+    while (dir && dir !== ".") {
+      dirs.add(dir);
+      dir = path.posix.dirname(dir);
+    }
+  }
+  return { files, dirs };
+}
+
+// A renamed heading or deleted file/asset breaks links in pages that are not
+// staged, so any staged Markdown file or any staged deletion checks every
+// tracked page against the Git index.
 function checkStaged(root) {
-  const staged = execFileSync("git", ["diff", "--cached", "--name-only", "--no-renames", "-z"],
+  const tokens = execFileSync("git", ["diff", "--cached", "--name-status", "--no-renames", "-z"],
     { cwd: root, encoding: "utf8" }).split("\0");
-  if (!staged.some((f) => f.endsWith(".md"))) return [];
+  let shouldCheck = false;
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const status = tokens[i];
+    const file = tokens[i + 1];
+    if (!status) continue;
+    if (status === "D" || file.endsWith(".md")) {
+      shouldCheck = true;
+      break;
+    }
+  }
+  if (!shouldCheck) return [];
+  const { files, dirs } = indexEntries(root);
   const show = (page) => {
-    try { return execFileSync("git", ["show", `:${page}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); }
+    const clean = page.replace(/\/+$/, "");
+    if (!files.has(clean)) return null;
+    try { return execFileSync("git", ["show", `:${clean}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); }
     catch { return null; }
   };
-  return checkPages(trackedPages(root), show, (page) => page === "README.md", " (staged)");
+  const exists = (target) => {
+    if (!inRepo(target)) return false;
+    const mustBeDir = target.endsWith("/");
+    const clean = target.replace(/\/+$/, "");
+    if (clean === "" || clean === ".") return files.size > 0;
+    return mustBeDir ? dirs.has(clean) : (files.has(clean) || dirs.has(clean));
+  };
+  const mdPages = [...files].filter((f) => f.endsWith(".md"));
+  return checkPages(mdPages, show, (page) => page === "README.md", " (staged)", exists);
 }
 
 // argv is a parameter, not read from process: the hooks that call this run it
@@ -238,10 +364,23 @@ function main(argv = process.argv.slice(2)) {
   const args = argv;
   let problems;
   if (args[0] === "staged") problems = checkStaged(repoRoot());
-  else if (args.length) problems = checkPages(args, readFile, (f) => path.basename(f) === "README.md");
-  else {
+  else if (args.length) {
+    problems = checkPages(
+      args,
+      readFile,
+      (f) => path.basename(f) === "README.md",
+      "",
+      (target) => pathExists(target, target.endsWith("/"))
+    );
+  } else {
     const root = repoRoot();
-    problems = checkPages(trackedPages(root), (page) => readFile(path.join(root, page)), (page) => page === "README.md");
+    problems = checkPages(
+      trackedPages(root),
+      (page) => (inRepo(page) ? readFile(path.join(root, page)) : null),
+      (page) => page === "README.md",
+      "",
+      (target) => inRepo(target) && pathExists(path.join(root, target), target.endsWith("/"))
+    );
   }
   if (problems.length === 0) return 0;
 
@@ -255,4 +394,4 @@ if (require.main === module) {
   process.exit(main());
 }
 
-module.exports = { main, slug, headingSlugs, anchorsIn, linkedAnchorsIn, navRegion, checkMarkdown, checkPages, checkStaged };
+module.exports = { main, slug, headingSlugs, anchorsIn, linkedAnchorsIn, relativeLinksIn, navRegion, checkMarkdown, checkPages, checkStaged };

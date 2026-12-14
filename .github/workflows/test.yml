@@ -36,9 +36,19 @@ jobs:
         run: |
           node -e '
             const fs = require("fs");
+            const path = require("path");
             const p = JSON.parse(fs.readFileSync(".claude-plugin/plugin.json", "utf-8"));
             const m = JSON.parse(fs.readFileSync(".claude-plugin/marketplace.json", "utf-8"));
-            if (p.version !== m.plugins?.[0]?.version) throw new Error("plugin.json and marketplace.json version mismatch");
+            if (typeof p.version !== "string" || !p.version) throw new Error("plugin.json version is missing");
+            if (p.version !== m.version) throw new Error("plugin.json and marketplace.json root version mismatch");
+            if (p.version !== m.plugins?.[0]?.version) throw new Error("plugin.json and marketplace.json plugin version mismatch");
+            if (typeof p.icon !== "string" || !p.icon) throw new Error("plugin.json icon is missing");
+            const root = path.resolve(".");
+            const iconPath = path.resolve(root, p.icon);
+            const rel = path.relative(root, iconPath);
+            if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || !fs.existsSync(iconPath) || !fs.statSync(iconPath).isFile()) {
+              throw new Error(`plugin.json icon does not exist: ${p.icon}`);
+            }
           '
 
       - name: Validate Claude Code directory plugin and catalog
@@ -60,25 +70,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         with:
           node-version: 22
 
-      - name: Scan the pull request
-        if: ${{ github.event_name == 'pull_request' }}
+      - name: Scan pull request or push
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         env:
-          PRIVATE_DETAILS: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.PRIVATE_DETAILS || '' }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PRIVATE_DETAILS: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.PRIVATE_DETAILS || '' }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          PR_BODY: ${{ github.event.pull_request.body || '' }}
         run: node scripts/git-hooks/check-private-details.js
 
   test:

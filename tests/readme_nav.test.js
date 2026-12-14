@@ -22,7 +22,7 @@ const SPAWN_TIMEOUT_MS = (() => {
   }
 })();
 const PRE_COMMIT = path.join(__dirname, "..", "scripts", "git-hooks", "pre-commit");
-const { slug, headingSlugs, anchorsIn, linkedAnchorsIn, navRegion, checkMarkdown, main } = require(CHECK);
+const { slug, headingSlugs, anchorsIn, linkedAnchorsIn, relativeLinksIn, navRegion, checkMarkdown, main } = require(CHECK);
 
 const NAV = [
   '<p align="center">',
@@ -183,6 +183,52 @@ describe("linkedAnchorsIn", () => {
   });
 });
 
+describe("relativeLinksIn", () => {
+  test("finds anchor-less links, directory links, and markdown/HTML asset paths", () => {
+    const md = [
+      '[Guide](docs/guide.md "title")',
+      "[License](LICENSE)",
+      "[Refs](../../skills/references/)",
+      "![Banner](assets/banner-light.png#gh-light-mode-only)",
+      '[![Badge](assets/badge.svg)](docs/install.md)',
+      '<img src="assets/banner-dark.png#gh-dark-mode-only" />',
+      "<img src='assets/icon.png?raw=1' />",
+      '<source srcset="assets/pic-1x.png 1x, assets/pic-2x.png 2x" />',
+      '<a href="docs/faq.md">FAQ</a>',
+      "[Space](<assets/my image.png>)",
+    ].join("\n");
+    assert.deepEqual(relativeLinksIn(md).sort(), [
+      "../../skills/references/",
+      "LICENSE",
+      "assets/badge.svg",
+      "assets/banner-dark.png",
+      "assets/banner-light.png",
+      "assets/icon.png",
+      "assets/my image.png",
+      "assets/pic-1x.png",
+      "assets/pic-2x.png",
+      "docs/faq.md",
+      "docs/guide.md",
+      "docs/install.md",
+    ]);
+  });
+
+  test("ignores .md#anchor links, in-page anchors, URLs, root-relative paths, and code", () => {
+    const md = [
+      "[a](#section)",
+      "[b](other.md#heading)",
+      '<a href="other.md#heading">c</a>',
+      "[d](https://example.com/a.png)",
+      '<img src="data:image/png;base64,AAAA" />',
+      "[e](/root/file.md)",
+      "`[f](inline.md)`",
+      "```md\n![g](fenced.png)\n```",
+      '<p><code>![h](html-code.png) <img src="live.png" /></code></p>',
+    ].join("\n");
+    assert.deepEqual(relativeLinksIn(md), ["live.png"]);
+  });
+});
+
 describe("navRegion", () => {
   test("stops at the first section", () => {
     const region = navRegion("[a](#a)\n\n## First\n\n[b](#b)\n");
@@ -274,6 +320,26 @@ describe("checkMarkdown", () => {
     assert.equal(missing.length, 1);
     assert.match(missing[0], /"gone\.md#install-it" points at a page that does not exist/);
   });
+
+  test("verifies anchor-less relative links and asset paths without double-reporting .md#anchor links", () => {
+    const md = [
+      "[Guide](docs/guide.md)",
+      "[Missing](docs/missing.md)",
+      '<img src="assets/ok.png#gh-light-mode-only" />',
+      '<img src="assets/gone.png#gh-dark-mode-only" />',
+      "[BrokenAnchor](gone-anchor.md#sec)",
+    ].join("\n");
+    const existing = new Set(["docs/guide.md", "assets/ok.png"]);
+    const problems = checkMarkdown(md, "README.md", {
+      nav: false,
+      readLinked: () => null,
+      targetExists: (target) => existing.has(target),
+    });
+    assert.equal(problems.length, 3);
+    assert.ok(problems.some((p) => p.includes('"docs/missing.md" points at a file or asset that does not exist')));
+    assert.ok(problems.some((p) => p.includes('"assets/gone.png" points at a file or asset that does not exist')));
+    assert.ok(problems.some((p) => p.includes('"gone-anchor.md#sec" points at a page that does not exist')));
+  });
 });
 
 describe("main", () => {
@@ -347,6 +413,86 @@ describe("main", () => {
       assert.equal(run(CHECK, "staged").status, 0);
       assert.equal(run(PRE_COMMIT).status, 0);
       assert.equal(run(CHECK).status, 1);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("catches broken anchor-less links, asset paths, and staged deletions", () => {
+    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "staged-assets-"));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const git = (args) => cp.execFileSync("git", args, { cwd: root, env, stdio: "pipe" });
+    const run = (...args) => {
+      const result = cp.spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+      if (result.error && result.error.code === "ETIMEDOUT") throw new Error(`${args.join(" ")} timed out after ${SPAWN_TIMEOUT_MS} ms`);
+      return result;
+    };
+    const commit = (msg) =>
+      git(["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "-q", "--no-verify", "-m", msg]);
+    try {
+      git(["init", "-q"]);
+      fs.mkdirSync(path.join(root, "assets"), { recursive: true });
+      fs.mkdirSync(path.join(root, "docs", "ref"), { recursive: true });
+      const readme = [
+        NAV,
+        "",
+        '<img src="assets/banner.png#gh-light-mode-only" />',
+        "[Guide](docs/guide.md)",
+        "[Refs](docs/ref/)",
+        "[License](LICENSE)",
+        "",
+      ].join("\n");
+      fs.writeFileSync(path.join(root, "README.md"), readme);
+      fs.writeFileSync(path.join(root, "assets", "banner.png"), "png");
+      fs.writeFileSync(path.join(root, "docs", "guide.md"), "# Guide\n");
+      fs.writeFileSync(path.join(root, "docs", "ref", "a.md"), "# A\n");
+      fs.writeFileSync(path.join(root, "LICENSE"), "MIT\n");
+      git(["add", "."]);
+      assert.equal(run(CHECK, "staged").status, 0);
+      assert.equal(run(CHECK).status, 0);
+      commit("initial");
+
+      // Staged deletion of an image with NO .md file staged must fail.
+      git(["rm", "-q", "assets/banner.png"]);
+      const deletedImg = run(CHECK, "staged");
+      assert.equal(deletedImg.status, 1);
+      assert.match(deletedImg.stderr, /README\.md \(staged\): "assets\/banner\.png" points at a file or asset that does not exist/);
+      assert.equal(run(PRE_COMMIT).status, 1);
+      git(["reset", "-q", "HEAD", "--", "assets/banner.png"]);
+      git(["checkout", "-q", "--", "assets/banner.png"]);
+
+      // Staged deletion of an anchor-less linked doc must fail.
+      git(["rm", "-q", "docs/guide.md"]);
+      const deletedDoc = run(CHECK, "staged");
+      assert.equal(deletedDoc.status, 1);
+      assert.match(deletedDoc.stderr, /README\.md \(staged\): "docs\/guide\.md" points at a file or asset that does not exist/);
+      git(["reset", "-q", "HEAD", "--", "docs/guide.md"]);
+      git(["checkout", "-q", "--", "docs/guide.md"]);
+
+      // Staged deletion of the last file in a linked directory must fail.
+      git(["rm", "-q", "docs/ref/a.md"]);
+      const deletedDir = run(CHECK, "staged");
+      assert.equal(deletedDir.status, 1);
+      assert.match(deletedDir.stderr, /README\.md \(staged\): "docs\/ref\/" points at a file or asset that does not exist/);
+      git(["reset", "-q", "HEAD", "--", "docs/ref/a.md"]);
+      git(["checkout", "-q", "--", "docs/ref/a.md"]);
+
+      // Unstaged working-tree deletion passes staged check but fails working-tree check.
+      fs.unlinkSync(path.join(root, "assets", "banner.png"));
+      assert.equal(run(CHECK, "staged").status, 0);
+      assert.equal(run(CHECK).status, 1);
+      git(["checkout", "-q", "--", "assets/banner.png"]);
+
+      // Newly referenced asset on disk that is not staged fails staged check.
+      fs.writeFileSync(path.join(root, "assets", "untracked.png"), "png");
+      fs.writeFileSync(path.join(root, "README.md"), readme + "![New](assets/untracked.png)\n");
+      git(["add", "README.md"]);
+      const unstagedAsset = run(CHECK, "staged");
+      assert.equal(unstagedAsset.status, 1);
+      assert.match(unstagedAsset.stderr, /README\.md \(staged\): "assets\/untracked\.png" points at a file or asset that does not exist/);
+      git(["add", "assets/untracked.png"]);
+      assert.equal(run(CHECK, "staged").status, 0);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

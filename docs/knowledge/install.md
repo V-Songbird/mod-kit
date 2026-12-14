@@ -15,7 +15,7 @@ Mod Kit works in Claude Code only.
 
 ## Claude Code
 
-You need Claude Code 2.1.323 or later. To run the checks (`/mod-kit:check`) and the optional Desktop preview, you also need Node.js 22.4 or later; the preview also needs an installed Chromium browser, such as Microsoft Edge or Chrome.
+You need Claude Code 2.1.323 or later. To run the checks (`/mod-kit:check`) and the optional Desktop preview (`/mod-kit:preview`), you also need Node.js 22.4 or later; the preview also needs an installed Chromium browser, such as Microsoft Edge or Chrome.
 
 Inside Claude Code, run:
 

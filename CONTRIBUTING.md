@@ -28,9 +28,11 @@ agents/
 skills/
 ├── check/
 │   └── SKILL.md        # /mod-kit:check, user-only: runs mod-check.mjs and explains the report
-└── mod-native-guide/
-    ├── SKILL.md        # compact router index, one-call check, workflow and reference map
-    └── references/     # 27 detail pages the skill opens on demand, five of them start pages per site
+├── mod-native-guide/
+│   ├── SKILL.md        # compact router index, one-call check and preview, workflow and reference map
+│   └── references/     # 27 detail pages the skill opens on demand, five of them start pages per site
+└── preview/
+    └── SKILL.md        # /mod-kit:preview, user-only: runs preview.mjs and explains the picture and diagnostics
 scripts/
 ├── check-mod-colors.js # checks that mod JSX modules paint with ThemeKeys rather than raw colors
 ├── mod-check.mjs       # every source check of a mod in one call: validate, test, colors, look, types; --json
@@ -59,7 +61,7 @@ The README is the front page. The pages under `docs/knowledge/` hold the detail 
 
 **The reference pages are edited here.** Each page under `skills/mod-native-guide/references/` is edited in this repository, and each correction names its source, the build it was read or seen on, and its evidence label. A correction is welcome as an issue or a pull request.
 
-**The package has no hooks.** Mod Kit ships text the assistant reads, and scripts the skill runs on request: `scripts/mod-check.mjs` (the one source check the skill may run without a permission prompt, through its `allowed-tools`), the Desktop preview in `scripts/desktop-preview/`, `scripts/transcript-rows.mjs`, and `scripts/probe/`, a mod of its own whose hooks module loads only when someone adds its folder. Keep the package itself free of hooks unless an issue agrees otherwise.
+**The package has no hooks.** Mod Kit ships text the assistant reads, and scripts run on request: `scripts/mod-check.mjs` and `scripts/desktop-preview/preview.mjs` (both pre-authorized through `allowed-tools` on `mod-native-guide`, and also invoked by `/mod-kit:check` and `/mod-kit:preview`), `scripts/mod-drift.mjs`, `scripts/transcript-rows.mjs`, and `scripts/probe/`, a mod of its own whose hooks module loads only when someone adds its folder. Keep the package itself free of hooks unless an issue agrees otherwise.
 
 **The preview never ships the app.** It reads the user's installed Claude Desktop on every run, into a cache outside any Git work tree. No file from that cache goes into this repository, a test fixture or an issue. Its settings reader keeps a fixed list of keys, and its server answers only `127.0.0.1`. Test fixtures are written by hand.
 
@@ -71,7 +73,7 @@ A figure about Mod Kit names its host, model, date and sample size. The skill's 
 
 ## Tests
 
-Run the suite with Node.js 22 or later and Git on your PATH; the `mod-check` types tests also need `tsc`:
+Run the suite with Node.js 22.4 or later and Git on your PATH; the `mod-check` types tests also need `tsc`:
 
 ```bash
 node --test tests/*.test.js
@@ -82,7 +84,7 @@ A pull request that changes behavior without updating its tests is not merged.
 
 Some preview tests start a headless Edge, Chrome or Chromium on a page of their own, and skip when none is installed. The shader playback tests also use the Claude Desktop app and the `claude` CLI installed on your computer, and skip when either is missing; a Desktop build the preview cannot read fails them.
 
-CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It checks that `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` parse and name the same version, installs Claude Code 2.1.332 and runs `claude plugin validate --profile directory .`, runs the README nav check, installs TypeScript for the `mod-check` types tests and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
+CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It checks that `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` parse and name the same version, installs Claude Code 2.1.346 and runs `claude plugin validate --profile directory .`, runs the README nav check, installs TypeScript for the `mod-check` types tests and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
 
 Validate the package for Claude Code with `claude plugin validate --profile directory .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`references/verification-and-probe.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line.
 

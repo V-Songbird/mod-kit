@@ -24,7 +24,7 @@ Every claim carries one label. Trust them in this order.
 - **INF**: inferred from code or records.
 - **UNVERIFIED**: inferred, or stated and nobody has seen it where a look rests on it. Never ship a look that rests on one without a screenshot.
 
-The references were written in the repository where they were measured. There, *the owner* is the person who maintained them and took the screenshots, and *the project checks* are that repository's scripts. Read them as your own project's checks and your own list of approved exceptions.
+Where these references mention *the owner* or *project checks*, read *the owner* as the reviewer who took the verification screenshots and approves exceptions, and *project checks* as `scripts/mod-check.mjs` and your own project's checks and approved exception lists.
 
 Desktop draws at the comfortable density with the second color layer (neutral grays, alpha inks); every px and color below is that variant unless it says compact or base. Desktop 6.28899 removed the density setting and kept only the comfortable sizes, so a compact figure is history and never applies.
 
@@ -81,7 +81,7 @@ Details per site, both surfaces: `desktop-sites.md`, `terminal.md`.
 13. **Dangerous actions end in the prompt**: fill the composer with the request and let the person press Enter.
 14. **Never duplicate native UI**: no diff view, no context breakdown, no effort name, no workflow phase list or workflow progress, no background task list, no own close button in a pane. Look the topic up in the topic index in `native-components.md` before claiming it.
 15. **Language follows the interface**, English by default, with a complete catalog per language.
-16. **The plugin's name is added by the host** to toasts, status lines and commands. Keep it out of your text.
+16. **Keep brand names, first-party marks and the plugin's name out of UI text.** The host already adds the plugin's name to toasts, status lines and commands, and `Claude`, `Anthropic` and the first-party `✻` mark belong to the app, not a mod.
 17. **Keys on everything in a list**, siblings in a Box (never a fragment), `alt` non-empty on every Svg.
 18. **State in `$.state` atoms**, never module variables; a draft atom behind every Input. A `get` during a render subscribes the site, so a later `set` redraws it.
 19. **Redraw is the mod's job.** Desktop never re-asks a site on a timer. Invalidate on the event that changes the value. A transcript row is re-asked at most once a second; a band or a pane as fast as it invalidates, so throttle there (CODE, `engine-behaviour.md`).

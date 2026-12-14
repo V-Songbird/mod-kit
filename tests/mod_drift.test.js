@@ -312,3 +312,12 @@ test("CLI parseArgs and exit codes: --help exits 0, unknown flag and missing inp
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("every child process invocation in mod-drift.mjs passes closed stdin stdio", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "scripts", "mod-drift.mjs"), "utf8");
+  const childCalls = src.split(/\r?\n/).filter((l) => /\b(spawnSync|execFileSync|spawn|execFile)\s*\(/.test(l));
+  assert.ok(childCalls.length >= 5, `expected >=5 child calls, found ${childCalls.length}`);
+  for (const line of childCalls) {
+    assert.match(line, /stdio:\s*(?:'ignore'|"ignore"|\[\s*['"]ignore['"])/, `missing closed stdin stdio: ${line.trim()}`);
+  }
+});

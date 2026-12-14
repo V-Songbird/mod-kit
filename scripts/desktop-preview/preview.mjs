@@ -26,6 +26,7 @@
 // hooks, applies any --press/--input/--submit/--select/--pointer actions in order, and draws the resulting tree and theme.
 // With --timeline, --times or --step-frames it captures one PNG per frame, with every animation paused at the frame's time.
 // With --shader (or --plugin on a theme whose Backdrop returns a Shader) it plays the Shader in the app's own worker.
+// Exit codes: 0 ok (or --help), 1 runtime or capture failure, 2 CLI usage or invalid input error.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -43,6 +44,7 @@ import { readSettings } from './settings.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PAGE = path.join(here, 'page')
 export const SITES = ['pane', 'rail', 'band', 'footer', 'beside', 'message', 'tool', 'theme', 'transcript']
+export class UsageError extends Error {}
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
 const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
 
@@ -65,13 +67,13 @@ function findWindowsStoreAsar() {
 /** The installed renderer archive and the app version. The Windows Store install is verified; others are not. */
 export function findAsar(given) {
   if (given) {
-    if (!fs.existsSync(given)) throw new Error(`not found: ${given}`)
+    if (!fs.existsSync(given)) throw new UsageError(`not found: ${given}`)
     return { asar: given, version: /Claude_([\d.]+)_/.exec(given)?.[1] ?? `given-${Math.round(fs.statSync(given).mtimeMs)}` }
   }
   if (process.platform === 'win32') {
     const fast = findWindowsStoreAsar()
     if (fast) return fast
-    const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8' }).trim()
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
     const [version, loc] = out.split('|')
     const asar = loc && path.join(loc, 'app', 'resources', 'ion-dist.asar')
     if (!asar || !fs.existsSync(asar)) throw new Error('No Microsoft Store install of Claude Desktop found. Pass --asar <path to ion-dist.asar>')
@@ -92,8 +94,8 @@ export function findAsar(given) {
 export function assertOutsideGit(dir) {
   let probe = path.resolve(dir)
   while (!fs.existsSync(probe)) probe = path.dirname(probe)
-  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' })
-  if (r.status === 0) throw new Error(`cache ${dir} is inside the Git work tree ${r.stdout.trim()}; pick a --cache outside any repository`)
+  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  if (r.status === 0) throw new UsageError(`cache ${dir} is inside the Git work tree ${r.stdout.trim()}; pick a --cache outside any repository`)
 }
 
 /** Extracts the renderer once per version and reuses the locator output while its hash and patched files match. */
@@ -124,14 +126,16 @@ export function prepareBundle({ asar, version, cache = path.join(os.tmpdir(), 'm
 
 /** Reads the inputs: a tree file holds a node or { tree }, a theme file holds the $.theme.set argument plus an optional backdropTree. */
 export function readInput({ tree, site, theme, settings, timeline, times }) {
-  const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'))
-  if (settings !== undefined && settings !== null && settings !== 'user') throw new Error(`--settings takes "user", not ${settings}`)
-  const tl = timeline ? json(timeline) : null
+  const json = (f, flag) => {
+    try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { throw new UsageError(`${flag}: cannot read or parse ${f}: ${e.message}`) }
+  }
+  if (settings !== undefined && settings !== null && settings !== 'user') throw new UsageError(`--settings takes "user", not ${settings}`)
+  const tl = timeline ? json(timeline, '--timeline') : null
   site = site ?? tl?.site ?? 'pane'
-  if (tl && site === 'transcript') throw new Error('--timeline takes no site transcript: a transcript draws the rows a mod is asked for, with --plugin and --rows or --from-jsonl')
-  if (!SITES.includes(site)) throw new Error(`--site must be one of ${SITES.join(', ')}, not ${site}`)
-  const t = tree ? json(tree) : null
-  const input = { tree: t ? (t.type ? t : t.tree) : null, site, theme: theme ? json(theme) : null, settings: settings === 'user' ? readSettings() : null }
+  if (tl && site === 'transcript') throw new UsageError('--timeline takes no site transcript: a transcript draws the rows a mod is asked for, with --plugin and --rows or --from-jsonl')
+  if (!SITES.includes(site)) throw new UsageError(`--site must be one of ${SITES.join(', ')}, not ${site}`)
+  const t = tree ? json(tree, '--tree') : null
+  const input = { tree: t ? (t.type ? t : t.tree) : null, site, theme: theme ? json(theme, '--theme') : null, settings: settings === 'user' ? readSettings() : null }
   if (tl) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, ...tl })
   else if (times !== undefined && times !== null) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: parseTimes(times).map((t) => ({ t })) })
   return input
@@ -143,11 +147,11 @@ export function readInput({ tree, site, theme, settings, timeline, times }) {
  * restarts every animation, so `svgTime` counts from the tree's last change. One given again unchanged is no redraw.
  */
 export function resolveTimeline({ tree = null, theme = null, frames }) {
-  if (!Array.isArray(frames) || frames.length === 0) throw new Error('a timeline needs a non-empty frames list')
+  if (!Array.isArray(frames) || frames.length === 0) throw new UsageError('a timeline needs a non-empty frames list')
   let since = 0 // a tree given outside the frames is drawn at 0
   return frames.map((f, i) => {
-    if (!f || typeof f !== 'object') throw new Error(`frame ${i}: must be an object`)
-    if (!Number.isFinite(f.t) || f.t < 0 || (i > 0 && f.t < frames[i - 1].t)) throw new Error(`frame ${i}: t must be a number of ms, 0 or more, not below the frame before`)
+    if (!f || typeof f !== 'object') throw new UsageError(`frame ${i}: must be an object`)
+    if (!Number.isFinite(f.t) || f.t < 0 || (i > 0 && f.t < frames[i - 1].t)) throw new UsageError(`frame ${i}: t must be a number of ms, 0 or more, not below the frame before`)
     if ('tree' in f) { const next = f.tree?.type ? f.tree : f.tree?.tree ?? null; if (JSON.stringify(next) !== JSON.stringify(tree)) { tree = next; since = f.t } }
     if ('theme' in f) theme = f.theme
     return { t: f.t, svgTime: f.t - since, tree, theme }
@@ -158,7 +162,7 @@ export function resolveTimeline({ tree = null, theme = null, frames }) {
 export function parseSize(text) {
   const m = /^(\d+)x(\d+)$/.exec(String(text ?? '').trim())
   const w = m ? Number(m[1]) : NaN, h = m ? Number(m[2]) : NaN
-  if (!(w >= 100 && w <= 8192 && h >= 100 && h <= 8192)) throw new Error(`--size takes WxH whole pixels from 100 to 8192, such as 1628x1348; not ${text}`)
+  if (!(w >= 100 && w <= 8192 && h >= 100 && h <= 8192)) throw new UsageError(`--size takes WxH whole pixels from 100 to 8192, such as 1628x1348; not ${text}`)
   return [w, h]
 }
 
@@ -166,7 +170,7 @@ export function parseSize(text) {
 export function parsePort(text) {
   const s = String(text ?? '').trim()
   const n = /^\d+$/.test(s) ? Number(s) : NaN
-  if (!(n >= 0 && n <= 65535)) throw new Error(`--port takes a whole number from 0 to 65535; not ${text}`)
+  if (!(n >= 0 && n <= 65535)) throw new UsageError(`--port takes a whole number from 0 to 65535; not ${text}`)
   return n
 }
 
@@ -174,7 +178,7 @@ export function parsePort(text) {
 export function parseModes(text) {
   const parts = String(text ?? '').split(',').map((s) => s.trim())
   if (!parts.length || parts.some((m) => m !== 'light' && m !== 'dark') || new Set(parts).size !== parts.length) {
-    throw new Error(`--modes takes distinct values from light, dark (such as light,dark); not ${text}`)
+    throw new UsageError(`--modes takes distinct values from light, dark (such as light,dark); not ${text}`)
   }
   return parts
 }
@@ -183,7 +187,7 @@ export function parseModes(text) {
 export function parseCrop(text) {
   const s = String(text ?? '').trim()
   const n = /^\d+$/.test(s) ? Number(s) : NaN
-  if (!(n >= 0 && n <= 2000)) throw new Error(`--crop takes a whole number of px from 0 to 2000; not ${text}`)
+  if (!(n >= 0 && n <= 2000)) throw new UsageError(`--crop takes a whole number of px from 0 to 2000; not ${text}`)
   return n
 }
 
@@ -191,7 +195,7 @@ export function parseCrop(text) {
 export function parseSettle(text) {
   const s = String(text ?? '').trim()
   const n = /^\d+$/.test(s) ? Number(s) : NaN
-  if (!(n >= 0 && n <= 60000)) throw new Error(`--settle takes whole milliseconds from 0 to 60000 (0 turns it off); not ${text}`)
+  if (!(n >= 0 && n <= 60000)) throw new UsageError(`--settle takes whole milliseconds from 0 to 60000 (0 turns it off); not ${text}`)
   return n
 }
 
@@ -200,11 +204,11 @@ export function parseTimes(text) {
   const raw = String(text ?? '').trim()
   const parts = raw ? raw.split(',').map((s) => s.trim()) : []
   if (!parts.length || parts.some((s) => !/^\d+(\.\d+)?$/.test(s))) {
-    throw new Error(`--times takes non-decreasing ms numbers 0 or more, such as 0,250,500; not ${text}`)
+    throw new UsageError(`--times takes non-decreasing ms numbers 0 or more, such as 0,250,500; not ${text}`)
   }
   const list = parts.map(Number)
   if (list.some((n, i) => !Number.isFinite(n) || (i > 0 && n < list[i - 1]))) {
-    throw new Error(`--times takes non-decreasing ms numbers 0 or more, such as 0,250,500; not ${text}`)
+    throw new UsageError(`--times takes non-decreasing ms numbers 0 or more, such as 0,250,500; not ${text}`)
   }
   return list
 }
@@ -225,7 +229,7 @@ export function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i]
     if (tok === '--help' || tok === '-h') return { help: true, values, flags, crop }
-    if (!tok.startsWith('--')) throw new Error(`unexpected argument: ${tok}`)
+    if (!tok.startsWith('--')) throw new UsageError(`unexpected argument: ${tok}`)
     const name = tok.slice(2)
     if (name === 'crop') {
       flags.add('crop')
@@ -238,7 +242,7 @@ export function parseCliArgs(argv) {
     if (ACTION_FLAGS.has(name)) {
       flags.add(name)
       const next = argv[i + 1]
-      if (next === undefined || next.startsWith('--')) throw new Error(`${tok} needs a value`)
+      if (next === undefined || next.startsWith('--')) throw new UsageError(`${tok} needs a value`)
       i++
       continue
     }
@@ -246,15 +250,15 @@ export function parseCliArgs(argv) {
       flags.add(name)
       const next = argv[i + 1]
       if (next === undefined || next.startsWith('--')) {
-        if (name === 'test') throw new Error('--test needs a *.test.ts or *.test.tsx file')
-        if (name === 'rows' || name === 'from-jsonl') throw new Error(`--${name} needs a file`)
-        throw new Error(`${tok} needs a value`)
+        if (name === 'test') throw new UsageError('--test needs a *.test.ts or *.test.tsx file')
+        if (name === 'rows' || name === 'from-jsonl') throw new UsageError(`--${name} needs a file`)
+        throw new UsageError(`${tok} needs a value`)
       }
       values.set(name, next)
       i++
       continue
     }
-    throw new Error(`unknown flag: ${tok}`)
+    throw new UsageError(`unknown flag: ${tok}`)
   }
   return { help: false, values, flags, crop }
 }
@@ -262,7 +266,7 @@ export function parseCliArgs(argv) {
 /** --frames: frame numbers after the Shader's first drawn frame, whole, 0 or more, each once. */
 export function parseFrames(text) {
   const parts = text.split(',').map((s) => s.trim()), list = parts.map(Number)
-  if (parts.some((s) => !/^\d+$/.test(s)) || new Set(list).size !== list.length) throw new Error(`--frames takes distinct whole frame numbers, 0 or more, such as 0,30,60; not ${text}`)
+  if (parts.some((s) => !/^\d+$/.test(s)) || new Set(list).size !== list.length) throw new UsageError(`--frames takes distinct whole frame numbers, 0 or more, such as 0,30,60; not ${text}`)
   return list
 }
 
@@ -272,7 +276,7 @@ export function parseFrames(text) {
  */
 export function parseClick(text) {
   const parts = text.split(',').map((s) => s.trim())
-  if (![3, 4, 6].includes(parts.length) || parts.some((s) => !/^\d+(\.\d+)?$/.test(s))) throw new Error(`--click takes x,y,tMs, x,y,tMs,holdMs or x,y,tMs,holdMs,upX,upY, numbers 0 or more, such as 480,300,2000,100; not ${text}`)
+  if (![3, 4, 6].includes(parts.length) || parts.some((s) => !/^\d+(\.\d+)?$/.test(s))) throw new UsageError(`--click takes x,y,tMs, x,y,tMs,holdMs or x,y,tMs,holdMs,upX,upY, numbers 0 or more, such as 480,300,2000,100; not ${text}`)
   const [x, y, t, hold = 100, upX = x, upY = y] = parts.map(Number)
   return { x, y, t, hold, upX, upY }
 }
@@ -283,14 +287,14 @@ export function parseActions(argv) {
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i], val = argv[i + 1]
     if (!['--press', '--input', '--submit', '--select', '--pointer'].includes(flag)) continue
-    if (val === undefined || val.startsWith('--')) throw new Error(`${flag} needs a value`)
+    if (val === undefined || val.startsWith('--')) throw new UsageError(`${flag} needs a value`)
     i++
     if (flag === '--press') {
       const at = val.indexOf('@')
       actions.push(at > 0 ? { kind: 'press', key: val.slice(0, at), href: val.slice(at + 1) } : { kind: 'press', key: val })
     } else if (flag === '--input' || flag === '--select') {
       const eq = val.indexOf('=')
-      if (eq <= 0) throw new Error(`${flag} takes key=value, not ${val}`)
+      if (eq <= 0) throw new UsageError(`${flag} takes key=value, not ${val}`)
       actions.push({ kind: flag.slice(2), key: val.slice(0, eq), value: val.slice(eq + 1) })
     } else if (flag === '--submit') {
       const eq = val.indexOf('=')
@@ -298,7 +302,7 @@ export function parseActions(argv) {
     } else if (flag === '--pointer') {
       const raw = val.split(',').map((s) => s.trim())
       const parts = raw.map(Number)
-      if (raw.length !== 2 || raw.some((s) => !/^\d+(\.\d+)?$/.test(s)) || parts.some((n) => !Number.isFinite(n) || n < 0)) throw new Error(`--pointer takes x,y numbers 0 or more (0..1 stage fraction or CSS px), not ${val}`)
+      if (raw.length !== 2 || raw.some((s) => !/^\d+(\.\d+)?$/.test(s)) || parts.some((n) => !Number.isFinite(n) || n < 0)) throw new UsageError(`--pointer takes x,y numbers 0 or more (0..1 stage fraction or CSS px), not ${val}`)
       actions.push({ kind: 'pointer', x: parts[0], y: parts[1] })
     }
   }
@@ -339,7 +343,7 @@ export function makeVideo(files, times, out) {
   const list = `${out}.txt`
   const { list: text, fps, seconds } = concatList(files, times)
   fs.writeFileSync(list, text)
-  const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', 'format=yuv420p', '-fps_mode', 'cfr', '-r', String(fps), '-t', String(seconds), out], { encoding: 'utf8' })
+  const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', 'format=yuv420p', '-fps_mode', 'cfr', '-r', String(fps), '-t', String(seconds), out], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   fs.rmSync(list, { force: true })
   if (r.status !== 0) throw new Error(`ffmpeg failed: ${r.stderr.trim().slice(0, 400)}`)
   return out
@@ -415,10 +419,10 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
   if (rows) timeoutMs += rows.filter((r) => r.kind === 'ask').length * rowTimeoutMs
   timeoutMs += settleMs * (1 + actions.length)
   const manifest = path.join(pluginDir, '.claude-plugin', 'plugin.json')
-  if (!fs.existsSync(manifest)) throw new Error(`--plugin needs a plugin folder with .claude-plugin/plugin.json: ${pluginDir}`)
+  if (!fs.existsSync(manifest)) throw new UsageError(`--plugin needs a plugin folder with .claude-plugin/plugin.json: ${pluginDir}`)
   const name = JSON.parse(fs.readFileSync(manifest, 'utf8')).name
   const [cmd, ...pre] = command
-  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
+  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const work = tempDir('mod-kit-preview-plugin-')
   const copy = path.join(work, name.replace(/[^\w-]/g, '_'))
   fs.cpSync(pluginDir, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
@@ -645,11 +649,11 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
  */
 export async function fetchShader({ pluginDir, theme = null, command = ['claude'], timeoutMs = 60000 }) {
   const manifest = path.join(pluginDir, '.claude-plugin', 'plugin.json')
-  if (!fs.existsSync(manifest)) throw new Error(`--shader needs a plugin folder with .claude-plugin/plugin.json: ${pluginDir}`)
+  if (!fs.existsSync(manifest)) throw new UsageError(`--shader needs a plugin folder with .claude-plugin/plugin.json: ${pluginDir}`)
   const name = JSON.parse(fs.readFileSync(manifest, 'utf8')).name
   const props = { ...theme?.backdrop, scene: theme?.backdrop?.scene ?? name, plugin: theme?.backdrop?.plugin ?? name }
   const [cmd, ...pre] = command
-  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
+  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const work = tempDir('mod-kit-preview-shader-')
   const copy = path.join(work, name.replace(/[^\w-]/g, '_'))
   fs.cpSync(pluginDir, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
@@ -697,7 +701,7 @@ export async function fetchShader({ pluginDir, theme = null, command = ['claude'
 /** --measure: ms of real clock to watch the player after its first drawn frame, 1000 to 20000, as the page waits 30 s. */
 export function parseMeasure(text) {
   const ms = /^\d+$/.test(text?.trim() ?? '') ? Number(text) : NaN
-  if (!(ms >= 1000 && ms <= 20000)) throw new Error(`--measure takes whole ms from 1000 to 20000, such as 5000; not ${text}`)
+  if (!(ms >= 1000 && ms <= 20000)) throw new UsageError(`--measure takes whole ms from 1000 to 20000, such as 5000; not ${text}`)
   return ms
 }
 
@@ -707,7 +711,7 @@ export function parseMeasure(text) {
  */
 export function validateCost(pluginDir, command = ['claude']) {
   const [cmd, ...pre] = command
-  const r = spawnSync(cmd, [...pre, 'plugin', 'validate', pluginDir], { encoding: 'utf8' })
+  const r = spawnSync(cmd, [...pre, 'plugin', 'validate', pluginDir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   const lines = `${r.stdout}`.split(/\r?\n/).map((l) => l.replace(/^\s*[❯>]\s*/, '').trim()).filter((l) => /^shader \S+:/.test(l))
   const passes = lines.flatMap((l) => { const m = /pass (\d+) .*?: frame ms ([\d.]+) weak, ([\d.]+) fast/.exec(l); return m ? [{ pass: Number(m[1]), weakMs: Number(m[2]), fastMs: Number(m[3]) }] : [] })
   return { source: 'claude plugin validate, a static estimate', exit: r.status, lines, passes }
@@ -891,7 +895,7 @@ export function instrumentTest(source) {
     })
     return `import { ${list.join(', ')} } from 'claude-code/testing'`
   })
-  if (!testName) throw new Error("--test: the test file imports nothing named test from 'claude-code/testing' (write import { test } from 'claude-code/testing')")
+  if (!testName) throw new UsageError("--test: the test file imports nothing named test from 'claude-code/testing' (write import { test } from 'claude-code/testing')")
   return `${out}\n${PRELUDE(testName, describeName)}`
 }
 
@@ -1024,16 +1028,16 @@ export function testItems(run) {
  */
 export async function runTestTrees({ testFile, command = ['claude'], timeoutMs = 300000 }) {
   const file = path.resolve(testFile)
-  if (!/\.test\.tsx?$/.test(file) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`--test takes a *.test.ts or *.test.tsx file: ${testFile}`)
+  if (!/\.test\.tsx?$/.test(file) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new UsageError(`--test takes a *.test.ts or *.test.tsx file: ${testFile}`)
   let mod = path.dirname(file)
   while (!fs.existsSync(path.join(mod, '.claude-plugin', 'plugin.json'))) {
     const up = path.dirname(mod)
-    if (up === mod) throw new Error(`--test needs a test file inside a mod folder (.claude-plugin/plugin.json): ${testFile}`)
+    if (up === mod) throw new UsageError(`--test needs a test file inside a mod folder (.claude-plugin/plugin.json): ${testFile}`)
     mod = up
   }
   const source = instrumentTest(fs.readFileSync(file, 'utf8'))
   const [cmd, ...pre] = command
-  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8' }).trim()
+  const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const work = tempDir('mod-kit-preview-run-')
   let p = null
   // A terminal's Ctrl-C or hangup reaches only its foreground process group, which a detached run has left, so each of
@@ -1232,8 +1236,12 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
 
 function parseJsonOrFile(raw) {
   if (!raw) return null
-  if (fs.existsSync(raw)) return JSON.parse(fs.readFileSync(raw, 'utf8'))
-  return JSON.parse(raw)
+  try {
+    if (fs.existsSync(raw)) return JSON.parse(fs.readFileSync(raw, 'utf8'))
+    return JSON.parse(raw)
+  } catch (e) {
+    throw new UsageError(`--props: invalid JSON or unreadable file: ${e.message}`)
+  }
 }
 
 async function main(argv) {
@@ -1246,53 +1254,57 @@ async function main(argv) {
   const has = (k) => parsed.flags.has(k)
   const testFile = arg('test')
   if (has('test')) {
-    if (!testFile) throw new Error('--test needs a *.test.ts or *.test.tsx file')
-    if (!arg('shots')) throw new Error('--test needs --shots <dir>: it saves a PNG and a report per tree, and a contact sheet')
+    if (!testFile) throw new UsageError('--test needs a *.test.ts or *.test.tsx file')
+    if (!arg('shots')) throw new UsageError('--test needs --shots <dir>: it saves a PNG and a report per tree, and a contact sheet')
     const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'settle', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure', 'rows', 'from-jsonl', 'last'].find(has)
-    if (no) throw new Error(`--test takes no --${no}: the test decides each tree and its site`)
+    if (no) throw new UsageError(`--test takes no --${no}: the test decides each tree and its site`)
   }
-  if (has('pair') && !has('test')) throw new Error('--pair needs --test: single-shot --shots runs already save preview.png in multi-mode')
+  if (has('pair') && !has('test')) throw new UsageError('--pair needs --test: single-shot --shots runs already save preview.png in multi-mode')
   const [w, h] = parseSize(arg('size', '1628x1348'))
   const explicitModes = has('modes') ? parseModes(arg('modes')) : null
-  if (has('pair') && explicitModes && explicitModes.length < 2) throw new Error('--pair needs at least two --modes, such as light,dark')
+  if (has('pair') && explicitModes && explicitModes.length < 2) throw new UsageError('--pair needs at least two --modes, such as light,dark')
   const port = parsePort(arg('port', arg('shots') ? 0 : 4173))
   const explicitSite = arg('site')
-  if (explicitSite !== undefined && !SITES.includes(explicitSite)) throw new Error(`--site must be one of ${SITES.join(', ')}, not ${explicitSite}`)
-  if (has('settings') && arg('settings') !== 'user') throw new Error(`--settings takes "user", not ${arg('settings')}`)
+  if (explicitSite !== undefined && !SITES.includes(explicitSite)) throw new UsageError(`--site must be one of ${SITES.join(', ')}, not ${explicitSite}`)
+  if (has('settings') && arg('settings') !== 'user') throw new UsageError(`--settings takes "user", not ${arg('settings')}`)
   if (has('times')) parseTimes(arg('times'))
-  const settleMs = has('settle') ? (arg('plugin') ? parseSettle(arg('settle')) : (() => { throw new Error('--settle takes whole milliseconds (0 turns it off) and needs --plugin') })()) : undefined
+  const settleMs = has('settle') ? (arg('plugin') ? parseSettle(arg('settle')) : (() => { throw new UsageError('--settle takes whole milliseconds (0 turns it off) and needs --plugin') })()) : undefined
   // --site transcript: its flags and its rows are checked before any Desktop lookup.
   let rows = null
   if (explicitSite === 'transcript') {
     const feeders = ['rows', 'from-jsonl'].filter(has)
-    if (feeders.length !== 1) throw new Error('--site transcript needs one of --rows <file> or --from-jsonl <session.jsonl>')
-    if (!arg('plugin')) throw new Error('--site transcript needs --plugin <mod dir>: each row is asked of its hooks')
+    if (feeders.length !== 1) throw new UsageError('--site transcript needs one of --rows <file> or --from-jsonl <session.jsonl>')
+    if (!arg('plugin')) throw new UsageError('--site transcript needs --plugin <mod dir>: each row is asked of its hooks')
     const no = ['tree', 'timeline', 'times', 'shader', 'frames', 'click', 'measure', 'step-frames', 'video', 'press', 'input', 'submit', 'select', 'pointer', 'pane', 'props', 'hover', 'crop'].find(has)
-    if (no) throw new Error(`--site transcript takes no --${no}: it draws each row once, as answered`)
-    if (has('last') && !has('from-jsonl')) throw new Error('--last needs --from-jsonl: it keeps the last rows of the session')
+    if (no) throw new UsageError(`--site transcript takes no --${no}: it draws each row once, as answered`)
+    if (has('last') && !has('from-jsonl')) throw new UsageError('--last needs --from-jsonl: it keeps the last rows of the session')
     const file = arg(feeders[0])
-    if (!file) throw new Error(`--${feeders[0]} needs a file`)
+    if (!file) throw new UsageError(`--${feeders[0]} needs a file`)
     let text
-    try { text = fs.readFileSync(file, 'utf8') } catch (e) { throw new Error(`--${feeders[0]}: cannot read ${file}: ${e.code ?? e.message}`) }
-    rows = feeders[0] === 'rows' ? readRows(text) : rowsFromJsonl(text, { last: has('last') ? parseLast(arg('last')) : 30 })
-    if (!rows.length) throw new Error(`--from-jsonl: ${file} holds no row the preview draws`)
+    try { text = fs.readFileSync(file, 'utf8') } catch (e) { throw new UsageError(`--${feeders[0]}: cannot read ${file}: ${e.code ?? e.message}`) }
+    try {
+      rows = feeders[0] === 'rows' ? readRows(text) : rowsFromJsonl(text, { last: has('last') ? parseLast(arg('last')) : 30 })
+    } catch (e) {
+      throw new UsageError(e.message)
+    }
+    if (!rows.length) throw new UsageError(`--from-jsonl: ${file} holds no row the preview draws`)
   } else {
     const no = ['rows', 'from-jsonl', 'last'].find(has)
-    if (no) throw new Error(`--${no} needs --site transcript`)
+    if (no) throw new UsageError(`--${no} needs --site transcript`)
   }
-  if (explicitSite === 'beside' && !arg('plugin')) throw new Error('--site beside needs --plugin <mod dir>: the preview names the cell a mod draws beside the prompt, and draws none')
+  if (explicitSite === 'beside' && !arg('plugin')) throw new UsageError('--site beside needs --plugin <mod dir>: the preview names the cell a mod draws beside the prompt, and draws none')
   const shaderDir = arg('shader'), pluginDir = arg('plugin')
-  if (has('frames') && !shaderDir && !pluginDir) throw new Error('--frames needs --shader or --plugin')
-  if (has('click') && !shaderDir && !pluginDir) throw new Error('--click needs --shader or --plugin')
-  if (has('click') && has('frames')) throw new Error('--click takes no --frames: the page clock runs free')
-  if (has('measure') && !shaderDir && !pluginDir) throw new Error('--measure needs --shader or --plugin')
-  if (has('measure') && (has('frames') || has('click'))) throw new Error('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
+  if (has('frames') && !shaderDir && !pluginDir) throw new UsageError('--frames needs --shader or --plugin')
+  if (has('click') && !shaderDir && !pluginDir) throw new UsageError('--click needs --shader or --plugin')
+  if (has('click') && has('frames')) throw new UsageError('--click takes no --frames: the page clock runs free')
+  if (has('measure') && !shaderDir && !pluginDir) throw new UsageError('--measure needs --shader or --plugin')
+  if (has('measure') && (has('frames') || has('click'))) throw new UsageError('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
   if (has('frames')) parseFrames(arg('frames'))
   if (has('click')) parseClick(arg('click'))
   if (has('measure')) parseMeasure(arg('measure'))
-  if (shaderDir && (has('timeline') || has('times'))) throw new Error('--shader takes no --timeline or --times')
+  if (shaderDir && (has('timeline') || has('times'))) throw new UsageError('--shader takes no --timeline or --times')
   const actions = parseActions(argv)
-  if (actions.length && !pluginDir) throw new Error(`--${actions[0].kind} needs --plugin`)
+  if (actions.length && !pluginDir) throw new UsageError(`--${actions[0].kind} needs --plugin`)
   const { asar, version } = findAsar(arg('asar'))
   const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
   console.log(`Claude Desktop ${version}: engine ${found.engineFile}, sites ${found.sitesFile}, theme ${found.themeFile}`)
@@ -1346,7 +1358,7 @@ async function main(argv) {
     }
   }
   if (shaderDir) {
-    if (input.frames) throw new Error('--shader takes no --timeline or --times')
+    if (input.frames) throw new UsageError('--shader takes no --timeline or --times')
     if (!found.shader) throw new Error('anchor "shader-worker" not found: no PointerBackdrop chunk names an existing /assets/shader-worker-*.js in this Desktop build')
     const measure = arg('measure') ? parseMeasure(arg('measure')) : null
     if (measure && !found.shader.metrics) throw new Error(found.shader.metricsMissing)
@@ -1357,7 +1369,7 @@ async function main(argv) {
   const shots = arg('shots')
   const defaultModes = input.settings ? input.settings.mode : (input.theme?.overrideColorScheme === 'light' || input.theme?.overrideColorScheme === 'dark' ? input.theme.overrideColorScheme : 'light,dark')
   const modes = explicitModes ?? parseModes(defaultModes)
-  if (has('pair') && modes.length < 2) throw new Error('--pair needs at least two --modes, such as light,dark')
+  if (has('pair') && modes.length < 2) throw new UsageError('--pair needs at least two --modes, such as light,dark')
   const server = await startServer({ bundle, input, saveDir: shots ? path.resolve(shots) : path.join(cache, 'out'), port })
   const base = `http://127.0.0.1:${server.address().port}`
   if (!shots) { console.log(`${base}/preview.html?mode=light  ${base}/preview.html?mode=dark`); return }
@@ -1470,5 +1482,5 @@ async function main(argv) {
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(1) })
+  main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(e instanceof UsageError ? 2 : 1) })
 }

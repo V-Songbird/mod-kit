@@ -4,12 +4,13 @@
 //   node scripts/mod-check.mjs [--json] [--only a,b] [--skip a,b] [--timeout <s>]
 //                              [--types <claude-code.d.ts>] [--exceptions <colors.json>] [--allow <look.json>] <mod dir>...
 //
-// Checks, in order: validate (`claude plugin validate`), test (`claude plugin test`, when hooks/hooks.json exists),
-// colors (scripts/check-mod-colors.js, with the mod's engine-laid types, --types, or else the bundled plugin-authoring
-// skill's types, named in `types_from`), look (shape, JSX-text-aware brand, and deterministic theme lints), types
-// (`tsc` with skipLibCheck off, shell-free on Windows, through the mod's tsconfig.json, engine-laid types, --types, or
-// bundled types; fails closed when TypeScript sources exist without types). Each reports pass, fail, skipped (with the
-// reason) or error (with a fix_hint).
+// Checks, in order: validate (`claude plugin validate`, shell-free on Windows), test (`claude plugin test`, when
+// hooks/hooks.json exists), colors (scripts/check-mod-colors.js, with the mod's engine-laid types, --types, or else
+// the bundled plugin-authoring skill's types, named in `types_from`), look (shape, JSX-text-aware brand, and
+// deterministic theme lints), types (`tsc` with skipLibCheck off, shell-free on Windows, through the mod's
+// tsconfig.json, engine-laid types, --types, or bundled types; fails closed when TypeScript sources exist without
+// types). Each reports pass, fail, skipped (with the reason) or error (with a fix_hint). Filters (--only/--skip) that
+// leave zero checks fail closed with exit 2 (USAGE_ERROR).
 // --json prints { ok, mods: [{ mod, ok, checks: [{ check, status, ms, findings, reason, fix_hint, output }] }] },
 // or { ok: false, error: { code, message, fix_hint } } on usage errors.
 // Every finding is { file, line, check, rule, value, message, fix }; `rule` is the number of a rule in
@@ -596,7 +597,7 @@ function lookFindings(mod, allow = []) {
 }
 
 // ---- runners --------------------------------------------------------------------------------------------------
-const run = (cmd, args, { shell = process.platform === 'win32', ...opts } = {}) => {
+const run = (cmd, args, { shell = false, ...opts } = {}) => {
   if (shell) args = args.map((a) => (/\s/.test(a) ? `"${a}"` : a))
   const r = spawnSync(cmd, args, { encoding: 'utf8', shell, stdio: ['ignore', 'pipe', 'pipe'], ...opts })
   return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, error: r.error }
@@ -605,38 +606,56 @@ const tail = (s, n = 20) => s.trim().split(/\r?\n/).slice(-n).join('\n')
 const missing = (r) => r.error?.code === 'ENOENT' || r.status === 127 || (process.platform === 'win32' && r.status === 1 && /is not recognized as an internal or external command/.test(r.out))
 // A run cut off by --timeout left partial output: report the timeout, never what the partial output seems to say.
 const timedOut = (r, timeout) => r.error?.code === 'ETIMEDOUT' && { status: 'error', reason: `timed out after ${timeout / 1000} s`, fix_hint: 'Raise --timeout' }
+const isFile = (p) => { try { return fs.statSync(p).isFile() } catch { return false } }
 
-// Resolves `tsc` without a shell on Windows by locating tsc.exe or unwrapping tsc.cmd to its Node.js entrypoint.
-function resolveTsc() {
-  if (process.platform !== 'win32') return { cmd: 'tsc', prefix: [] }
-  const dirs = (process.env.PATH ?? process.env.Path ?? '').split(path.delimiter).filter(Boolean)
+// Resolves a CLI binary without a shell on Windows by locating <name>.exe or unwrapping <name>.cmd to its Node.js entrypoint or target .exe.
+function resolveWindowsBin(name, directRel = null) {
+  if (process.platform !== 'win32') return { cmd: name, prefix: [] }
+  const dirs = (process.env.PATH ?? process.env.Path ?? '')
+    .split(path.delimiter)
+    .map((d) => d.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean)
+  const jsRe = new RegExp(`["']?(?:%~dp0|%dp0%)[\\\\/]?([^"'\\r\\n]+?(?:[\\\\/]${escRe(name)}|\\.(?:m?c?js)))["']?`, 'i')
+  const exeRe = /["']?(?:%~dp0|%dp0%)[\\/]?([^"'\r\n]+?\.exe)["']?/i
   for (const dir of dirs) {
-    const exe = path.join(dir, 'tsc.exe')
-    if (fs.existsSync(exe)) return { cmd: exe, prefix: [] }
-    const cmd = path.join(dir, 'tsc.cmd')
-    if (fs.existsSync(cmd)) {
-      const direct = path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc')
-      if (fs.existsSync(direct)) return { cmd: process.execPath, prefix: [direct] }
+    const exe = path.join(dir, `${name}.exe`)
+    if (isFile(exe)) return { cmd: exe, prefix: [] }
+    const cmd = path.join(dir, `${name}.cmd`)
+    if (isFile(cmd)) {
+      if (directRel) {
+        const direct = path.join(dir, ...directRel)
+        if (isFile(direct)) return { cmd: process.execPath, prefix: [direct] }
+      }
       try {
         const body = fs.readFileSync(cmd, 'utf8')
-        const m = body.match(/["']?(?:%~dp0|%dp0%)[\\/]?([^"'\r\n]+?(?:[\\/]tsc|\.(?:m?c?js)))["']?/i)
-        if (m) {
-          const target = path.resolve(dir, m[1])
-          if (fs.existsSync(target)) return { cmd: process.execPath, prefix: [target] }
+        const mJs = body.match(jsRe)
+        if (mJs) {
+          const target = path.resolve(dir, mJs[1])
+          if (isFile(target)) return { cmd: process.execPath, prefix: [target] }
+        }
+        const mExe = body.match(exeRe)
+        if (mExe && path.basename(mExe[1]).toLowerCase() !== 'node.exe') {
+          const target = path.resolve(dir, mExe[1])
+          if (isFile(target)) return { cmd: target, prefix: [] }
         }
       } catch {}
     }
-    const bare = path.join(dir, 'tsc')
-    if (fs.existsSync(bare)) {
-      const direct = path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc')
-      if (fs.existsSync(direct)) return { cmd: process.execPath, prefix: [direct] }
+    const bare = path.join(dir, name)
+    if (isFile(bare) && directRel) {
+      const direct = path.join(dir, ...directRel)
+      if (isFile(direct)) return { cmd: process.execPath, prefix: [direct] }
     }
   }
   return null
 }
 
+const resolveTsc = () => resolveWindowsBin('tsc', ['node_modules', 'typescript', 'bin', 'tsc'])
+const resolveClaude = () => resolveWindowsBin('claude', ['node_modules', '@anthropic-ai', 'claude-code', 'cli.js'])
+
 function claudeCheck(sub, mod, timeout) {
-  const r = run('claude', ['plugin', sub, mod], { timeout })
+  const resolved = resolveClaude()
+  if (!resolved) return { status: 'error', reason: '`claude` is not on PATH', fix_hint: 'Install Claude Code, or pass --skip validate,test' }
+  const r = run(resolved.cmd, [...resolved.prefix, 'plugin', sub, mod], { timeout, shell: false })
   if (missing(r)) return { status: 'error', reason: '`claude` is not on PATH', fix_hint: 'Install Claude Code, or pass --skip validate,test' }
   if (timedOut(r, timeout)) return timedOut(r, timeout)
   if (r.error) return { status: 'error', reason: String(r.error.message), fix_hint: 'Raise --timeout' }
@@ -656,7 +675,7 @@ function validateFindings(out, mod) {
     if (!/^\s/.test(l)) { inBlock = false; continue }
     const fix = l.match(/^\s+Fix:\s*(.*)$/)
     if (fix && rows.length) { rows.at(-1).fix = fix[1]; continue }
-    const m = l.match(/^\s+❯\s*(?:(.*?):\s+)?(?:line (\d+):\s*)?(.*)$/)
+    const m = l.match(/^\s+[❯>]\s*(?:(.*?):\s+)?(?:line (\d+):\s*)?(.*)$/)
     if (m) rows.push({ file: m[1] ?? '', line: Number(m[2] ?? 0), check: 'validate', rule: 'validate', value: m[1] ?? '', message: m[3], fix: `Run \`claude plugin validate ${mod}\` for the full output` })
   }
   return rows
@@ -791,6 +810,14 @@ function main(argv) {
 
   const bad = [...opts.only, ...opts.skip].filter((c) => !CHECKS.includes(c))
   if (bad.length) return usage(`unknown check ${bad.join(', ')}; checks are ${CHECKS.join(', ')}`, opts.json)
+  const wanted = CHECKS.filter((c) => opts.only.includes(c) && !opts.skip.includes(c))
+  if (!wanted.length) {
+    return usage(
+      `--only/--skip filters leave no checks to run; checks are ${CHECKS.join(', ')}`,
+      opts.json,
+      `Adjust --only or --skip so at least one of ${CHECKS.join(', ')} runs`
+    )
+  }
   if (!opts.mods.length) return usage('name at least one mod folder', opts.json)
   if (!Number.isFinite(opts.timeout) || !(opts.timeout > 0)) return usage('--timeout takes seconds > 0', opts.json)
   for (const m of opts.mods) if (!fs.existsSync(path.join(m, '.claude-plugin', 'plugin.json'))) return usage(`${m} has no .claude-plugin/plugin.json`, opts.json)
@@ -821,7 +848,6 @@ function main(argv) {
 
   // One mod's engine-laid types serve every mod named, since ThemeKey is the engine's, not the mod's.
   opts.types ??= opts.mods.map((m) => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find((p) => fs.existsSync(p))
-  const wanted = CHECKS.filter((c) => opts.only.includes(c) && !opts.skip.includes(c))
   if (!opts.types && (wanted.includes('colors') || wanted.includes('types'))) opts.types = opts.bundledTypes = bundledTypes()
   const report = { ok: true, mods: [] }
   for (const mod of opts.mods) {

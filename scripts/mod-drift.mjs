@@ -48,7 +48,7 @@ export function findDesktop(args) {
     return { asar: args.asar, version: args['desktop-version'] ?? 'unknown' }
   }
   if (process.platform !== 'win32') throw new Error('only the Windows Store install is found on its own; pass --asar and --desktop-version')
-  const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8' }).trim()
+  const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const [version, loc] = out.split('|')
   const asar = loc && path.join(loc, 'app', 'resources', 'ion-dist.asar')
   if (!asar || !fs.existsSync(asar)) throw new Error('no Claude Desktop Store install found; pass --asar')
@@ -178,7 +178,7 @@ export function apiOf(dtsFile, ts) {
 function loadTs() {
   const req = createRequire(import.meta.url)
   try { return req('typescript') } catch {}
-  const root = process.env.TYPESCRIPT_DIR ?? spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32' }).stdout?.trim()
+  const root = process.env.TYPESCRIPT_DIR ?? spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] }).stdout?.trim()
   try { return req(path.join(root, 'typescript')) } catch { return null }
 }
 
@@ -198,20 +198,20 @@ export async function docsOf(fetcher = fetch) {
 function assertOutsideGit(dir) {
   let probe = path.resolve(dir)
   while (!fs.existsSync(probe)) probe = path.dirname(probe)
-  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' })
+  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   if (r.status === 0) throw new Error(`cache ${dir} is inside the Git work tree ${r.stdout.trim()}`)
 }
 
 /** Extracts the asar into this tool's own cache and runs the committed locate.mjs of mod-kit on it. */
 async function desktopOf({ asar, version }, modKitRef) {
-  const ref = execFileSync('git', ['-C', MOD_KIT_ROOT, 'rev-parse', modKitRef], { encoding: 'utf8' }).trim()
+  const ref = execFileSync('git', ['-C', MOD_KIT_ROOT, 'rev-parse', modKitRef], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const cache = path.join(os.tmpdir(), 'mod-drift-cache')
   assertOutsideGit(cache)
   const tools = path.join(cache, 'tools', ref)
   fs.mkdirSync(tools, { recursive: true })
   for (const f of ['asar.mjs', 'locate.mjs']) {
     const t = path.join(tools, f)
-    if (!fs.existsSync(t)) fs.writeFileSync(t, execFileSync('git', ['-C', MOD_KIT_ROOT, 'show', `${ref}:scripts/desktop-preview/${f}`]))
+    if (!fs.existsSync(t)) fs.writeFileSync(t, execFileSync('git', ['-C', MOD_KIT_ROOT, 'show', `${ref}:scripts/desktop-preview/${f}`], { stdio: ['ignore', 'pipe', 'pipe'] }))
   }
   const asarSha = sha(fs.readFileSync(asar))
   const bundle = path.join(cache, 'bundle', asarSha.slice(0, 16))

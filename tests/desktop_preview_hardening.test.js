@@ -214,19 +214,63 @@ describe("preview CLI flag validation and NaN bounds", () => {
     assert.throws(() => readInput({ times: "0,,500" }), /--times takes/);
   });
 
-  test("fails closed on unknown flags, positional args, invalid bounds, and bad --pair combos before Desktop lookup", () => {
+  test("fails closed with exit 2 on unknown flags, positional args, invalid bounds, and bad --pair combos before Desktop lookup", () => {
     assert.strictEqual(runCli("--help").status, 0);
-    assert.match(runCli("--bogus").stderr, /unknown flag: --bogus/);
-    assert.strictEqual(runCli("--bogus").status, 1);
-    assert.match(runCli("stray-arg").stderr, /unexpected argument: stray-arg/);
-    assert.match(runCli("--size", "badx100").stderr, /--size takes/);
-    assert.match(runCli("--port", "70000").stderr, /--port takes/);
-    assert.match(runCli("--modes", "light,light").stderr, /--modes takes/);
-    assert.match(runCli("--crop", "-5").stderr, /--crop takes/);
-    assert.match(runCli("--crop", "abc").stderr, /--crop takes/);
-    assert.match(runCli("--times", "0,,10").stderr, /--times takes/);
-    assert.match(runCli("--pair").stderr, /--pair needs --test/);
-    assert.match(runCli("--test", "a.test.tsx", "--shots", "out", "--pair", "--modes", "light").stderr, /--pair needs at least two --modes/);
+    for (const [args, re] of [
+      [["--bogus"], /unknown flag: --bogus/],
+      [["stray-arg"], /unexpected argument: stray-arg/],
+      [["--size", "badx100"], /--size takes/],
+      [["--port", "70000"], /--port takes/],
+      [["--modes", "light,light"], /--modes takes/],
+      [["--crop", "-5"], /--crop takes/],
+      [["--crop", "abc"], /--crop takes/],
+      [["--times", "0,,10"], /--times takes/],
+      [["--pair"], /--pair needs --test/],
+      [["--test", "a.test.tsx", "--shots", "out", "--pair", "--modes", "light"], /--pair needs at least two --modes/],
+    ]) {
+      const r = runCli(...args);
+      assert.strictEqual(r.status, 2, `${args.join(" ")} -> status ${r.status} (${r.stderr})`);
+      assert.match(r.stderr, re, args.join(" "));
+    }
+  });
+
+  test("passes closed stdin stdio on child invocations in preview.mjs", () => {
+    const src = fs.readFileSync(PREVIEW_SCRIPT, "utf8");
+    const syncCalls = src.split(/\r?\n/).filter((l) => /\b(spawnSync|execFileSync)\s*\(/.test(l));
+    assert.ok(syncCalls.length >= 9, `expected >=9 sync child calls, found ${syncCalls.length}`);
+    for (const line of syncCalls) {
+      assert.match(line, /stdio:\s*(?:'ignore'|"ignore"|\[\s*['"]ignore['"])/, `missing closed stdin stdio: ${line.trim()}`);
+    }
+
+    const dir = tmp();
+    const stub = path.join(dir, "eof-check.js");
+    fs.writeFileSync(
+      stub,
+      `const fs = require("node:fs");\nconst n = fs.readFileSync(0).length;\nconsole.log("  > shader hooks/a.ts: pass 1 p: frame ms 1.0 weak, 0.5 fast; bytes=" + n);\n`
+    );
+    const runner = path.join(dir, "run.mjs");
+    fs.writeFileSync(
+      runner,
+      `import { validateCost } from ${JSON.stringify(pathToFileURL(PREVIEW_SCRIPT).href)};\nconsole.log(JSON.stringify(validateCost("plugin", [process.execPath, ${JSON.stringify(stub)}])));\n`
+    );
+    return new Promise((resolve, reject) => {
+      const child = cp.spawn(process.execPath, [runner], { stdio: ["pipe", "pipe", "pipe"] });
+      let stdout = "", stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
+      child.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("validateCost hung on open parent stdin")); }, 5000);
+      child.on("error", (e) => { clearTimeout(timer); reject(e); });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        try {
+          assert.strictEqual(code, 0, stderr);
+          const parsed = JSON.parse(stdout.trim());
+          assert.strictEqual(parsed.passes.length, 1);
+          assert.match(parsed.lines[0], /bytes=0$/);
+          resolve();
+        } catch (err) { reject(err); }
+      });
+    });
   });
 });
 

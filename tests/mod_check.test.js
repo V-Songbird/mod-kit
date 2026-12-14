@@ -408,3 +408,100 @@ test("types runs shell-free on Windows (handles spaces and & in folder path, and
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("filters leaving zero checks fail closed with exit 2 and USAGE_ERROR", () => {
+  const mod = path.join(FIX, "look-pass");
+  for (const args of [
+    ["--only", "look", "--skip", "look", mod],
+    ["--skip", "validate,test,colors,look,types", mod],
+    ["--only", "colors,look", "--skip", "look,colors", mod],
+  ]) {
+    const r = check(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.equal(r.report?.ok, false, args.join(" "));
+    assert.equal(r.report?.error?.code, "USAGE_ERROR", args.join(" "));
+    assert.match(r.report?.error?.message ?? "", /leave no checks/);
+    assert.ok(r.report?.error?.fix_hint, JSON.stringify(r.report));
+
+    const plain = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    assert.equal(plain.status, 2, args.join(" "));
+    assert.match(plain.stderr, /leave no checks/);
+  }
+});
+
+test("claudeCheck resolves claude shell-free (handles spaces and & in folder path) and errors cleanly when absent", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-claude-shellfree-"));
+  const envWithPath = (pathVal) => {
+    const env = { ...process.env, MOD_KIT_BUNDLED_SKILLS: NO_BUNDLED };
+    for (const k of Object.keys(env)) if (k.toLowerCase() === "path") delete env[k];
+    env[process.platform === "win32" ? "Path" : "PATH"] = pathVal;
+    return env;
+  };
+  try {
+    const mod = path.join(root, "my & mod");
+    fs.mkdirSync(path.join(mod, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(mod, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "amp-mod" }));
+
+    const binDir = path.join(root, "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    const logFile = path.join(root, "argv.json");
+    const fakeJs = path.join(binDir, "fake-claude.js");
+    fs.writeFileSync(
+      fakeJs,
+      `const fs = require("node:fs");\nfs.writeFileSync(${JSON.stringify(logFile)}, JSON.stringify(process.argv.slice(2)));\nprocess.exit(process.argv[4] === ${JSON.stringify(mod)} ? 0 : 1);\n`
+    );
+    if (process.platform === "win32") {
+      fs.writeFileSync(
+        path.join(binDir, "claude.cmd"),
+        `@ECHO off\r\nIF EXIST "%~dp0\\node.exe" (SET "_prog=%~dp0\\node.exe") ELSE (SET "_prog=node")\r\n"%_prog%" "%~dp0\\fake-claude.js" %*\r\n`
+      );
+    } else {
+      const sh = path.join(binDir, "claude");
+      fs.writeFileSync(sh, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeJs)} "$@"\n`, { mode: 0o755 });
+    }
+
+    const r = spawnSync(process.execPath, [SCRIPT, "--json", "--only", "validate", mod], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: envWithPath(binDir),
+    });
+    const report = JSON.parse(r.stdout);
+    assert.equal(r.status, 0, JSON.stringify(report) + "\n" + r.stderr);
+    assert.equal(report.mods[0].checks[0].status, "pass");
+    assert.deepEqual(JSON.parse(fs.readFileSync(logFile, "utf8")), ["plugin", "validate", mod]);
+
+    const emptyBin = path.join(root, "empty-bin");
+    fs.mkdirSync(emptyBin, { recursive: true });
+    const missingRes = spawnSync(process.execPath, [SCRIPT, "--json", "--only", "validate", mod], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: envWithPath(emptyBin),
+    });
+    const missingReport = JSON.parse(missingRes.stdout);
+    assert.equal(missingRes.status, 2, JSON.stringify(missingReport));
+    assert.equal(missingReport.mods[0].checks[0].status, "error");
+    assert.match(missingReport.mods[0].checks[0].reason, /claude.*not on PATH/i);
+
+    if (process.platform === "win32") {
+      // A broken npm-style .cmd shim referencing node.exe with a missing entrypoint must not accidentally execute node.exe.
+      const brokenBin = path.join(root, "broken-bin");
+      fs.mkdirSync(brokenBin, { recursive: true });
+      fs.copyFileSync(process.execPath, path.join(brokenBin, "node.exe"));
+      fs.writeFileSync(
+        path.join(brokenBin, "claude.cmd"),
+        `@ECHO off\r\nIF EXIST "%~dp0\\node.exe" (SET "_prog=%~dp0\\node.exe")\r\n"%_prog%" "%~dp0\\missing-cli.js" %*\r\n`
+      );
+      const brokenRes = spawnSync(process.execPath, [SCRIPT, "--json", "--only", "validate", mod], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: envWithPath(brokenBin),
+      });
+      const brokenReport = JSON.parse(brokenRes.stdout);
+      assert.equal(brokenRes.status, 2, JSON.stringify(brokenReport));
+      assert.equal(brokenReport.mods[0].checks[0].status, "error");
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

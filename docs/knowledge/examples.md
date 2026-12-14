@@ -3,7 +3,6 @@ type: knowledge
 summary: "Case studies of eight real Claude Code mods built with Mod Kit: six installable mods in V-Songbird/mod-works (usage-ribbon, decision-guard, git-pane, agents-pane, loom/Telar, task-note-keeper) and two archived Foundry 1.x mods (V-Songbird/hush 2.13.1 and V-Songbird/foreman 4.9.0)."
 related_files:
   - README.md
-  - assets/showcase.svg
   - docs/knowledge/how-it-works.md
   - docs/knowledge/benchmarks.md
   - skills/mod-native-guide/references/recipes.md
@@ -17,11 +16,9 @@ related_files:
 
 These eight Claude Code mods were built with Mod Kit and directly shaped its recipes, traps and checks. Together they cover every Claude Code mod surface: status bands above the prompt, side panes with footer chips, transcript row folding, a full backdrop theme with a GPU shader and procedural sound, a safety guard, and a headless hook-only mod.
 
-Six active mods are published and installable from the [`V-Songbird/mod-works`](https://github.com/V-Songbird/mod-works) marketplace (`usage-ribbon`, `decision-guard`, `git-pane`, `agents-pane`, `loom` — originally *Telar* — and `task-note-keeper`). Two come from archived public Foundry 1.x repositories ([`V-Songbird/hush`](https://github.com/V-Songbird/hush) 2.13.1 and [`V-Songbird/foreman`](https://github.com/V-Songbird/foreman) 4.9.0), kept here because they demonstrate transcript folding and live roadmap panels and contributed measured rules to Mod Kit. Their non-UI duties, output compression and the `ROADMAP.jsonl` task ledger, now live in [Foundry 2.0](https://github.com/V-Songbird/foundry).
+Six active mods are published and installable from the [`V-Songbird/mod-works`](https://github.com/V-Songbird/mod-works) marketplace (`usage-ribbon`, `decision-guard`, `git-pane`, `agents-pane`, `loom` — originally *Telar* — and `task-note-keeper`). Two come from archived public Foundry 1.x repositories ([`V-Songbird/hush`](https://github.com/V-Songbird/hush) 2.13.1 and [`V-Songbird/foreman`](https://github.com/V-Songbird/foreman) 4.9.0), kept here because they demonstrate transcript folding and live roadmap panels and contributed measured rules to Mod Kit. Their non-UI duties, output compression and task-ledger management, now live in [Foundry 2.0](https://github.com/V-Songbird/foundry).
 
-<p align="center"><img src="../../assets/showcase.svg" alt="Overview of real Claude Code mod archetypes built with Mod Kit: usage-ribbon AbovePrompt band, git-pane side pane with SVG commit lanes, loom generative GPU shader backdrop theme, hush Desktop transcript progress compactor, foreman live roadmap side pane, and agents-pane pixel crew with decision-guard safety band." width="760"></p>
-
-*Illustrative overview. Real renders of each installable mod are in the [mod-works README](https://github.com/V-Songbird/mod-works#readme).*
+*Real renders of the installable mods are in the [README](../../README.md#what-does-it-do) and the [mod-works README](https://github.com/V-Songbird/mod-works#readme).*
 
 To try any active mod yourself in Claude Code:
 
@@ -136,25 +133,17 @@ This page shows what you can build and how Mod Kit works on real codebases. It i
 
 **Source:** [`V-Songbird/hush`](https://github.com/V-Songbird/hush) *(archived Foundry 1.x repository, v2.13.1)*
 
-**What it builds.** An optional Claude Desktop mod shipped in Foundry 1.x's `hush` plugin (v2.13.1, `hooks/register.tsx` and `hooks/fold.ts`) alongside Hush's command hooks. Instead of leaving walls of intermediate narration above the final answer, the mod hooks `AssistantMessage` rows on Desktop and separates final Hush replies from progress notes by message shape (a bold result opening block or a bold `Next:` closing line, in any language). While Claude works, the latest progress note stays visible; older ones fold into a single expandable line — `Show N progress messages` (`Ver N mensajes de avance` in Spanish) — with a count of tool errors. One click expands or collapses the folded notes in place. Fold state persists across reopenings for the 32 most recent sessions within Claude Code's 4 MiB store cap (64 KiB budget per session), headless `claude -p` and Agent SDK runs are skipped, the terminal is left untouched, and `HUSH_DISABLE=1` turns the mod off.
+An optional Claude Desktop mod that hooked `AssistantMessage` rows to fold older intermediate progress notes behind a single expandable line (`Show N progress messages` / `Ver N mensajes de avance`) while leaving the final answer, subagent replies and terminal untouched.
 
-**How Mod Kit works here.**
-
-- **Transcript-row boundaries and Desktop button rules:** Follows [mounts-and-transcript.md](../../skills/mod-native-guide/references/mounts-and-transcript.md) by respecting what Desktop draws natively and never asks a mod for (tool call headers such as "Ran 5 commands", hook/notification rows, and thinking progress updates), rather than fighting them. Hidden progress rows pass `text: ''` to `next(...)` so Desktop drops the row and its gap, subagent messages stay loose so main folds never swallow them, and the red `· N tool errors` count sits as a sibling `<Text color="error">` beside the dim `plain` `Button` because Desktop ignores nested `Text` colors inside buttons.
-- **Automated verification and transcript preview pattern:** Verified in `hush` with automated light/dark preview checks plus `hooks/fold.test.ts`, `hooks/flow.test.tsx`, `hooks/register.test.tsx` and `tests/desktop_mod.test.js`; Mod Kit's `preview.mjs --site transcript` directly supports previewing this column-folding pattern on session JSONL transcripts.
+- **Mod Kit rules established:** Respecting unasked native rows ([mounts-and-transcript.md](../../skills/mod-native-guide/references/mounts-and-transcript.md)), returning `text: ''` to drop hidden rows cleanly, and placing colored error counts as a sibling `<Text color="error">` beside a dim `plain` `Button` because Desktop ignores nested ink inside buttons. Supported directly by `preview.mjs --site transcript`.
 
 ## foreman (Foundry 1.x): live roadmap side pane
 
 **Source:** [`V-Songbird/foreman`](https://github.com/V-Songbird/foreman) *(archived Foundry 1.x repository, v4.9.0)*
 
-**What it builds.** A read-only live roadmap side pane shipped in Foundry 1.x's `foreman` plugin (v4.9.0, `hooks/register.tsx` and `hooks/roadmap-entries.mjs`). In any repository containing `ROADMAP.jsonl` (resolved via `FOREMAN_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `$.session.root()`), a **Roadmap** chip appears in `SessionMode` and opens the board — docked beside the conversation in Claude Desktop, docked in fullscreen terminals at 110+ columns, or shown above the prompt in narrower terminals, with a minimized `widget` view showing counts and the summary bar alone. It reads `ROADMAP.jsonl` up to 4 MiB (flagging oversized or malformed lines cleanly and refreshing after `turn.complete` and `Bash`/`PowerShell` calls), groups open tasks into four collapsible sections (**In progress** and **Ready** open by default; **Blocked** and **Deferred** collapsed), provides instant search by ID, title or description, and opens an inline detail card with status, creator, date, dependencies, up to three planned files and rationale. Action buttons (**To prompt** via `$.prompt.fill` on the left, **Resume** / **Accept** / **Pick** via `$.prompt.submit` on the right) route through Foreman's own workflow using validated IDs (`SAFE_ID`) without ever mutating `ROADMAP.jsonl` from UI code. It speaks English and Spanish.
+A read-only live roadmap side pane opened from a **Roadmap** `SessionMode` chip, with collapsible status sections, instant search, a minimized `widget` summary view and safe `$.prompt.fill` / `$.prompt.submit` actions.
 
-**How Mod Kit works here.**
-
-- **Measured pane patterns and real counterexample traps (`OBS`, Desktop 4.16336 & 5.11492.5):**
-  - *Translucent ring + track doubling:* Inspecting Foreman's status bar on Desktop 5.11492.5 proved that setting both `borderColor` and `backgroundColor` to translucent `promptBorder` (which Foreman v4.9.0 kept) doubles the alpha at the rim (`#6c6c6c` over `#191919`). That capture established Mod Kit's fix in [recipes.md](../../skills/mod-native-guide/references/recipes.md) (recipes 1 and 2) and [native-screens.md](../../skills/mod-native-guide/references/native-screens.md).
-  - *SVG legend swatches vs. text glyphs:* Comparing Foreman's `<Text>■ </Text>` glyph (kept in v4.9.0) against native 10×10 rounded swatches showed square corners and subpixel red/blue edge fringes, establishing Mod Kit's rule to draw Desktop swatches with `Svg` (recipe 14).
-  - *Reusable pane recipes:* Foreman's collapsible section headers, pinned footer, search row, minimized `widget` handling and task detail cards directly informed Mod Kit's pane layout recipes (recipes 6–9, 15 and 17).
+- **Mod Kit rules established (`OBS`, Desktop 4.16336 & 5.11492.5):** Proved that pairing translucent `borderColor` and `backgroundColor` (`promptBorder`) doubles alpha at the rim ([recipes.md](../../skills/mod-native-guide/references/recipes.md) 1–2, [native-screens.md](../../skills/mod-native-guide/references/native-screens.md)), replaced subpixel-fringed `<Text>■ </Text>` legend glyphs with rounded `Svg` swatches (recipe 14), and shaped the reusable collapsible-section, search, footer and detail-card pane recipes (recipes 6–9, 15 and 17).
 
 ## task-note-keeper: headless behavioral mod
 
@@ -173,4 +162,4 @@ These eight mods demonstrate two things:
 1. **Surface coverage:** Mod Kit's rules, recipes, preview and audit apply across the entire Claude Code mod platform — `AbovePrompt` bands, `Pane` + `SessionMode` workflows, `AssistantMessage` transcript compaction, `$.theme.set` shaders and sound, and headless hook-only mods — on both Desktop (light and dark) and terminal.
 2. **Feedback loop in practice:** Many of Mod Kit's concrete rules (dock hover card opacity, SVG lane joints, translucent border doubling, shader frame budgeting, transcript row boundaries) came directly from building, auditing and screenshotting these mods.
 
-What they do **not** establish is a controlled A/B benchmark score for Mod Kit itself. No session batch has yet compared mods built with Mod Kit against mods built without it; that status stays recorded honestly in [Mod Kit benchmarks](benchmarks.md).
+What these case studies do **not** replace is a controlled with-and-without comparison. Controlled runs comparing the same six mod requests built with and without Mod Kit are recorded — with their wins, costs and losses — in [Mod Kit benchmarks](benchmarks.md).

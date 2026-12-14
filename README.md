@@ -1,19 +1,9 @@
 <div align="center">
   <img src="assets/banner-light.png#gh-light-mode-only" alt="Mod Kit" width="900" />
   <img src="assets/banner-dark.png#gh-dark-mode-only" alt="Mod Kit" width="900" />
-  <h1>Mod Kit</h1>
   <p><strong>Ask Claude for a custom panel, bar or theme. Get one that looks like it was always part of Claude.</strong></p>
+  <p>Claude Code only · <a href="#install"><strong>Install</strong></a> · <a href="#what-to-say">What to say</a> · <a href="#see-it-on-real-mods">See it on real mods</a> · <a href="#why-not-just-ask-claude">Why not just ask Claude?</a> · <a href="#does-it-work">Does it work?</a> · <a href="#learn-more">Learn more</a></p>
 </div>
-
-<p align="center"><strong>Available on</strong></p>
-<table align="center">
-  <tr>
-    <td align="center"><a href="#install"><img src="assets/edition-claude.svg" alt="" width="80" height="80" /><br />Claude Code</a></td>
-  </tr>
-</table>
-<p align="center">Mod Kit works in Claude Code only.</p>
-
-<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="#what-to-say">What to say</a> · <a href="#see-it-on-real-mods">See it on real mods</a> · <a href="#why-not-just-ask-claude">Why not just ask Claude?</a> · <a href="#learn-more">Learn more</a></p>
 
 ## What does it do?
 
@@ -62,7 +52,19 @@ Or check or preview a mod yourself:
 /mod-kit:preview my-mod
 ```
 
-`/mod-kit:check` checks that the mod loads, passes its tests, uses theme colors, keeps the app's spacing and types, and lists each problem with the file, the line and the fix. `/mod-kit:preview` draws the mod (or a `*.test.tsx` file) in Claude Desktop's light and dark modes on your computer and explains any layout or contrast diagnostic. Mod Kit has no settings.
+`/mod-kit:check` runs five source checks in one call (`scripts/mod-check.mjs`) and explains each finding in plain words:
+
+```text
+my-mod	FAIL
+  validate	pass	652 ms
+  test	pass	243 ms
+  colors	pass	56 ms
+  look	fail (1)	6 ms
+    hooks/register.tsx:10	rule 3	gap key="actions"	gap: Buttons side by side with no gap touch on Desktop	fix: Give the row Box columnGap="xs"
+  types	pass	2500 ms
+```
+
+`/mod-kit:preview` draws the mod (or a `*.test.tsx` file) in Claude Desktop's light and dark modes on your computer and explains any layout or contrast diagnostic. Mod Kit has no settings.
 
 ## See it on real mods
 
@@ -96,22 +98,26 @@ You can. Claude Code ships a short guide to the mod API, and Claude can write a 
 | Check the result | Run each tool by hand | One command, one report with file, line and fix |
 | Review | Ask for one | A read-only 10-point audit agent |
 
-<p align="center"><img src="assets/comparison.svg" alt="Guessed vs. Measured UI comparison: raw hex colors, touching buttons and broken dark-mode contrast on the left versus Mod Kit theme keys, 8px spacing, 28px controls and verified contrast on the right." width="760"></p>
+<p align="center"><img src="assets/comparison.png" alt="Real Claude Desktop light and dark preview renders of a git-branch band: without Mod Kit on top with raw hex colors, nested border, touching buttons (0 px gap), low dark-mode contrast (1.48:1) and orange changed-files text (2.53:1) triggering 4 preview diagnostics; with Mod Kit on the bottom using ThemeKeys, native host row and 8 px button spacing with 0 diagnostics." width="860"></p>
 
-*Illustration of the difference, not a measurement.*
+*Real renders from Mod Kit's Desktop preview (light and dark) on the benchmark's git-branch band request: guessed raw styling, orange count and touching buttons (top) vs. Mod Kit's band recipe using ThemeKeys and measured spacing (bottom).*
 
 **Already have a theme pack or a status line plugin?** Those are finished mods. Mod Kit is for making your own, with the app's measured colors, a light and dark preview and one command that checks a mod.
 
 ## Does it work?
 
-We asked Claude for the same mods with and without Mod Kit, 3 times each, and never told it Mod Kit was there:
+We asked Claude for the same six mods with and without Mod Kit, from plain requests that never named Mod Kit (Mod Kit 0.7.0, Claude Code 2.1.341, Opus 5.5):
 
-- **With Mod Kit, Claude checked its own work.** It ran the checks and looked at its own picture of the mod in light and dark. Without Mod Kit it never did.
-- **Bands and panes looked more native; themes did not settle.** In blind scoring of the run on Mod Kit 0.7.0, bands made with Mod Kit scored 5.0 out of 5 against 2.5, and panes 4.3 against 3.1. Themes made with Mod Kit scored higher in three runs out of four (4.0 against 3.0 on 0.7.0) and lower in one.
-- **Fewer visible defects.** A fixed defect checklist found a likely defect in 3 of 16 mods made without Mod Kit (an orange count on three bands), and in none of the 12 made with it.
-- **It costs less.** On 0.7.0, sessions with Mod Kit cost 22% less for bands, panes and themes, and 36% less for a footer chip and a reply line.
+| Metric (Mod Kit 0.7.0) | Without Mod Kit | With Mod Kit |
+| --- | --- | --- |
+| Ran `mod-check` and inspected its light & dark preview | 0 of 24 | 18 of 18 |
+| Blind native-look score (1 to 5, 4 scored surfaces) | 2.9 (band 2.5 · panes 3.1 · theme 3.0) | 4.4 (band 5.0 · panes 4.3 · theme 4.0\*) |
+| Likely visible defects (fixed 6-question checklist) | 3 of 16 | 0 of 12 |
+| Session cost (3 sessions per request in each arm) | $14.67 (4 core) · $12.19 (chip + reply) | $11.40 (−22%) · $7.85 (−36%) |
 
-It's a small sample, on Claude Code 2.1.341 with Opus 5.5, and the pictures come from Mod Kit's own preview; screenshots of the app for 4 of the mods matched it. [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number and the losses.
+**Why the denominators are 16 vs 12 (and 24 vs 18):** Mod Kit 0.7.0 ran 3 sessions per request across all 6 requests (18 total; 12 across the 4 visual surfaces scored for look and defects: band, two panes, theme). The "Without Mod Kit" column pools the 3 baseline sessions per request from 2026-12-10 with 1 fresh drift-check session per request from 2026-12-11 (4 × 6 = 24 sessions; 4 × 4 = 16 scored mods). Cost rows compare 3 sessions against 3.
+
+\*Themes did not settle across runs (higher in 3 of 4 runs, lower in 1). The 3 likely defects were an orange count on three bands. It's a small sample, and the pictures come from Mod Kit's own preview (live app screenshots for 4 mods matched it). [Mod Kit benchmarks](docs/knowledge/benchmarks.md) has every number, the blind scoring rubric and the losses.
 
 ## Good to know
 

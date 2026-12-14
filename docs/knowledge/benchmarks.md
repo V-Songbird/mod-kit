@@ -45,6 +45,9 @@ Mod Kit 0.7.0 built each of the six requests 3 times. The sessions without Mod K
 
 The three likely defects were an orange count on three bands. The "without" column holds the new sessions as well as the earlier ones (all 24 in the first row), except the cost rows, which compare 3 sessions with 3. Look was compared for the band, panes and theme only; the footer chip and reply line still have no look result (see [Losses](#losses)). Only the band gap shows in both the scores and the defect checklist: the checklist found no likely defect in any pane or theme, with or without Mod Kit, so those gaps rest on the scores alone.
 
+<details>
+<summary>Earlier benchmark runs (2026-12-09 to 2026-12-10)</summary>
+
 ### Kit of 2026-12-10: band, pane, files pane and theme, 24 sessions
 
 | | Without Mod Kit | With Mod Kit |
@@ -79,10 +82,12 @@ Look was not compared for these two requests: see [Losses](#losses).
 | Finished mods with type errors (2026-12-10, before the start pages) | 1 of 9 | 0 of 9 |
 | Total cost (2026-12-10, before the start pages) | $10.95 | $17.51 (+60%) |
 
+</details>
+
 ### What the rows mean
 
-- **Look score.** Each mod's light and dark picture was scored blind, under a random name, for "looks like a native part of the Claude desktop app", from 1 to 5, twice; the table gives the mean. Compare scores within one table only.
-- **Likely visible defect.** A fixed list of yes-or-no questions per picture about concrete defects: low contrast in either mode, the modes not matching, mixed fonts, a loud accent color, cramped items, broken content. A mod counts when any answer is more likely yes than no.
+- **Look score (1 to 5, blind scoring rubric).** Each mod's side-by-side light and dark preview image was anonymized under a random label — with no indication of how it was built or whether Mod Kit was installed — and rated on a 1–5 native-fit scale for *"looks like a native part of the Claude desktop app"* (1 = clearly foreign or visually broken, 3 = usable but visibly non-native in spacing, ink or framing, 5 = indistinguishable from native Desktop UI). Every image was rated twice in independent blind passes under fresh random labels; the table gives the cell mean across both passes. Because images are judged one batch at a time and pass-to-pass variance can shift cell means by up to 0.5 points, compare scores within one table only.
+- **Likely visible defect.** An independent six-question binary (yes/no) checklist evaluated on each light and dark preview image: (1) low contrast in either mode, (2) light and dark modes not matching, (3) mixed or mismatched fonts, (4) a loud or clashing accent color, (5) cramped or touching controls, and (6) broken or missing content. A mod counts when any question resolves as more likely yes than no.
 - **Cost.** What the session's tokens would cost at API prices.
 - **Pictures.** Every picture was drawn by Mod Kit's own Desktop preview after the sessions, not taken from the app.
 

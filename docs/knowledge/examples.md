@@ -18,7 +18,7 @@ These nine Claude Code mods were built with Mod Kit and directly shaped its reci
 
 Five active mods are published and installable from the [`V-Songbird/mod-works`](https://github.com/V-Songbird/mod-works) marketplace (`usage-ribbon`, `git-pane`, `agents-pane`, `loom` — originally *Telar* — and `fossil-dig`). Four earlier mods are kept here as design case studies because they demonstrate distinct surfaces and contributed measured rules to Mod Kit: `decision-guard` and `task-note-keeper` (retired from `mod-works`), plus two archived Foundry 1.x repositories ([`V-Songbird/hush`](https://github.com/V-Songbird/hush) 2.13.1 and [`V-Songbird/foreman`](https://github.com/V-Songbird/foreman) 4.9.0), whose non-UI duties now live in [Foundry 2.0](https://github.com/V-Songbird/foundry).
 
-*Real renders of two bands built with Mod Kit are in the [README](../../README.md#what-does-it-do), and light-and-dark renders of all five active mods live in the [mod-works README](https://github.com/V-Songbird/mod-works#readme).*
+*Real renders of an above-prompt band (`usage-ribbon`) and a side panel (`agents-pane`) built with Mod Kit are in the [README](../../README.md#what-does-it-do), and light-and-dark renders of all five active mods live in the [mod-works README](https://github.com/V-Songbird/mod-works#readme).*
 
 To try any active mod in Claude Code:
 
@@ -129,7 +129,7 @@ This page shows what you can build and how Mod Kit works on real codebases. It i
 
 ## decision-guard (retired): event-driven safety band
 
-**Status:** Retired from `mod-works`; kept here as a reference for native notice bands (its preview render appears in the [README](../../README.md#what-does-it-do)).
+**Status:** Retired from `mod-works`; kept here as a reference for native notice bands.
 
 **What it built.** A quiet guard for the next-step question box Claude Desktop shows at the end of a turn. Whenever a user clicked one of that box's buttons in under 5 seconds—faster than the reply could be read—`decision-guard` asked Haiku (capped at 200 output tokens) whether the selection approved a high-stakes action such as billing, security, data deletion, publishing or deployment. If so, it held the reply and showed an `AbovePrompt` band explaining what the decision would change, with two clear choices: **Wait while you read (Recommended)** and **Continue**. Slower answers, typed replies, repeated warnings and model timeouts passed straight through.
 

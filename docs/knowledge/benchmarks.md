@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Mod Kit's published results: the same mod requests built with and without Mod Kit on Claude Code 2.1.341 with Opus 5.5 (2026-12-09 to 2026-12-11; latest measured run on Mod Kit 0.7.0, not re-run for 0.8.0), what they showed and what they lost; read before publishing a figure about Mod Kit."
+summary: "Mod Kit's published results: the same mod requests built with and without Mod Kit on Claude Code 2.1.341 with Opus 5.5 (2026-12-09 to 2026-12-11; latest measured run on Mod Kit 0.7.0, not re-run for 0.8.0–0.9.0), what they showed and what they lost; read before publishing a figure about Mod Kit."
 related_files:
   - README.md
   - skills/mod-native-guide/SKILL.md
@@ -26,7 +26,7 @@ Every result here comes from one host and one model: Claude Code 2.1.341 with Op
 
 ## Results
 
-*The latest controlled benchmark ran on Mod Kit 0.7.0 (2026-12-11). Mod Kit 0.8.0 (check, preview and documentation hardening) has not been re-measured yet.*
+*The latest controlled benchmark ran on Mod Kit 0.7.0 (2026-12-11). Mod Kit 0.8.0–0.9.0 (check, preview and documentation updates) have not been re-measured yet.*
 
 ### Mod Kit 0.7.0 (2026-12-11): six requests, 18 sessions with Mod Kit
 

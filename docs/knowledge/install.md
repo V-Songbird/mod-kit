@@ -15,13 +15,21 @@ Mod Kit works in Claude Code only.
 
 ## Claude Code
 
-You need Claude Code 2.1.323 or later. To run the checks (`/mod-kit:check`) and the optional Desktop preview (`/mod-kit:preview`), you also need Node.js 22.4 or later.
+You need Claude Code 2.1.323 or later. To run the source checks (`/mod-kit:check`) and the optional Desktop preview (`/mod-kit:preview`), you also need Node.js 22.4 or later.
+
+Desktop preview (`/mod-kit:preview` and `scripts/desktop-preview/preview.mjs`) extracts the renderer bundle from the Claude Desktop app installed on your machine into a temporary cache outside Git:
+
+- **Windows (verified):** Microsoft Store installs of Claude Desktop are detected automatically. For a non-Store install, pass `--asar <path to ion-dist.asar>`.
+- **macOS (auto-detected, unverified):** checks `/Applications/Claude.app/Contents/Resources/ion-dist.asar`; pass `--asar <path>` if installed elsewhere.
+- **Linux or custom installs:** pass `--asar <path to ion-dist.asar>`.
 
 Optional tools on `PATH`:
 
-- **Microsoft Edge, Chrome or Chromium** for the Desktop preview (`/mod-kit:preview`).
+- **Microsoft Edge, Chrome or Chromium** for the Desktop preview (`/mod-kit:preview`; set `PREVIEW_BROWSER` to pick another Chromium binary).
 - **TypeScript (`tsc`)** for the `types` check inside `/mod-kit:check`.
 - **`ffmpeg`** if you export animation videos from `preview.mjs --video`.
+
+Run `node "<plugin root>/scripts/desktop-preview/preview.mjs" --preflight` to verify Claude Desktop, cache, browser, Claude CLI and `ffmpeg` readiness in one command.
 
 Inside Claude Code, run:
 

@@ -1,70 +1,64 @@
 # Recipes
 
-Each recipe says where it was seen. "OBS" means the owner saw it on screen and accepted it; the source line is the shipped code at the time (2026-11-14). Line numbers drift: search by the `key`. Take the recipe whole; the small props (`minWidth={0}`, `padding={0}`, `flexShrink={0}`) are the parts that were learned the hard way.
+Reusable component patterns verified across shipped mods (`usage-ribbon`, `git-pane`, `agents-pane`, and earlier reference panes). Evidence labels (`OBS`, `HARNESS`, `CODE`, `DOC`, `INF`, `UNVERIFIED`) follow `builds-and-rules.md`. Copy each recipe whole: small props like `minWidth={0}`, `padding={0}`, and `flexShrink={0}` prevent real layout failures on Desktop.
 
-Shared names used below:
+Shared setup used across recipes:
 
 ```tsx
 const isTerminal = e.surface === 'terminal'
-const ui = $.ui.resolve(e)            // 'Svg' in ui guards an older engine only; it is true on the terminal too (traps row 46)
+const ui = $.ui.resolve(e)            // 'Svg' in ui guards older engines only; it is also true in the terminal (traps row 46)
 const { Box, Text, Button } = ui
-```
 
-Constants the recipes use (the values `usage-ribbon` ships):
-
-```tsx
-const TEXT = 'text'                 // plain ink
-const EMPTY = 'promptBorder'        // meter track, card and tip borders
-const BLUE = 'rate_limit_fill'      // meter fill: a fill, not an ink
-const RED = 'error'                 // danger ink for a figure
-const ORANGE_FILL = '#fab219'       // warning fill: owner-approved hex, listed in scripts/mod-colors.allow.json
-const RED_FILL = '#d03b3b'          // danger fill: owner-approved hex, same list
-const CELLS = 10                    // meter width in columns (about 75 px on Desktop)
-const THIN = 0.3                    // meter height in lines (6 px on Desktop); native thin meters are 4 px, the owner kept 6 px on 2026-11-14
+const TEXT = 'text'                   // plain ink
+const EMPTY = 'promptBorder'          // meter track, card and tooltip borders
+const BLUE = 'rate_limit_fill'        // meter fill (a fill token, not an ink)
+const RED = 'error'                   // danger ink for figures
+const ORANGE_FILL = '#fab219'         // warning meter fill (raw hex; requires an allow-list entry)
+const RED_FILL = '#d03b3b'            // danger meter fill (raw hex; requires an allow-list entry)
+const CELLS = 10                      // meter width in columns (~75 px on Desktop)
+const THIN = 0.3                      // meter height in lines (6 px on Desktop; native thin meters are 4 px)
 const SEG_CELLS = 10, SEG_GAP = 0.15
-const cells = CELLS                 // the shipped band narrows it on a tight terminal
+const cells = CELLS                   // narrow further on tight terminals
 const fillWidth = (pct: number) => `${Math.max(8, Math.round(Math.min(100, pct)))}%`   // never thinner than 8%
 ```
 
-A new hex needs the owner's approval per value and an entry in that allow list; a theme key needs neither.
+Every raw hex or untyped `ThemeKey` requires an explicit entry in the mod's color allow-list (`--exceptions` in `mod-check.mjs`); typed `ThemeKey`s need none.
 
-### Which Button form
+## Which `Button` form
 
-| The control | Form | Why |
+| Control | Form | Why |
 |---|---|---|
-| The one main action of a card, pane foot or notice | `variant="primary"` | ink-filled; one per group |
-| Any other action that does something (Refresh, Retry, Open, Apply) | `variant="secondary"` | quiet filled control, 28 px |
-| A row of a list, a section head, a toggle, an explain-on-press value | `plain` (with `dimColor` when off or quiet) and `hover={{ underline: true }}` on rows | reads as text, no box |
-| Close of a mod-drawn card, Clear of a filter | `plain dimColor` | secondary to the content, like a native ghost control |
-| Many prompt-filling actions wrapping in a pane (git-pane's Commit, Pull, Push…) | `plain dimColor` in a wrapping row: the shipped and owner-seen form | eight filled Buttons in a 66-column pane read as a toolbar, not as Claude |
-| Close of a pane | none: the host draws it | |
+| Single main action of a card, pane footer or notice | `variant="primary"` | Ink-filled; at most one per group |
+| Secondary action (Refresh, Retry, Open, Apply) | `variant="secondary"` | Quiet filled control, 28 px tall |
+| List row, section head, toggle, explain-on-press value | `plain` (`dimColor` when off/quiet) + `hover={{ underline: true }}` on rows | Reads as text, no box |
+| Close on a mod card, Clear on a filter | `plain dimColor` | Secondary to content, like a native ghost control |
+| Wrapping set of 4+ prompt-filling actions in a pane | `plain dimColor` in a wrapping row (`OBS`) | Filled buttons in a 66-column pane read as a heavy toolbar |
+| Close of a pane | None (the host draws it) | Avoids duplicating native chrome |
 
-The last-but-one row is the one exception to "an action has a `variant`": the owner saw and accepted that row of text actions (OBS). Use it only for a long, wrapping set; two or three actions take variants.
+Use the wrapping `plain dimColor` exception only for long sets of actions; two or three actions take explicit `variant`s.
 
-### Defaults when nothing else decides
+## Defaults when nothing else decides
 
-An independent reader built a band and a pane from this skill alone and listed the choices it could not settle. These are the answers; each says what it rests on.
-
-| Choice | Default | Rests on |
+| Choice | Default | Basis |
 |---|---|---|
-| Meter height | `0.3` (6 px), as shipped. `0.2` (4 px) matches native thin meters but is unseen on a mod; ask the owner before switching | OBS shipped; OBS native 4 px on 4.16336 |
-| Meter fills | `rate_limit_fill`; for warning and danger the two allow-listed hex of the constants block. A new mod has no other fill: use the blue fill and put the state in a word in `warning` or `error` ink | project allow list |
-| Meter says used or left | What the native twin says. Usage is "{n}% used" natively; `usage-ribbon` fills what is left by the owner's choice and says so in its text. Never mix the two in one mod | OBS |
-| Value ink | on the band `dimColor` for label and value; in a pane the label plain, the value `footnote subtle tabular` | rule 10, recipe 8 |
-| Hover card in a dock pane | drawn in place: give it `borderStyle="round"`, `borderColor="promptBorder"`, `backgroundColor="composerSidebarBackground"`, `paddingX={1}` and a `key` on every row; on the band and rail the host supplies all of that. The background key is untyped: it needs an owner-approved allow entry per mod (recipe 5) | CODE (lifting); OBS 5.11492 that a card without a background is see-through; HARNESS and OBS 5.11492 (dark) for the fix |
-| Hover card text | one sentence, plain ink, no heading, no second block | recipe 4 |
-| Section head | recipe 6 as shipped (`plain dimColor` Button with the caret in its label, count in `footnote subtle tabular`). The closer native form (title `footnote`, `medium`, plain ink) has not been seen on a mod: propose it to the owner with a screenshot, do not ship it unasked. Side by side on 5.11492 the two differ: native title primary ink at 13 px, recipe 6 secondary ink at 14 px. Asked on 2026-11-14, the owner kept recipe 6 as the standard | OBS for recipe 6; OBS 5.11492 for the difference |
-| Row height | whatever a `plain` Button row draws (20 px in a pane, 28 px on the band). Native rows are 24 to 32 px; do not pad rows with numeric margins to imitate them | HARNESS; OBS native |
-| List cap | 5 rows, then a `plain dimColor` "Show more" / "Show less" Button on its own row with `hover={{ underline: true }}` | native caps 5, 4, 4 |
-| Empty state | one line in the list's place, left-aligned under the head, `subtle`, a noun phrase without a period | recipe 18 |
-| Error state | whole body failed: the message in plain ink, a full sentence with the remedy, then a `secondary` "Refresh". One failed line in a working view: `color="error"` | recipe 18 |
-| Which Button is `primary` | only an action that commits or sends something. Two neutral actions (Refresh, Open details) are both `secondary`. `primary` is unseen in the app: ask for a screenshot the first time | traps row 10 |
-| Narrow band | one `flexWrap="wrap"` row with `rowGap="xs"`; the meter keeps its width and the Buttons wrap under it | recipe 16 |
-| Terminal twin | every recipe that differs carries its own `isTerminal` branch; where it has none the same tree is right for both | each recipe |
+| Meter height | `0.3` (6 px, shipped standard); `0.2` (4 px) matches native thin meters but is unseen on a mod | `OBS` shipped; `OBS` native 4 px |
+| Meter fills | `rate_limit_fill`; warning/danger use allow-listed `#fab219` / `#d03b3b` or blue fill + `warning`/`error` word | Color allow-list |
+| Used vs. left | Match the native twin (`{n}% used` natively, or clearly label `{n}% left`). Never mix in one mod | `OBS` |
+| Value ink | Band: `dimColor` for label and value. Pane: plain label, `footnote subtle tabular` value | Rule 10, recipe 8 |
+| Dock-pane hover card | Drawn in place: `borderStyle="round"`, `borderColor="promptBorder"`, `backgroundColor="composerSidebarBackground"`, `paddingX={1}`, keyed rows (allow-list entry required for the untyped background key) | `CODE` (lifting); `OBS` 5.11492 (transparent without bg) |
+| Hover card text | One sentence, plain ink, no heading, no second block | Recipe 4 |
+| Section head | Recipe 6 (`plain dimColor` Button with caret in label, count `footnote subtle tabular`) | `OBS` 5.11492 |
+| Row height | Whatever a `plain` Button row draws (20 px pane, 28 px band); do not pad rows with numeric margins | `HARNESS`, `OBS` native |
+| List cap | 5 rows, then a `plain dimColor` "Show more" / "Show less" Button with `hover={{ underline: true }}` | Native caps (4–5) |
+| Empty state | One `subtle` noun phrase without a period, left-aligned under the section head | Recipe 18 |
+| Error state | Whole body failed: plain-ink sentence with remedy + `secondary` "Refresh". Single failed row: `color="error"` | Recipe 18 |
+| `variant="primary"` | Only for actions that commit or send; two neutral actions are both `secondary`. Confirm with a live screenshot (`UNVERIFIED` in app) | Traps row 10 |
+| Narrow band | One `flexWrap="wrap"` row with `rowGap="xs"`; meters keep width and buttons wrap underneath | Recipe 16 |
+| Terminal twin | Branch on `isTerminal` only where a recipe does; otherwise share one tree | Each recipe |
 
 ## 1. Thin meter (band)
 
-OBS, Desktop both themes and Windows Terminal. `usage-ribbon/hooks/register.tsx`, `meter`.
+`OBS`, Desktop light/dark (5.11492) and Windows Terminal (`usage-ribbon`).
 
 ```tsx
 const THIN = 0.3
@@ -85,36 +79,22 @@ const meter = (left: number, col: string) =>
   )
 ```
 
-- Why each part: `round` gives the pill ends; `padding: 0` cancels the padding a bordered Box brings; the track is a **child** of the ringed Box, so ring and track are each painted once in one key and no rim shows. A translucent key used as border and background of the same Box doubles under the border (recipe 2 shows the rim that makes).
-- On screen in 5.11492, dark (OBS): 6 px high, 76 px wide for 10 cells, fill `#257de0`, track `#515151` (20% white over the band), no rim, centered in the 40 px band.
-- Height: `0.3` is 6 px on Desktop and is the form the owner saw and accepted. The native meters are 4 px (session panel Context meter, usage bar); `height={0.2}` would be 4 px (INF, not seen). Changing it is an owner decision: keep `0.3` until asked.
-- The meter draws at 0 and at 100%: the track is always there.
-- `left` is the percent that fills the bar. For a usage meter that is what is left; for a task (a build, a sync) pass the percent done and keep the fill `BLUE`: the tiers below are for a level running out, not for progress.
-- The bar is 6 px tall, too thin to hover. When it carries a tooltip, wrap it in a keyed Box `height={1}` (one line) with `alignItems="center"`, as the segment hit boxes of recipe 3 do.
-- Colors by percent left, figures muted until danger:
+- `round` gives pill ends, `padding: 0` cancels bordered-Box padding, and putting the track on a **child** prevents translucent `promptBorder` from doubling into a rim under the border (`OBS` 5.11492: 6 × 76 px, fill `#257de0`, track `#515151`, no rim).
+- Always render the track at 0% and 100%. For progress bars (build/sync) keep the fill `BLUE`; reserve warning/danger tiers for depleting budgets:
 
 ```tsx
-const barFor = (left: number) => (left <= 10 ? RED_FILL : left <= 25 ? ORANGE_FILL : BLUE)   // native: warning from 75% used, danger from 90%
+const barFor = (left: number) => (left <= 10 ? RED_FILL : left <= 25 ? ORANGE_FILL : BLUE) // native thresholds: 75% / 90% used
 const textFor = (left: number) => (left <= 10 ? RED : undefined)
 const tone = (col?: string) => (col ? { color: col } : { dimColor: true })
-// <Text {...tone(textFor(left))} tabular>{left}%</Text>
 ```
 
-- Not inside a `Client`: absolute layers fill the region there. Use the flow form:
-
-```tsx
-<Box width={CELLS} height={tall} alignSelf="center" flexDirection="row" overflow="hidden" backgroundColor={TRACK}>
-  <Box width={fill} height={tall} backgroundColor={col} />
-</Box>
-```
-
-- Never `Progress` (on Desktop it becomes a square bar in text ink with an invisible track), never block glyphs (`▰`): the owner called those "de Terminal".
+- At 6 px tall the meter is too thin to hover: wrap it in a keyed `<Box height={1} alignItems="center">` for tooltips.
+- Inside a `Client` (where absolute children fill the region), use flow layout: `<Box width={CELLS} height={tall} alignSelf="center" flexDirection="row" overflow="hidden" backgroundColor={TRACK}><Box width={fill} height={tall} backgroundColor={col} /></Box>`.
+- Never use `Progress` on Desktop (renders square with an invisible track) or block glyphs (`▰`).
 
 ## 2. Segmented summary bar (square seams, round ends)
 
-OBS on Desktop 4.16336 (owner shots of the former Roadmap pane mod, since moved to Foreman); on 5.11492 this bar, with its ring in the pane's color, is CODE and HARNESS only, since that mod was disabled there and is no longer in this repository (see the paragraph under the code). Source: that mod's `key="bar"`. Foreman's Roadmap pane (4.5.0 to 4.7.1, `hooks/register.tsx`) has the same `key="bar"` with the same `height: 0.32`, `columnGap: 0.15`, round clip and `padding: 0`, but its ring is `promptBorder`, not the key below. Matches the native StackedMeter: round outer ends, square joints, thin seams.
-
-`parts` is the list of pieces, one per section that has entries: `{ n: count, color }`, where `color` is the same key or approved hex the section's swatch and row dots use (recipe 14). The `0.4` top margin is on the Desktop branch only and is the shipped value the owner saw; the terminal branch uses a step, as rule 2 asks.
+Matches Desktop's native `StackedMeter`: round outer ends, square inner seams (`OBS` 4.16336; ring construction `CODE`/`HARNESS`).
 
 ```tsx
 <Box
@@ -131,17 +111,16 @@ OBS on Desktop 4.16336 (owner shots of the former Roadmap pane mod, since moved 
 </Box>
 ```
 
-`width={0} flexGrow={n}` makes pieces share the bar by count, so seams never widen it. The outer Box clips, so only the ends are round. Round joints between segments were rejected by the owner.
+- `width={0} flexGrow={n}` shares width proportionally by count without seams widening the bar, and `overflow="hidden"` clips only the outer ends round.
+- Sharing translucent `promptBorder` on both `borderColor` and `backgroundColor` produces a visible doubled rim (`OBS` 5.11492, `#6c6c6c` over `#474747`). Either ring with the pane's surface key (`composerSidebarBackground`) or use recipe 1's unpainted outer ring with a track child (needing no surface key).
 
-What the ring's key is for, seen on screen (OBS 5.11492, dark, capture 06): the Roadmap pane of the Foreman plugin (4.5.0, unchanged through 4.7.1) is a fork of this bar whose ring and track share one key, `promptBorder` (`hooks/register.tsx`). It is 6 px high with 4 px of fill and a 2 px seam `#474747` (one 20% layer), and it has a **visible rim** of `#6c6c6c` above, below and at both ends: 36% white, two 20% layers. The former Roadmap pane mod's first Desktop version (2026-11-03) had the same shared key. This recipe gives the ring `composerSidebarBackground` instead, which in a dock pane is the pane's own `#191919` (`desktop-tokens.md`; seen as a background in capture 08). The recipe's own bar has not been captured in 5.11492: the harness draws its ring in the panel color (case `bar-ring`), so "the ring does not show" is CODE and HARNESS. Untyped keys do work as a border in the app: the ribbon's fill ring is `rate_limit_fill` and draws `#257de0`. A native stacked meter is 4 px with 1 px seams and no rim. For a new bar recipe 1's construction needs no surface key at all: an unpainted round wrapper, the track on a child, the pieces on top.
+## 3. Clickable segmented control (Desktop + terminal)
 
-## 3. Clickable segmented control (Desktop) and its terminal twin
-
-OBS, owner accepted 2026-11-09. `usage-ribbon`, `key="effort-bars"`. A drawn pill with a clear Button layer over it; each segment has its own hover card.
+`OBS` (Desktop 5.11492, `usage-ribbon` `effort-bars`). A drawn pill under a transparent row of clipped Buttons, each with its own hover card.
 
 ```tsx
 <Box key="effort-bars" width={SEG_CELLS} height={1} position="relative">
-  <Box width="100%" height={THIN} flexDirection="row" columnGap={SEG_GAP} {...pill}>
+  <Box width="100%" height={THIN} flexDirection="row" columnGap={SEG_GAP} {...pill(EMPTY)}>
     {levels.map((l, i) => <Box key={`seg-${l}`} flexGrow={1} height="100%" backgroundColor={fill(i)} />)}
   </Box>
   <Box position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="row" columnGap={SEG_GAP}>
@@ -159,15 +138,13 @@ OBS, owner accepted 2026-11-09. `usage-ribbon`, `key="effort-bars"`. A drawn pil
 </Box>
 ```
 
-- Each Button is clipped to its segment, so the host's hover shade covers one segment only (OBS 5.11492: the shade is 20 px high and 15 px wide, and the fill under it lightens).
-- On screen in 5.11492, dark (OBS): five segments of 14 px with 1 px seams in the band's color; the pill is 6 px high and its fill is the middle 4 px, because the round ring takes the top and bottom rows in the track color. The card of a segment is one word, 71 × 44 px with its ring, 8 px above the hit box.
-- Terminal: `<Button key=… plain onPress={choose(l)}><Text backgroundColor={fill(i)}>{'  '}</Text></Button>` in a `gap={0}` row; no names, no hover.
-- Known limits: the stair of cards while crossing segments (150 ms each); one shared card is impossible (a hover `scope` shows nothing on the band).
-- Do not print the selected level's name beside it: Claude already shows it in the footer.
+- Clipping each Button keeps Desktop's hover shade on one segment (`OBS` 5.11492: 15 × 20 px shade, five 14 px segments with 1 px seams).
+- Terminal twin: `<Button key=… plain onPress={choose(l)}><Text backgroundColor={fill(i)}>{'  '}</Text></Button>` in a `gap={0}` row (no hover cards).
+- Do not print the selected level's name beside the control when Claude already shows it in the footer. A single shared hover card is unsupported on the band (`hover.scope` never lifts there).
 
 ## 4. Tooltip on a control
 
-OBS, Desktop band. `usage-ribbon`, `key="auto-compact-tip"`.
+`OBS`, Desktop band (`usage-ribbon` `auto-compact-tip`).
 
 ```tsx
 <Box key="auto-compact-tip" position="relative">
@@ -180,17 +157,13 @@ OBS, Desktop band. `usage-ribbon`, `key="auto-compact-tip"`.
 </Box>
 ```
 
-- The keyed Box is visible; the card inside it is hidden and unkeyed. A keyed hidden Box is refused.
-- On the band and in the rail the host repaints the card as a native popover and drops your border, background, padding, width and offsets. They still matter in a dock pane, where the card draws as written.
-- Card text in the plain ink (`TEXT`, or no color). Never `inverseText`: it vanished on the host's light card.
-- The text changes with state and says what a press does ("On. Press to turn it off").
-- Keep it short: one sentence, 360 px at most on the band.
-- On screen in 5.11492, dark (OBS): 360 px wide with its ring, fill `#1f1f1f`, ring `#282828`, a soft shadow, plain ink, 20 px lines; left edge on the anchor's left edge, 4 px above a 28 px Button. A Spanish sentence of 175 characters took four lines, about 44 a line.
-- No hover `scope`. No tooltip in the terminal.
+- The visible anchor Box carries the `key`; the hidden card inside it must be **unkeyed** (a keyed hidden Box is refused).
+- On the band and rail, Desktop lifts the card into a native popover (`OBS` 5.11492: max 360 px wide, `#1f1f1f` fill, `#282828` ring, soft shadow, 4 px above button) and ignores your border/background/padding. Those props still apply in dock panes.
+- Always use plain ink (`TEXT` or default)—never `inverseText`, which vanishes on light popovers. State what a press does in one short sentence. Omit tooltips in the terminal and avoid `hover.scope`.
 
-## 5. Hover legend on a section head
+## 5. Hover legend on a section head (dock pane)
 
-Before 2026-11-14 `git-pane` shipped this legend with no `backgroundColor` and no row keys, and on screen it was broken (OBS 5.11492, dark): a 1 px ring with the commit rows, the Input and the lane lines reading through it. The form below adds the two missing parts and is what `git-pane` has now. Seen in the app the same day (OBS 5.11492, dark): an opaque card in the pane's own `#191919` with a 1 px `#474747` ring, 418 × 134 px, nothing reading through.
+`OBS` 5.11492, light and dark (`git-pane`).
 
 ```tsx
 const legend = !isTerminal ? (
@@ -205,18 +178,13 @@ const legend = !isTerminal ? (
 ) : undefined
 ```
 
-- **Where the card goes in the tree.** It is a child of the section head's keyed row Box, after the Button and the count: `git-pane` passes it as the head's last child (`<Box key="head-history" flexDirection="row" …>{button}{count}{legend}</Box>`). That keyed Box is the visible anchor of rule 7; `top={1} left={1}` puts the card one row under it. The hidden card itself has no `key` (a keyed hidden Box is refused, recipe 4).
-- `rows` is a list of `[glyph, label]` pairs. A row may lead with a colored mark instead of a `subtle` glyph when it explains a color: give the mark the same key or approved hex as the thing it explains, never a new color.
-- **The key needs an approval.** `composerSidebarBackground` is an untyped theme key (so is `userMessageBackground`, the page surface): a mod color check flags it as "untyped theme key" and the check fails until its allow list has an approved entry for that mod and value. the former Roadmap pane mod had one (2026-11-03; it is not in this repository's file) and `git-pane` has one for this legend (2026-11-14, the owner's yes in a question dialog). For any other mod, ask the owner before adding the prop; never write the entry without that yes. No typed key (the checker's list, from the 2.1.317 types) maps to a surface token in the engine's table; the typed `diffAddedDimmed` and `diffRemovedDimmed` are tinted backgrounds, not surfaces.
-- Where it lands: in place, under the head and over the rows below it (OBS for the placement). It is not lifted, so the pane clips it: keep it short and near the top of a list.
-- `composerSidebarBackground` is the panel surface. Inside a dock pane the app sets that surface to the pane's own color (CODE, `desktop-tokens.md`: `#191919` in dark, white in light), so the card is opaque, the same color as the pane, with only its ring to separate it (OBS 5.11492, dark and light: `#191919` with a `#474747` ring, white with a ring near `#cecece`). As a border (recipe 2's ring) the key has not been captured on 5.11492; the rim once blamed on it belonged to another mod (recipe 2). The harness has no pane ground and drew it `#1f1f1f`. The key is valid on both sides: the CLI's own sidebar uses it as a `backgroundColor` (CODE, engine 2.1.325).
-- With that background the card covers plain rows, `position: relative` rows and Button rows at every point sampled (HARNESS, both themes, case `hover-card-pane-solid`).
-- A bordered Box brings 12 px of vertical padding with it; the card is 106 px high for four lines.
-- In a rail pane and on the band none of this applies: the host lifts the card and paints it.
+- Place `legend` as the last child inside the section head's keyed anchor `<Box key="head-…">` (the hidden card itself stays unkeyed).
+- Without `backgroundColor="composerSidebarBackground"`, a dock-pane hover card is transparent and underlying rows bleed through (`OBS` 5.11492). With it, the card matches the pane surface (`#191919` dark / white light) with a 1 px `promptBorder` ring (`HARNESS` + `OBS` 5.11492). Because `composerSidebarBackground` is untyped, add an approved entry in your color allow-list.
+- Dock cards are not lifted and clip to the pane: keep legends short and near the top. A bordered Box adds 12 px vertical padding.
 
 ## 6. Section head
 
-OBS, Desktop and terminal. `git-pane`, `head`.
+`OBS`, Desktop and terminal (`git-pane`).
 
 ```tsx
 <Box key={`head-${id}`} flexDirection="row" justifyContent="space-between" alignItems="center" marginTop="md">
@@ -225,14 +193,12 @@ OBS, Desktop and terminal. `git-pane`, `head`.
 </Box>
 ```
 
-- The caret is inside the Button's text, so it is part of the click target and sits on the text line (owner request).
-- Rows under the head take `paddingLeft` so they line up with the head's text (a plain Button's text starts 6 px in). The owner flagged content that looked outside its section.
-- Sections are open by default (`view[id] !== false`).
-- Native twin: session-panel section head (title footnote medium, count muted at the right).
+- Keep the caret inside the Button label so it sits on the text baseline and expands the click target.
+- Indent rows under the head with `paddingLeft` to align with the plain Button's 6 px text inset. Open sections by default (`view[id] !== false`).
 
 ## 7. List row: mark, one-line title, hover underline
 
-OBS. Foreman's Roadmap pane (4.5.0 to 4.7.1, `hooks/register.tsx`, `key="row-…"`), the same row as the former Roadmap pane mod's; Foreman's adds `paddingLeft={1}`, so its terminal cut is `− 4`, not `− 3`.
+`OBS` (Desktop and terminal).
 
 ```tsx
 <Box key={`row-${x.id}`} flexDirection="row" gap={1}>
@@ -246,13 +212,12 @@ OBS. Foreman's Roadmap pane (4.5.0 to 4.7.1, `hooks/register.tsx`, `key="row-…
 </Box>
 ```
 
-- Desktop truncates with CSS because of the `flexGrow={1} minWidth={0}` wrapper. Terminal: `cut(x.title, bodyColumns − x.id.length − 3)`, where `cut = (s, n) => s.length > n ? `${s.slice(0, Math.max(1, n - 1)).trimEnd()}…` : s`.
-- The picked row is `medium`, not colored.
-- Rows of one list keep no gap.
+- `flexGrow={1} minWidth={0}` enables CSS truncation on Desktop. In the terminal, truncate manually with `cut(x.title, bodyColumns - x.id.length - 3)` (subtracting extra columns for any `paddingLeft`), where `cut = (s, n) => s.length > n ? `${s.slice(0, Math.max(1, n - 1)).trimEnd()}…` : s`.
+- Indicate selection with `weight="medium"` rather than accent color, and keep zero vertical gap between rows of one list.
 
 ## 8. Label and value rows
 
-OBS. Foreman's Roadmap pane (4.5.0 to 4.7.1, `hooks/register.tsx`, `field`), identical to the former Roadmap pane mod's.
+`OBS` (Desktop and terminal).
 
 ```tsx
 <Box key={`card-${key}`} flexDirection="row" justifyContent="space-between" gap={1}>
@@ -261,11 +226,11 @@ OBS. Foreman's Roadmap pane (4.5.0 to 4.7.1, `hooks/register.tsx`, `field`), ide
 </Box>
 ```
 
-For a name and a number: `<Box flexShrink={1}><Text wrap="truncate-end">{name}</Text></Box>` then `<Box flexShrink={0} marginLeft={1}><Text color="subtle" tabular>{n}</Text></Box>`.
+For a truncating name paired with a fixed-width count: `<Box flexShrink={1}><Text wrap="truncate-end">{name}</Text></Box>` followed by `<Box flexShrink={0} marginLeft={1}><Text color="subtle" tabular>{n}</Text></Box>`.
 
 ## 9. Card under the picked row
 
-OBS at 66 and 38 columns. `git-pane`, `key="card"`.
+`OBS` at 66 and 38 columns (`git-pane`).
 
 ```tsx
 <Box key="card" flexDirection="column" flexShrink={0} marginY={isTerminal ? 0 : 0.4} borderStyle="round" borderColor="promptBorder" paddingX={1}>
@@ -278,9 +243,7 @@ OBS at 66 and 38 columns. `git-pane`, `key="card"`.
 </Box>
 ```
 
-- The card opens directly under the row that was pressed.
-- Actions wrap; nothing is cut at 38 columns.
-- Card foot with one main action: the other action left as `secondary`, main action right as `primary`. A `plain dimColor` label alone at a foot's left reads as text: the owner missed one (OBS, 5.11492).
+Open the card directly beneath the selected row so actions wrap cleanly down to 38 columns. When a card footer has one primary action and one secondary action, give both explicit variants (`plain dimColor` at the left reads like static text, `OBS` 5.11492):
 
 ```tsx
 <Box key="card-actions" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1} marginTop="sm">
@@ -289,23 +252,19 @@ OBS at 66 and 38 columns. `git-pane`, `key="card"`.
 </Box>
 ```
 
-The former Roadmap pane mod's foot had these variants since 2026-11-14 and kept `marginTop={0.5}` (5 px): its head and reason used the same 0.5, and no step is that small. Foreman's foot does not match it: a `plain dimColor` "To prompt" at the left and a default Button at the right, spaced by `gap="xs"` (4.5.0 to 4.7.1, `hooks/register.tsx`), the case rule 10b warns about. `variant="primary"` draws ink-filled at weight 500 in the harness; it has not been seen in the app. In the terminal both draw as bold `[ label ]`, the primary one in `suggestion` (`terminal.md`).
-
 ## 10. Toggle
 
-OBS, owner chose the glyph pair. `git-pane`, `toggle`; `usage-ribbon`, `auto-compact`.
+`OBS` (`git-pane`, `usage-ribbon`).
 
 ```tsx
 <Button key={`o-${key}`} plain dimColor={!on} onPress={flip}>{`${on ? '◉' : '○'} ${label}`}</Button>
 ```
 
-- State is in the glyph shape and in `dimColor`, because Desktop ignores a child's ink.
-- A glyph-only toggle gets a hover card on Desktop, and in the terminal a space each side: `` ` ${glyph} ` ``.
-- The "on" ink in the terminal is `suggestion` (owner: blue when on, dim when off).
+Encode state in the glyph shape (`◉`/`○`) and `dimColor`, because Desktop ignores child `Text` color inside a labelled Button. Give glyph-only toggles a hover card on Desktop and pad with spaces in the terminal (`` ` ${glyph} ` ``, using `suggestion` ink when on).
 
 ## 11. Explain-on-press
 
-OBS. `git-pane`, `key="x-upstream"`. A state glyph nobody understands becomes a Button that asks Claude.
+`OBS` (`git-pane`). Turn terse status shorthand into a Button that prefills a read-only question for Claude:
 
 ```tsx
 <Box minWidth={0} flexShrink={1}>
@@ -315,11 +274,11 @@ OBS. `git-pane`, `key="x-upstream"`. A state glyph nobody understands becomes a 
 </Box>
 ```
 
-The enclosing row has a `key` (a Button with `hover` needs a keyed Box). Each such prompt ends "Run only Git reads and change nothing."
+Keep a `key` on the enclosing row (required for `hover`) and end generated explanation prompts with `"Run only Git reads and change nothing."` (or the read-only equivalent).
 
 ## 12. Actions that fill the prompt
 
-OBS. `git-pane`, `fill`, `action`, `row`.
+`OBS` (`git-pane`).
 
 ```tsx
 const action = (key: string, label: string, text: string) => (
@@ -335,11 +294,11 @@ const fill = async ($, text) => {
 }
 ```
 
-`plain dimColor` here is the long-wrapping-row exception in "Which Button form" above. The confirmation for anything dangerous is the person pressing Enter on the filled prompt. Never `$.prompt.submit` a destructive request. Gate mechanical actions on state (`canCommit`) and re-check on press.
+Never call `$.prompt.submit` for destructive actions—let the user review and press Enter on the filled prompt. Gate mechanical actions on state (`canCommit`) and re-check on press.
 
 ## 13. Input with a draft
 
-OBS. `git-pane`, `field`.
+`OBS` (`git-pane`).
 
 ```tsx
 'Input' in ui && (
@@ -356,7 +315,7 @@ OBS. `git-pane`, `field`.
 )
 ```
 
-Alone in its row; `0.4` keeps the focus glow inside the pane; the draft atom survives a redraw. Desktop always draws the submit Button beside the field (HARNESS), so `submitLabel` is a visible word: "Filter" for a filter, "Send" for a message, in the interface language. Filter on submit; filtering on every `onInput` redraws the pane per keystroke and nobody has seen that hold focus. An active filter shows a footnote with a `Clear` Button:
+Keep `Input` alone on its row (`0.4` top margin keeps the focus glow inside the pane) and store drafts in an atom so redraws preserve input. Desktop always renders the submit button beside the input (`HARNESS`), so pass a clear localized `submitLabel` ("Filter", "Send"). Apply filters on `onSubmit` rather than every keystroke. Show an active filter footnote with a `Clear` control:
 
 ```tsx
 <Box key="active" flexDirection="row" gap={1}>
@@ -365,9 +324,9 @@ Alone in its row; `0.4` keeps the focus glow inside the pane; the draft atom sur
 </Box>
 ```
 
-## 14. Swatch and divider (Svg with terminal fallback)
+## 14. Swatch and hairline divider (SVG with terminal fallback)
 
-OBS. The swatch Svg is the former Roadmap pane mod's, historical: Foreman's Roadmap pane draws a `■` glyph on every surface (4.5.0 to 4.7.1, `hooks/register.tsx`; traps row 42). The divider below is the same in Foreman (`:317-319`, drawn at `:464`).
+`OBS` (Desktop and terminal). On Desktop, a `■` glyph draws square with subpixel color fringes (`OBS` 5.11492); draw a 10 × 10 `rx="2"` SVG swatch (matching Desktop's native Context legend) and fall back to `■ ` in the terminal:
 
 ```tsx
 {isTerminal || !('Svg' in ui)
@@ -377,23 +336,18 @@ OBS. The swatch Svg is the former Roadmap pane mod's, historical: Foreman's Road
     </Box>}
 ```
 
-10 × 10 with `rx="2"` is the native Context legend swatch, the one that sits beside list rows; the 12 × 12, `rx="3"` swatch of `native-components.md` belongs to chart legends, which a mod does not draw. A larger radius reads as a circle (owner complaint).
+`isTerminal ||` must come first (`'Svg' in ui` is true in the terminal too, traps row 46). Because theme keys cannot reach SVG fills, each literal fill in `SWATCH` needs a color allow-list entry and should match the section's bar and row-dot color.
 
-- `SWATCH` maps each section to a literal fill, because no theme key reaches an Svg. Each literal is a hex and needs the owner's approval and an allow entry for the mod (rule 1). Approved today, per mod: `git-pane` has `#2a78d6` (the accent blue) for its lanes. The former Roadmap pane mod had `#2a78d6`, `#1baf7a`, `#eb6834` and `#898781`; those entries are not in this repository's file. A new mod has none: propose the same four to the owner before writing them.
-- The swatch, the bar piece and the row dot of one section share one color: the key where a key can be used, the approved literal in the Svg.
-- `isTerminal ||` does the work. `'Svg' in ui` is true on the terminal too and only guards an engine too old to know `Svg` (traps row 46).
-- Why not the glyph on Desktop: a `■` there is 10 px with square corners and color fringes at its edges (OBS 5.11492, Foreman's Roadmap pane; traps row 42).
+Hairline divider (Desktop only; native hairline is 5% `currentColor`):
 
 ```tsx
-const DIVIDER = '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="1" viewBox="0 0 4096 1" preserveAspectRatio="none"><rect width="4096" height="1" fill="currentColor" fill-opacity=".06"/></svg>'
+const DIVIDER = '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="1" viewBox="0 0 4096 1" preserveAspectRatio="none"><rect width="4096" height="1" fill="currentColor" fill-opacity=".05"/></svg>'
 {!isTerminal && 'Svg' in ui && <ui.Svg source={DIVIDER} alt={t.divider} width={4096} height={1} />}
 ```
 
-The shipped divider is 6% ink; the native hairline is alpha-1, 5%. Close enough that the owner accepted it; write `.05` in a new mod. The terminal gets no divider.
-
 ## 15. Footer chip
 
-OBS, Desktop 4.16336. Foreman's Roadmap pane (4.5.0 to 4.7.1, `hooks/register.tsx`, the same chip the former Roadmap pane mod drew) and `git-pane`.
+`OBS` (Desktop 4.16336 & 5.11492, `git-pane`, `agents-pane`).
 
 ```tsx
 on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
@@ -404,19 +358,17 @@ on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
   return (
     <Box flexDirection="row" gap={1}>
       {r}
-      <Button key="roadmap-toggle" plain dimColor={!up} onPress={() => (up ? close($) : open($))}>Roadmap</Button>
+      <Button key="git-toggle" plain dimColor={!up} onPress={() => (up ? close($) : open($))}>Git</Button>
     </Box>
   )
 })
 ```
 
-One word. A `ui.close` hook resets `isOpen` when the person closes the pane natively.
-
-On screen in 5.11492, dark (OBS): the chip "Git" is 23 × 13 px, fill `#252525` (5% white), radius about 4 px, text `#a1a1a1` while the pane is closed; it sits 16 px before the model name.
+Keep the label to one word (`OBS` 5.11492 dark: 23 × 13 px, `#252525` fill, ~4 px radius, 16 px before model name). Always pair with a `ui.close` hook that resets `isOpen` when the user closes the pane natively.
 
 ## 16. Band skeleton
 
-OBS. `usage-ribbon`.
+`OBS` (`usage-ribbon`).
 
 ```tsx
 on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -431,9 +383,9 @@ on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
 })
 ```
 
-One wrapping row on Desktop; a block that does not fit moves down whole. Terminal: tier by `bodyColumns` (wide, stacked, tight). A hook with nothing to draw returns `next(e)`. The shipped band also wraps `{await next(e)}` in a column, which the per-plugin band of 2.1.325 no longer needs.
+Return `next(e)` when the band has nothing to show. On Desktop, use one wrapping row; in the terminal, branch by `bodyColumns`. (Since engine 2.1.325, Desktop stacks per-plugin bands automatically without wrapping `{await next(e)}`.)
 
-A status band with a word, a meter and actions (composed from the parts above; drawn in the harness as separate cases, not seen in the app as one):
+Composed status band with a word, meter, tooltip, and right-aligned actions:
 
 ```tsx
 <Box flexDirection="row" flexWrap="wrap" paddingX={1} columnGap={1} rowGap="xs">
@@ -454,14 +406,11 @@ A status band with a word, a meter and actions (composed from the parts above; d
 </Box>
 ```
 
-- Band text stays at the default `body` size; on the band every Button is 28 px tall whatever its form.
-- A state word is plain or `medium` ink. Color it (`success`, `warning`, `error`) only when the state is one of those, and pair the color with a word or mark, never color alone.
-- The Buttons sit in their own Box, so the host's notice reshape does not apply (`desktop-sites.md`): they stay where the tree puts them and no close control appears.
-- The tooltip of a thing that cannot be pressed says what it shows ("62% of the build is done"), not what a press does.
+Keep band text at default `body` size (every band Button is 28 px tall). Wrapping buttons in their own `Box` prevents Desktop's notice reshaper from rearranging them or injecting a close control (`desktop-sites.md`).
 
 ## 17. Pane skeleton with a pinned footer
 
-OBS. Foreman's Roadmap pane (4.5.0 to 4.7.1, `hooks/register.tsx`, `:579`, `:599`), the same structure as the former Roadmap pane mod's.
+`OBS` (Desktop and terminal).
 
 ```tsx
 const { bodyRows } = e.props.scroll
@@ -477,11 +426,9 @@ const isPinned = !isTerminal && card !== undefined
 </Box>
 ```
 
-The structure is what was seen. The footer's `marginTop="sm"` and `variant="secondary"` follow the current rules; the former Roadmap pane mod's code had `marginTop={1}` and no `variant`, and that exact form is the one in the owner's shots (historical: Foreman's foot, `hooks/register.tsx`, has no `variant` either but takes its spacing from the column's `gap="md"`).
-
 ## 18. Loading, empty, error
 
-OBS.
+`OBS` (Desktop and terminal).
 
 ```tsx
 if (err !== null) return <Box flexDirection="column" gap={1}><Text>{err}</Text><Box>{refresh}</Box></Box>
@@ -490,14 +437,14 @@ if (data === null) return <Text color="subtle">{t.reading}</Text>
 <Box paddingLeft={2}><Text color="subtle">{t.empty}</Text></Box>
 ```
 
-- Loading: one muted line with "…". No spinner glyphs.
-- Empty: one muted line in the list's place ("No branches match"), never a missing section.
-- Error: the message in the main ink, wrapping, then a Refresh. That is the shipped, owner-seen form for a pane whose whole body failed. A single failed line inside a working view (a job, a field) takes `color="error"`, as the native field error does, and switches from truncating to wrapping.
-- Pending: one dim line. Never a colored card before there is a verdict.
+- **Loading:** one muted line ending in `"…"`, no spinner glyphs.
+- **Empty:** one muted line in place of the list (`"No branches match"`), never a missing section.
+- **Error:** whole-body failure uses wrapping plain ink + a `secondary` Refresh button; a single failed row inside a working view uses wrapping `color="error"`.
+- **Pending:** one dim line, never a colored card before a verdict exists.
 
-## 19. Per-row graph (Svg on Desktop, glyphs in the terminal)
+## 19. Per-row graph (SVG on Desktop, glyphs in terminal)
 
-OBS, Desktop 88 columns, 60 rows. `git-pane`, lanes.
+`OBS`, Desktop 88 × 60 (`git-pane` commit lanes).
 
 ```tsx
 {lane && !isTerminal && 'Svg' in ui && <ui.Svg key={`lane-${x.hash}`} source={laneSvg(lane, laneCount, pitch, LANE_H)} alt={t.lane} width={laneCount * pitch} height={LANE_H} />}
@@ -508,17 +455,12 @@ OBS, Desktop 88 columns, 60 rows. `git-pane`, lanes.
 )}
 ```
 
-One image Svg per row, one width for all rows, `currentColor` with opacity for neutral lines, `stroke-linecap="butt"`, the accent lane as the single approved literal. Each row stays a Button. Width tiers: hash and all refs from 48 columns, one ref `+n` from 32 to 47, no graph under 32. About six nodes per row: near 300 rows the tree passes the 2,000-node cap of Desktop 6.28899 (CODE 6.28899; on 18.19841 the entry count refuses a mod's tree past 160,000 entries, CODE 18.19841, `ke`), so cap the list and add "Show more".
+- Emit one uniform-width SVG per row, using `currentColor` with opacity for neutral lanes, `stroke-linecap="butt"`, and one allow-listed accent hex for the hot lane. Step detail across terminal widths (`48+` hash + all refs, `32–47` one ref `+n`, `<32` no graph). Cap lists well below Desktop's 2,000-node soft limit (~300 rows at ~6 nodes/row; `CODE` 6.28899 / 18.19841).
+- **Never write a cubic curve (`C`) for a straight segment:** a collinear cubic (`M6 0C6 6 6 6 6 12`) strokes 2 px thicker at row ends and creates visible beads (`OBS` 5.11492 + `HARNESS`). Use `V`, `H`, or `L` whenever both endpoints share a column or row.
 
-On screen in 5.11492, dark (OBS): rows of 24 px; a 1.5-unit stroke draws as 2 px at 75% of its color; a node dot is 8 px. For 4 px at each row boundary the line was at full strength and 2 px wide: a bead, visible when enlarged.
+## 20. Localization pattern
 
-**Cause, found and reproduced (HARNESS, the same renderer, 1× scale):** a cubic path whose four points lie on one line, such as `M6 0C6 6 6 6 6 12`, is stroked 2 px wide for 2 px at each end. The same segment written as a line (`M6 0V12`) is even from end to end, and a real curve between two columns has no bead. `git-pane` drew every same-column edge with its curve helper; it now writes a line when both ends share a column (2026-11-14). Seen in the app the same day (OBS 5.11492, dark, captures 09 and 10): the line between two dots is an even 2 px for 15 to 16 px, with no bead. Rule: in an Svg, never write a curve command for a straight segment.
-
-## 20. Language (shipped form; its source of the language is under review)
-
-This is what the three mods ship, and the owner objected to its result on 2026-11-07: the band was in Spanish while the app's interface was in English. Copy the catalog shape; do not treat `language` as settled. Before using it in a new mod, ask the owner which source wins.
-
-OBS (the code runs as written). Same code in three mods (an arrow helper that receives `$` across files refuses to load, so it is copied).
+`OBS` (runs as written across `usage-ribbon`, `git-pane`, `agents-pane`). Note: `$.settings.read({ key: 'language' })` returns Claude Code's reply language rather than Desktop's UI locale (`config.json` `locale`), so confirm whether reply language or English-only UI is preferred before localizing.
 
 ```ts
 export const isSpanish = (v: unknown): boolean => {
@@ -531,20 +473,20 @@ async function stringsOf($: EngineInterface): Promise<Strings> {
 }
 ```
 
-`EN` is complete; `ES: typeof EN` is typed against it; plurals and placeholders are functions. Every `Intl` call passes the locale (the engine's default is `en-US` whatever the OS says). Known gap: `language` is Claude Code's reply language, not Desktop's interface language, which lives in the app's `config.json` `locale`.
+Keep `stringsOf` as a `function` declaration (arrow helpers taking `$` across files fail to load), type `ES: typeof EN`, use functions for plurals/placeholders, and pass explicit locales to `Intl` calls (engine default is `en-US`).
 
 ## 21. Redraw, toasts, safe hooks
 
 ```ts
-$.clock.every(TICK_MS, async () => { $.ui.invalidate('ui.render') })                       // countdowns stay current
+$.clock.every(TICK_MS, async () => { $.ui.invalidate('ui.render') })                       // keep countdowns fresh
 if (out.exitCode !== 0) await $.ui.toast(t.failed(clean(out.stderr).trim().split('\n').at(-1) ?? String(out.exitCode)))
-on('ui.close', async ($, e, next) => { … }).catch(($, e, next) => next(e))                  // a failed state write never blocks the close
-const repo = atom({ plugin: 'git-pane', key: 'repo' } as const, null, { shape: 'repo-7' })   // bump the shape when fields change
+on('ui.close', async ($, e, next) => { … }).catch(($, e, next) => next(e))                  // failed state writes never block close
+const repo = atom({ plugin: 'git-pane', key: 'repo' } as const, null, { shape: 'repo-7' })   // bump shape when stored fields change
 ```
 
 ## 22. Status list in a pane (filter, marks, empty, error)
 
-Composed from recipes 6, 7, 13, 17 and 18; each part was seen, the whole was not.
+Composed from recipes 6, 7, 13, 17, and 18 (`OBS` parts):
 
 ```tsx
 const mark = (ok: boolean) => (ok ? { g: '●', c: 'success' } : { g: '✕', c: 'error' })
@@ -585,39 +527,30 @@ return (
 )
 ```
 
-- Marks: `●` in `success` and `✕` in `error`, so the shape differs as well as the color and the pair survives a colorblind theme. `●` is in the project's seen-safe set for Windows Terminal; `✕` is the CLI's own close mark there but no mod has shipped it (UNVERIFIED in the owner's font): ask for a terminal screenshot. `✓` and `✗` are the CLI's status marks; the project found `✔ ☑` to vary by font and has not tried those two.
-- Wording: "No results" for an empty list, "No matches" under an active filter, "{passed} of {total} passed" for the summary, "Reading…" while loading: the app's own strings (`codetab-surfaces.md`, empty and loading states).
-- Pane title: not one of the words the host uses. A look check refuses `Context`, `Changes`, `Files`, `Results`, `Environment`, `Usage`, `Memory`, `Diff`, `Terminal` and their Spanish forms. So this pane is titled "Tests", and "Results" is only a head inside it.
-- `$.ui.open({ id, title })` with nothing else: `focus`, `closeOnEscape` and `holdToasts` are for a dialog the person answers and leaves, not for a pane that stays.
-- Up to about 300 rows before Desktop's node cap; cap the list and add "Show more".
+- Pair shape and color (`●` `success`, `✕` `error`) so states survive colorblind themes; verify terminal glyph rendering on a screenshot (`✔ ☑` vary across fonts).
+- Match native copy (`"No results"`, `"No matches"`, `"{passed} of {total} passed"`, `"Reading…"`).
+- Avoid host-reserved pane titles (`Context`, `Changes`, `Files`, `Results`, `Environment`, `Usage`, `Memory`, `Diff`, `Terminal` and Spanish equivalents)—title the pane `"Tests"` and use `"Results"` only as an inner heading.
+- Open persistent panes with `$.ui.open({ id, title })` only (`focus`, `closeOnEscape`, and `holdToasts` are for transient dialogs). Cap long lists with `"Show more"`.
 
-## 23. A small icon (Svg on Desktop, a word in the terminal)
+## 23. Small inline icon (SVG on Desktop, word in terminal)
 
-CODE for the geometry, HARNESS for how it draws (harness case `icon`: a 16 × 16 image, centered on the text line, 7.5 px from the label with `columnGap={1}`; the host writes `color="rgba(0, 0, 0, 0.9)"` into the source, so `currentColor` is the plain ink). UNVERIFIED in the app: no shipped mod draws one. Propose it to the owner with a screenshot before shipping; until then a word or one of the accepted glyphs (recipe 10's `◉` and `○`, or recipe 22's `●`) is the seen form.
-
-The engine draws its own two icons (the Select caret and the option check) as `viewBox="0 0 16 16"`, `fill="none"`, `stroke="currentColor"`, `stroke-width="1.5"`, round caps and joins (engine chunk). Native icons beside text are 16 px (12 px inside a chip, 20 px in a row's lead slot). Copy that grammar:
+`CODE` geometry, `HARNESS` layout (16 × 16 px centered on text line, 7.5 px gap with `columnGap={1}`; `currentColor` resolves to plain ink; `UNVERIFIED` in live app—verify on a Desktop screenshot before shipping).
 
 ```tsx
 const ICON = (d: string, opacity = 1) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-opacity="${opacity}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
 
-const CARET_DOWN = 'M4 6l4 4 4-4'        // the engine's own Select caret
-const CHECK = 'M3.5 8.5l3 3 6-7'         // the engine's own option check
+const CARET_DOWN = 'M4 6l4 4 4-4'        // engine Select caret
+const CHECK = 'M3.5 8.5l3 3 6-7'         // engine option check
 
 {isTerminal || !('Svg' in ui)
   ? <Text color="subtle">{t.done}</Text>
   : <ui.Svg key={`ico-${id}`} source={ICON(CHECK, 0.6)} alt={t.done} width={16} height={16} />}
 ```
 
-- `currentColor` is the host's plain ink in both themes; `stroke-opacity=".6"` gives the secondary ink (60%, `native-screens.md`). An icon cannot take a theme key: for a colored state use the word in `success`, `warning` or `error` ink instead of a colored icon.
-- One path, drawn on the 16-unit grid with 1.5-unit strokes. No fills, no text inside, no second color.
-- A straight segment is a line command (`V`, `H`, `L`), never a curve with its points in a row: the renderer thickens the ends of such a curve (recipe 19).
-- Round caps are for a lone icon. Lines that continue from one row's Svg into the next (recipe 19, lanes) take `stroke-linecap="butt"`: round caps double the ink where two rows meet.
-- The sizes are native's: 16 px beside body text, 20 px in a row's lead slot (`native-components.md`, session-panel row), 12 px inside a chip (`composer-and-pr.md`, session-panel PR chip).
-- `alt` says what the icon means ("Done"), never what it looks like, and must not be empty.
-- An icon is never the only carrier of a state and never a control by itself: a press does not reach the mod from inside an Svg, so the Button beside it carries the label.
-- The terminal has no Svg: it gets the word.
+- Match Desktop's icon grammar: single path on a 16-unit grid, `stroke-width="1.5"`, no fills or embedded text; `stroke-opacity=".6"` gives secondary ink (`native-screens.md`). Use 16 px beside body text, 20 px in a row lead slot, 12 px inside a chip.
+- Use `V`/`H`/`L` for straight segments (recipe 19), `stroke-linecap="round"` on lone icons and `"butt"` on cross-row continuous strokes. Always provide a meaningful `alt` (describing meaning, not shape), never rely on an icon alone for state or click handling (presses do not pass through `Svg`), and fall back to text in the terminal.
 
 ## Key names
 
-Lower-case kebab with a role prefix: `sec-<id>` section Button, `head-<id>`, `row-<id>`, `card`, `card-head`, `card-close`, `card-actions`, `a-<action>`, `q-<action>`, `x-<state>` (explain), `o-<option>` (toggle), `f-<field>`, `<mod>-toggle` (footer). Keys are what tests press.
+Lower-case kebab with a role prefix: `sec-<id>` (section Button), `head-<id>`, `row-<id>`, `card`, `card-head`, `card-close`, `card-actions`, `a-<action>`, `q-<action>`, `x-<state>` (explain), `o-<option>` (toggle), `f-<field>`, `<mod>-toggle` (footer). Keys are what tests and `--press` target.

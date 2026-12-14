@@ -16,13 +16,13 @@ Mod Kit gives Claude the real measurements and local checks to stop guessing:
 - **One command that checks everything** (`validate`, `test`, theme colors, layout rules and `tsc`) and reports every fix in plain words.
 
 <p align="center"><img src="assets/preview-usage-ribbon.png" alt="Mod Kit preview of the usage-ribbon mod with sample data, light and dark: usage meters for the 7-day and 5-hour windows, a cache timer and an effort control." width="900"></p>
-<p align="center"><img src="assets/preview-decision-guard.png" alt="Mod Kit preview of a safety-notice band with sample data, light and dark: a band warning that a fast decision will change billing, with primary Wait while you read and secondary Continue buttons." width="900"></p>
+<p align="center"><img src="assets/preview-agents-pane.png" alt="Mod Kit preview of the agents-pane side panel with sample data: Overview tab in light mode showing a pixel-art crew, progress bar and workflow group, and Graph tab in dark mode showing an interactive agent message graph and replay controls." width="900"></p>
 
-*Two above-prompt bands built with Mod Kit—`usage-ribbon` (top) and a safety-notice band (bottom)—rendered with sample data by Mod Kit's local Desktop preview in light and dark mode.*
+*Two active mods built with Mod Kit—the `usage-ribbon` above-prompt band (top) and the `agents-pane` side panel (bottom)—rendered with sample data by Mod Kit's local Desktop preview in light and dark mode.*
 
 ## Install
 
-You need Claude Code 2.1.323 or later. For the source checks and the optional preview, you also need [Node.js](https://nodejs.org) 22.4 or later; the preview needs Microsoft Edge, Chrome or Chromium installed on your computer.
+You need Claude Code 2.1.323 or later. For the source checks and the optional preview, you also need [Node.js](https://nodejs.org) 22.4 or later. The preview renders with the Claude Desktop app installed on your machine (auto-discovered on Windows Microsoft Store installs and macOS `/Applications/Claude.app`; pass `--asar <path>` for other installs or Linux) plus Microsoft Edge, Chrome or Chromium.
 
 1. Open Claude Code.
 2. Run these two commands, one at a time:
@@ -105,7 +105,7 @@ Claude Code ships a short guide to the mod API, so Claude can write a working mo
 
 ## Does it work?
 
-We asked Claude for the same six mods with and without Mod Kit, from plain requests that never named Mod Kit. Latest controlled benchmark: **Mod Kit 0.7.0**, Claude Code 2.1.341, Opus 5.5, 2026-12-10 to 2026-12-11 (not re-run since 0.8.0's check and preview hardening):
+We asked Claude for the same six mods with and without Mod Kit, from plain requests that never named Mod Kit. Latest controlled benchmark: **Mod Kit 0.7.0**, Claude Code 2.1.341, Opus 5.5, 2026-12-10 to 2026-12-11 (not re-run since 0.8.0–0.9.0's check, preview and reference updates):
 
 | Metric (Mod Kit 0.7.0) | Without Mod Kit | With Mod Kit |
 | --- | --- | --- |

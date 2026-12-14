@@ -4,7 +4,7 @@
 // build broke, its cache never lands in a Git work tree, its server answers only loopback requests for its own files,
 // and its asar reader never writes outside its output folder. Every fixture is synthetic; no app code is used.
 
-const { test, describe, after } = require("node:test");
+const { test, describe, before, after } = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -673,7 +673,8 @@ describe("wire verdict", () => {
     const bad = (n) => typeof n === "object" && n !== null && (["div", "span", "b"].includes(n.type) || (n.children ?? []).some(bad));
     return bad(arg.tree) ? null : { tree: arg.tree };
   };
-  const { checkWireTree, wireVerdict, treeToDraw } = new Function(`${["withWireHandles", "collectDegraded", "checkWireTree", "wireVerdict", "treeToDraw"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { checkWireTree, wireVerdict, treeToDraw }`)();
+  let checkWireTree, wireVerdict, treeToDraw;
+  before(async () => { ({ checkWireTree, wireVerdict, treeToDraw } = await load("page/preview.js")); });
   const verdict = (tree, validator, missing = null) => { const { parsedTree, ...info } = checkWireTree(tree, validator, true); return wireVerdict(info, missing); };
   const wide = { type: "Box", props: {}, children: Array.from({ length: 2001 }, () => "x") };
   // Hands the tree back with each Svg whose alt is empty degraded to a fragment: a stand-in rule, not 18.19841's schema,

@@ -376,3 +376,281 @@ describe("skill, CI, and catalog sync", () => {
     assert.match(how, /\/mod-kit:preview/);
   });
 });
+
+describe("task 017: shared Windows .cmd unwrapping, shader JSON guards, --preflight/--json, deduped session, Node checkWireTree, and mod-check severity ordering", () => {
+  const runPreview = (...args) => {
+    const r = cp.spawnSync(process.execPath, [PREVIEW_SCRIPT, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000 });
+    assert.ifError(r.error);
+    return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
+  };
+
+  test("shares resolveWindowsBin/resolveClaude with preview.mjs and unwraps Windows .cmd shims shell-free", async () => {
+    const modCheck = await import(pathToFileURL(path.join(ROOT, "scripts", "mod-check.mjs")).href);
+    const preview = await load("preview.mjs");
+
+    const dir = tmp();
+    const binDir = path.join(dir, "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    const entryJs = path.join(binDir, "fake-claude.js");
+    fs.writeFileSync(entryJs, "console.log('claude-shim-1.0');\n");
+    const cmdShim = path.join(binDir, "claude.cmd");
+    fs.writeFileSync(
+      cmdShim,
+      `@ECHO off\r\nIF EXIST "%~dp0\\node.exe" (SET "_prog=%~dp0\\node.exe") ELSE (SET "_prog=node")\r\n"%_prog%" "%~dp0\\fake-claude.js" %*\r\n`
+    );
+
+    // PATH-based resolution on win32 unwraps claude.cmd to [execPath, entryJs].
+    const viaPath = modCheck.resolveClaude({ env: { Path: binDir }, platform: "win32", execPath: process.execPath });
+    assert.deepStrictEqual(viaPath, { cmd: process.execPath, prefix: [entryJs] });
+
+    const viaPreview = preview.resolveCommand(["claude"], { env: { Path: binDir }, platform: "win32", execPath: process.execPath });
+    assert.deepStrictEqual(viaPreview, [process.execPath, entryJs]);
+
+    // Explicit .cmd path unwraps directly without a shell too.
+    const viaExplicit = preview.resolveCommand([cmdShim, "--flag"], { env: {}, platform: "win32", execPath: process.execPath });
+    assert.deepStrictEqual(viaExplicit, [process.execPath, entryJs, "--flag"]);
+
+    // Missing binary fails closed with CLAUDE_NOT_FOUND + fix_hint.
+    const emptyDir = path.join(dir, "empty");
+    fs.mkdirSync(emptyDir, { recursive: true });
+    assert.strictEqual(preview.tryResolveCommand(["claude"], { env: { PATH: emptyDir }, platform: "win32", execPath: process.execPath }), null);
+    assert.throws(
+      () => preview.resolveCommand(["claude"], { env: { PATH: emptyDir }, platform: "win32", execPath: process.execPath }),
+      (e) => e.code === "CLAUDE_NOT_FOUND" && /not on PATH/.test(e.message) && Boolean(e.fix_hint)
+    );
+
+    // End-to-end validateCost with a real .cmd shim on Windows (or unwrapped script on POSIX).
+    const costJs = path.join(binDir, "cost-cli.js");
+    fs.writeFileSync(costJs, 'console.log("  > shader hooks/a.ts: pass 1 p: frame ms 2.5 weak, 0.8 fast");\n');
+    const costCmd = path.join(binDir, "cost-claude.cmd");
+    fs.writeFileSync(costCmd, `@ECHO off\r\n"${process.execPath}" "%~dp0\\cost-cli.js" %*\r\n`);
+    const cost = preview.validateCost("plugin", process.platform === "win32" ? [costCmd] : [process.execPath, costJs]);
+    assert.strictEqual(cost.exit, 0);
+    assert.deepStrictEqual(cost.passes, [{ pass: 1, weakMs: 2.5, fastMs: 0.8 }]);
+  });
+
+  test("guards missing, corrupt, or incomplete shader preview JSON reads without throwing", async () => {
+    const { readPreviewReport, processShaderModeReport } = await load("preview.mjs");
+    const out = tmp();
+
+    // Missing report JSON -> structured failure, no ENOENT crash.
+    const missing = processShaderModeReport({ out, mode: "light", shaderSpec: { frames: [0, 30] } });
+    assert.strictEqual(missing.ok, false);
+    assert.strictEqual(missing.failed, true);
+    assert.strictEqual(missing.missing, true);
+    assert.match(missing.lines[0], /shader light: report missing/);
+
+    // Corrupt JSON -> structured failure, no SyntaxError crash.
+    fs.writeFileSync(path.join(out, "preview-dark.json"), "{not-valid-json");
+    const corrupt = processShaderModeReport({ out, mode: "dark", shaderSpec: {} });
+    assert.strictEqual(corrupt.ok, false);
+    assert.strictEqual(corrupt.failed, true);
+    assert.strictEqual(corrupt.missing, false);
+    assert.match(corrupt.error, /invalid report JSON/);
+    assert.strictEqual(readPreviewReport(path.join(out, "preview-dark.json")).ok, false);
+
+    // Valid JSON missing shader payload -> structured failure.
+    fs.writeFileSync(path.join(out, "preview-light.json"), JSON.stringify({ mode: "light", diagnostics: [] }));
+    const noShader = processShaderModeReport({ out, mode: "light", shaderSpec: {} });
+    assert.strictEqual(noShader.ok, false);
+    assert.match(noShader.error, /no shader payload/);
+
+    // Valid shader payload with null click.cell (out-of-stage click) and missing frame PNG -> guarded cleanly.
+    fs.writeFileSync(path.join(out, "preview-light.json"), JSON.stringify({
+      mode: "light",
+      shader: {
+        status: "click outside the stage",
+        size: null,
+        sharpness: null,
+        stage: { width: 800, height: 600, ratio: 1 },
+        driver: "preview",
+        desktop: "19.0",
+        gpu: "test-gpu",
+        frames: [{ n: 0, t: 0, file: "missing-frame.png", size: [100, 100], pixel: [1, 2, 3, 255] }],
+        click: { x: 900, y: 700, t: 100, hold: 50, cell: null, pressedAt: null, liftedAt: null, samples: [] },
+      },
+    }));
+    const guarded = processShaderModeReport({ out, mode: "light", shaderSpec: { frames: [0] } });
+    assert.strictEqual(guarded.failed, true);
+    assert.ok(guarded.lines.some((l) => /missing-frame\.png\tframe 0 missing/.test(l)));
+    assert.ok(guarded.lines.some((l) => /frost cell none/.test(l)));
+    assert.ok(guarded.lines.some((l) => /frost mean none/.test(l)));
+  });
+
+  test("runPreflight and --preflight/--json enforce structured diagnostic contracts", async () => {
+    const { runPreflight, formatPreflightText } = await load("preview.mjs");
+    const fakeDir = tmp();
+    const fakeAsar = path.join(fakeDir, "ion-dist.asar");
+    const fakeBrowser = path.join(fakeDir, "msedge.exe");
+    fs.writeFileSync(fakeAsar, "");
+    fs.writeFileSync(fakeBrowser, "");
+
+    const okRes = runPreflight({
+      asar: fakeAsar,
+      cache: fakeDir,
+      findAsarFn: () => ({ asar: fakeAsar, version: "19.0.0" }),
+      findBrowserFn: () => fakeBrowser,
+      assertOutsideGitFn: () => {},
+      resolveCommandFn: () => [process.execPath, "cli.js"],
+      probeVersionFn: () => "2.1.346 (Claude Code)",
+      probeFfmpegFn: () => false,
+    });
+    assert.strictEqual(okRes.ok, true);
+    assert.strictEqual(okRes.preflight, true);
+    assert.strictEqual(okRes.meter.passed, 4);
+    assert.strictEqual(okRes.meter.failed, 0);
+    assert.strictEqual(okRes.meter.skipped, 1);
+    assert.match(formatPreflightText(okRes), /^preflight\tok\t\d+ ms/);
+
+    // Missing browser + missing claude (when required) + missing ffmpeg (when --video) all fail with fix_hint.
+    const failRes = runPreflight({
+      asar: fakeAsar,
+      cache: fakeDir,
+      needsClaude: true,
+      needsVideo: true,
+      findAsarFn: () => { throw new Error("desktop missing"); },
+      findBrowserFn: () => path.join(fakeDir, "nope.exe"),
+      assertOutsideGitFn: () => { throw new Error("inside git"); },
+      resolveCommandFn: () => { throw new Error("claude missing"); },
+      probeFfmpegFn: () => false,
+    });
+    assert.strictEqual(failRes.ok, false);
+    assert.strictEqual(failRes.meter.failed, 5);
+    for (const c of failRes.checks) {
+      assert.strictEqual(c.status, "error", c.check);
+      assert.ok(c.reason && c.fix_hint, JSON.stringify(c));
+    }
+
+    // With needsClaude: false (e.g., --tree), missing claude warns instead of failing preflight.
+    const treeOnlyRes = runPreflight({
+      asar: fakeAsar,
+      cache: fakeDir,
+      needsClaude: false,
+      findAsarFn: () => ({ asar: fakeAsar, version: "19.0.0" }),
+      findBrowserFn: () => fakeBrowser,
+      assertOutsideGitFn: () => {},
+      resolveCommandFn: () => { throw new Error("claude missing"); },
+      probeFfmpegFn: () => true,
+    });
+    assert.strictEqual(treeOnlyRes.ok, true);
+    assert.strictEqual(treeOnlyRes.checks.find((c) => c.check === "claude").status, "warn");
+
+    // Cold CLI --preflight --json with missing --asar and git-inside --cache exits 1 with valid JSON.
+    const cliFail = runPreview("--preflight", "--json", "--asar", path.join(fakeDir, "missing.asar"), "--cache", ROOT);
+    assert.strictEqual(cliFail.status, 1, cliFail.stderr);
+    const cliPre = JSON.parse(cliFail.stdout);
+    assert.strictEqual(cliPre.ok, false);
+    assert.strictEqual(cliPre.preflight, true);
+    assert.strictEqual(cliPre.checks.find((c) => c.check === "desktop").status, "error");
+    assert.strictEqual(cliPre.checks.find((c) => c.check === "cache").status, "error");
+
+    // Cold CLI usage errors under --json exit 2 with structured USAGE_ERROR envelope.
+    const cliBadFlag = runPreview("--json", "--bogus-flag");
+    assert.strictEqual(cliBadFlag.status, 2);
+    const badJson = JSON.parse(cliBadFlag.stdout);
+    assert.strictEqual(badJson.ok, false);
+    assert.strictEqual(badJson.error.code, "USAGE_ERROR");
+    assert.ok(badJson.error.fix_hint);
+
+    const cliBadAsar = runPreview("--json", "--asar", path.join(fakeDir, "missing.asar"));
+    assert.strictEqual(cliBadAsar.status, 2);
+    const badAsarJson = JSON.parse(cliBadAsar.stdout);
+    assert.strictEqual(badAsarJson.ok, false);
+    assert.strictEqual(badAsarJson.error.code, "USAGE_ERROR");
+  });
+
+  test("dedupes fetchPlugin and fetchShader onto one shared session harness", () => {
+    const src = fs.readFileSync(PREVIEW_SCRIPT, "utf8");
+    assert.match(src, /async function withPluginSession\(/);
+    const spawnCalls = src.match(/spawn\(cmd, \[\.\.\.pre, '-p'/g) ?? [];
+    assert.strictEqual(spawnCalls.length, 1, "fetchPlugin and fetchShader must share one claude -p session harness");
+  });
+
+  test("exposes checkWireTree and wire helpers directly from page/preview.js for Node imports", async () => {
+    const page = await load("page/preview.js");
+    assert.strictEqual(typeof page.checkWireTree, "function");
+    assert.strictEqual(typeof page.wireVerdict, "function");
+    assert.strictEqual(typeof page.treeToDraw, "function");
+    assert.strictEqual(typeof page.withWireHandles, "function");
+    assert.strictEqual(typeof page.loadStylesheets, "function");
+
+    const checked = page.checkWireTree({ type: "Box", props: {}, children: [{ type: "Text", props: {}, children: ["hi"] }] }, (arg) => ({ tree: arg.tree }), false);
+    assert.strictEqual(checked.limitsOk, true);
+    assert.strictEqual(checked.accepted, true);
+    assert.strictEqual(checked.nodes, 3);
+    assert.deepStrictEqual(checked.degraded, []);
+  });
+
+  test("orders mod-check text output by severity (error > fail > pass > skipped) without mutating JSON order", async () => {
+    const modCheck = await import(pathToFileURL(path.join(ROOT, "scripts", "mod-check.mjs")).href);
+    const report = {
+      ok: false,
+      mods: [
+        {
+          mod: "clean-mod",
+          ok: true,
+          checks: [
+            { check: "validate", status: "pass", ms: 10 },
+            { check: "test", status: "skipped", reason: "no hooks/hooks.json", ms: 0 },
+          ],
+        },
+        {
+          mod: "fail-mod",
+          ok: false,
+          checks: [
+            { check: "validate", status: "pass", ms: 5 },
+            { check: "look", status: "fail", findings: [{ file: "hooks/r.tsx", line: 3, rule: "3", value: "gap", message: "gap: msg", fix: "add gap" }], ms: 2 },
+          ],
+        },
+        {
+          mod: "error-mod",
+          ok: false,
+          checks: [
+            { check: "test", status: "skipped", reason: "none", ms: 0 },
+            { check: "look", status: "pass", ms: 1 },
+            { check: "colors", status: "fail", findings: [{ file: "hooks/r.tsx", line: 1, rule: "1", value: "#fff", message: "raw-hex", fix: "use ThemeKey" }], ms: 3 },
+            { check: "types", status: "error", reason: "no tsconfig.json", fix_hint: "Pass --types", ms: 1 },
+          ],
+        },
+      ],
+    };
+    const origModOrder = report.mods.map((m) => m.mod);
+    const origCheckOrder = report.mods[2].checks.map((c) => c.check);
+
+    const text = modCheck.formatTextReport(report);
+    assert.deepStrictEqual(report.mods.map((m) => m.mod), origModOrder, "must not mutate report.mods");
+    assert.deepStrictEqual(report.mods[2].checks.map((c) => c.check), origCheckOrder, "must not mutate checks");
+
+    const errIdx = text.indexOf("error-mod\tFAIL");
+    const failIdx = text.indexOf("fail-mod\tFAIL");
+    const cleanIdx = text.indexOf("clean-mod\tok");
+    assert.ok(errIdx >= 0 && errIdx < failIdx && failIdx < cleanIdx, text);
+
+    const errModBlock = text.slice(errIdx, failIdx);
+    const posTypes = errModBlock.indexOf("  types\terror");
+    const posColors = errModBlock.indexOf("  colors\tfail");
+    const posLook = errModBlock.indexOf("  look\tpass");
+    const posTest = errModBlock.indexOf("  test\tskipped");
+    assert.ok(posTypes < posColors && posColors < posLook && posLook < posTest, errModBlock);
+
+    // End-to-end CLI text vs --json order check.
+    const modCheckScript = path.join(ROOT, "scripts", "mod-check.mjs");
+    const lookPass = path.join(ROOT, "tests", "fixtures", "mod-check", "look-pass");
+    const lookFail = path.join(ROOT, "tests", "fixtures", "mod-check", "look-fail");
+    const noBundled = tmp();
+    const env = { ...process.env, MOD_KIT_BUNDLED_SKILLS: noBundled };
+
+    const txtMulti = cp.spawnSync(process.execPath, [modCheckScript, "--only", "look", lookPass, lookFail], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
+    assert.strictEqual(txtMulti.status, 1);
+    assert.ok(txtMulti.stdout.indexOf(`${lookFail}\tFAIL`) < txtMulti.stdout.indexOf(`${lookPass}\tok`), txtMulti.stdout);
+
+    const txtChecks = cp.spawnSync(process.execPath, [modCheckScript, "--only", "look,types", lookPass], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
+    assert.strictEqual(txtChecks.status, 2);
+    assert.ok(txtChecks.stdout.indexOf("  types\terror") < txtChecks.stdout.indexOf("  look\tpass"), txtChecks.stdout);
+
+    const jsonChecks = cp.spawnSync(process.execPath, [modCheckScript, "--json", "--only", "look,types", lookPass], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
+    assert.strictEqual(jsonChecks.status, 2);
+    const parsedJson = JSON.parse(jsonChecks.stdout);
+    assert.deepStrictEqual(parsedJson.mods[0].checks.map((c) => c.check), ["look", "types"]);
+  });
+});

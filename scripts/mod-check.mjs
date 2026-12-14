@@ -12,7 +12,8 @@
 // exist without types). Each reports pass, fail, skipped (with the reason) or error (with a fix_hint; timeouts and
 // signal kills are errors, exit 2). Filters (--only/--skip) that leave zero checks fail closed with exit 2 (USAGE_ERROR).
 // --json prints { ok, mods: [{ mod, ok, checks: [{ check, status, ms, findings, reason, fix_hint, output }] }] },
-// or { ok: false, error: { code, message, fix_hint } } on usage errors.
+// or { ok: false, error: { code, message, fix_hint } } on usage errors. Text output orders mods and checks by severity
+// (error, fail, pass, skipped) while keeping canonical order within each tier.
 // Every finding is { file, line, check, rule, value, message, fix }; `rule` is the number of a rule in
 // skills/mod-native-guide/references/builds-and-rules.md ("Rules that decide most reviews"), `sites` for its site table,
 // `themes` for deterministic theme lints, a TS code for types, or `validate` for an error `claude plugin validate` printed,
@@ -649,49 +650,64 @@ export const killed = (r) => {
 }
 const isFile = (p) => { try { return fs.statSync(p).isFile() } catch { return false } }
 
+function unwrapWindowsCmd(cmdPath, name, directRel, execPath) {
+  const dir = path.dirname(cmdPath)
+  if (directRel) {
+    const direct = path.join(dir, ...directRel)
+    if (isFile(direct)) return { cmd: execPath, prefix: [direct] }
+  }
+  const jsRe = new RegExp(`["']?(?:%~dp0|%dp0%)[\\\\/]?([^"'\\r\\n]+?(?:[\\\\/]${escRe(name)}|\\.(?:m?c?js)))["']?`, 'i')
+  const exeRe = /["']?(?:%~dp0|%dp0%)[\\/]?([^"'\r\n]+?\.exe)["']?/i
+  try {
+    const body = fs.readFileSync(cmdPath, 'utf8')
+    const mJs = body.match(jsRe)
+    if (mJs) {
+      const target = path.resolve(dir, mJs[1])
+      if (isFile(target)) return { cmd: execPath, prefix: [target] }
+    }
+    const mExe = body.match(exeRe)
+    if (mExe && path.basename(mExe[1]).toLowerCase() !== 'node.exe') {
+      const target = path.resolve(dir, mExe[1])
+      if (isFile(target)) return { cmd: target, prefix: [] }
+    }
+  } catch {}
+  return null
+}
+
 // Resolves a CLI binary without a shell on Windows by locating <name>.exe or unwrapping <name>.cmd to its Node.js entrypoint or target .exe.
-function resolveWindowsBin(name, directRel = null) {
-  if (process.platform !== 'win32') return { cmd: name, prefix: [] }
-  const dirs = (process.env.PATH ?? process.env.Path ?? '')
+export function resolveWindowsBin(name, directRel = null, { env = process.env, platform = process.platform, execPath = process.execPath } = {}) {
+  if (platform !== 'win32') return { cmd: name, prefix: [] }
+  if (/[\\/]/.test(name) || /\.(?:cmd|exe)$/i.test(name)) {
+    if (/\.cmd$/i.test(name)) return isFile(name) ? unwrapWindowsCmd(name, path.basename(name, path.extname(name)), directRel, execPath) : null
+    if (isFile(name)) return { cmd: name, prefix: [] }
+    if (isFile(`${name}.exe`)) return { cmd: `${name}.exe`, prefix: [] }
+    if (isFile(`${name}.cmd`)) return unwrapWindowsCmd(`${name}.cmd`, path.basename(name), directRel, execPath)
+    return null
+  }
+  const pathVal = env.PATH ?? env.Path ?? Object.entries(env).find(([k]) => k.toLowerCase() === 'path')?.[1] ?? ''
+  const dirs = pathVal
     .split(path.delimiter)
     .map((d) => d.trim().replace(/^"(.*)"$/, '$1'))
     .filter(Boolean)
-  const jsRe = new RegExp(`["']?(?:%~dp0|%dp0%)[\\\\/]?([^"'\\r\\n]+?(?:[\\\\/]${escRe(name)}|\\.(?:m?c?js)))["']?`, 'i')
-  const exeRe = /["']?(?:%~dp0|%dp0%)[\\/]?([^"'\r\n]+?\.exe)["']?/i
   for (const dir of dirs) {
     const exe = path.join(dir, `${name}.exe`)
     if (isFile(exe)) return { cmd: exe, prefix: [] }
     const cmd = path.join(dir, `${name}.cmd`)
     if (isFile(cmd)) {
-      if (directRel) {
-        const direct = path.join(dir, ...directRel)
-        if (isFile(direct)) return { cmd: process.execPath, prefix: [direct] }
-      }
-      try {
-        const body = fs.readFileSync(cmd, 'utf8')
-        const mJs = body.match(jsRe)
-        if (mJs) {
-          const target = path.resolve(dir, mJs[1])
-          if (isFile(target)) return { cmd: process.execPath, prefix: [target] }
-        }
-        const mExe = body.match(exeRe)
-        if (mExe && path.basename(mExe[1]).toLowerCase() !== 'node.exe') {
-          const target = path.resolve(dir, mExe[1])
-          if (isFile(target)) return { cmd: target, prefix: [] }
-        }
-      } catch {}
+      const unwrapped = unwrapWindowsCmd(cmd, name, directRel, execPath)
+      if (unwrapped) return unwrapped
     }
     const bare = path.join(dir, name)
     if (isFile(bare) && directRel) {
       const direct = path.join(dir, ...directRel)
-      if (isFile(direct)) return { cmd: process.execPath, prefix: [direct] }
+      if (isFile(direct)) return { cmd: execPath, prefix: [direct] }
     }
   }
   return null
 }
 
-const resolveTsc = () => resolveWindowsBin('tsc', ['node_modules', 'typescript', 'bin', 'tsc'])
-const resolveClaude = () => resolveWindowsBin('claude', ['node_modules', '@anthropic-ai', 'claude-code', 'cli.js'])
+const resolveTsc = (opts) => resolveWindowsBin('tsc', ['node_modules', 'typescript', 'bin', 'tsc'], opts)
+export const resolveClaude = (opts) => resolveWindowsBin('claude', ['node_modules', '@anthropic-ai', 'claude-code', 'cli.js'], opts)
 
 export function claudeCheck(sub, mod, timeout, runner = run, resolver = resolveClaude) {
   const resolved = resolver()
@@ -820,6 +836,25 @@ export function tscCheck(project, mod, timeout, runner = run, resolver = resolve
   return { status: own.length ? 'fail' : 'pass', findings: own }
 }
 
+const CHECK_SEVERITY = { error: 0, fail: 1, pass: 2, skipped: 3 }
+const checkRank = (status) => CHECK_SEVERITY[status] ?? 2
+const modRank = (m) => m.checks.reduce((best, c) => Math.min(best, checkRank(c.status)), 3)
+
+export function formatTextReport(report) {
+  const lines = []
+  const mods = [...report.mods].sort((a, b) => modRank(a) - modRank(b))
+  for (const m of mods) {
+    lines.push(`${m.mod}\t${m.ok ? 'ok' : 'FAIL'}`)
+    const checks = [...m.checks].sort((a, b) => checkRank(a.status) - checkRank(b.status))
+    for (const c of checks) {
+      lines.push(`  ${c.check}\t${c.status}${c.findings?.length ? ` (${c.findings.length})` : ''}${c.reason ? `\t${c.reason}` : ''}${c.fix_hint ? `\tfix: ${c.fix_hint}` : ''}\t${c.ms} ms`)
+      for (const f of c.findings ?? []) lines.push(`    ${f.file}:${f.line}\trule ${f.rule}\t${f.value}\t${f.message}\tfix: ${f.fix}`)
+      if (c.output) lines.push(c.output.replace(/^/gm, '    | '))
+    }
+  }
+  return lines.join('\n')
+}
+
 // ---- main -----------------------------------------------------------------------------------------------------
 function main(argv) {
   const jsonWanted = argv.includes('--json')
@@ -939,14 +974,7 @@ function main(argv) {
     }
   }
   if (opts.json) console.log(JSON.stringify(report, null, 1))
-  else for (const m of report.mods) {
-    console.log(`${m.mod}\t${m.ok ? 'ok' : 'FAIL'}`)
-    for (const c of m.checks) {
-      console.log(`  ${c.check}\t${c.status}${c.findings?.length ? ` (${c.findings.length})` : ''}${c.reason ? `\t${c.reason}` : ''}${c.fix_hint ? `\tfix: ${c.fix_hint}` : ''}\t${c.ms} ms`)
-      for (const f of c.findings ?? []) console.log(`    ${f.file}:${f.line}\trule ${f.rule}\t${f.value}\t${f.message}\tfix: ${f.fix}`)
-      if (c.output) console.log(c.output.replace(/^/gm, '    | '))
-    }
-  }
+  else console.log(formatTextReport(report))
   return report.mods.some((m) => m.checks.some((c) => c.status === 'error')) ? 2 : report.ok ? 0 : 1
 }
 

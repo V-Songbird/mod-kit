@@ -9,22 +9,24 @@
 import { settleRows, unanswered } from './answers.mjs'
 import { undrawnLeaves } from './leaves.mjs'
 
-let resolveDone
-window.__donePromise = new Promise((ok) => { resolveDone = ok })
-
-const q = new URLSearchParams(location.search)
-const frameNo = q.get('frame'), itemNo = q.get('item')
-const input = await (await fetch(frameNo !== null ? `/__input.json?frame=${frameNo}` : itemNo !== null ? `/__input.json?item=${itemNo}` : '/__input.json')).json()
-const user = input.settings
-const root = document.documentElement
-const mode = q.get('mode') ?? user?.mode ?? 'light'
-root.setAttribute('data-mode', mode)
-if (user?.contrast === 'more') root.setAttribute('data-cds-contrast', 'more')
-if (user?.locale) root.lang = user.locale
-// As the app does (CODE, 6.28899): data-cds-windows on a Windows user agent, and the desktop app's default interface
-// font "system" (the web's default is anthropic-sans, which ?font=anthropic gives).
-if (/windows/i.test(navigator.userAgent)) root.setAttribute('data-cds-windows', '')
-if ((q.get('font') ?? (user && user.font !== 'system' ? 'anthropic' : 'system')) === 'system') { root.setAttribute('data-font', 'system'); root.setAttribute('data-system-font', '') }
+const IS_BROWSER = typeof window !== 'undefined' && typeof document !== 'undefined'
+let resolveDone, q = null, frameNo = null, itemNo = null, input = null, user = null, root = null, mode = 'light'
+if (IS_BROWSER) {
+  window.__donePromise = new Promise((ok) => { resolveDone = ok })
+  q = new URLSearchParams(location.search)
+  frameNo = q.get('frame'); itemNo = q.get('item')
+  input = await (await fetch(frameNo !== null ? `/__input.json?frame=${frameNo}` : itemNo !== null ? `/__input.json?item=${itemNo}` : '/__input.json')).json()
+  user = input.settings
+  root = document.documentElement
+  mode = q.get('mode') ?? user?.mode ?? 'light'
+  root.setAttribute('data-mode', mode)
+  if (user?.contrast === 'more') root.setAttribute('data-cds-contrast', 'more')
+  if (user?.locale) root.lang = user.locale
+  // As the app does (CODE, 6.28899): data-cds-windows on a Windows user agent, and the desktop app's default interface
+  // font "system" (the web's default is anthropic-sans, which ?font=anthropic gives).
+  if (/windows/i.test(navigator.userAgent)) root.setAttribute('data-cds-windows', '')
+  if ((q.get('font') ?? (user && user.font !== 'system' ? 'anthropic' : 'system')) === 'system') { root.setAttribute('data-font', 'system'); root.setAttribute('data-system-font', '') }
+}
 
 const B = (props, ...children) => ({ type: 'Box', props, children })
 const T = (props, ...children) => ({ type: 'Text', props, children })
@@ -37,20 +39,21 @@ const sample = B({ flexDirection: 'column', gap: 'sm' },
   { type: 'Input', props: { key: 'i', placeholder: 'Filter', value: '', submitLabel: 'Apply' }, ...press },
   B({ borderStyle: 'round', paddingX: 1, flexDirection: 'column', gap: 'xs' }, T({}, 'Usage'), B({ width: '100%', height: 0.3, borderStyle: 'round', borderColor: 'rate_limit_empty', padding: 0, overflow: 'hidden' }, B({ width: '60%', height: '100%', backgroundColor: 'rate_limit_fill' }))))
 
-const report = {
+const report = IS_BROWSER ? {
   mode, site: input.site,
   tree: input.site === 'theme' && !input.tree ? 'theme-specimen' : input.tree ? 'input' : 'sample',
   theme: input.theme ? 'input' : user?.palette ? 'user palette' : 'none',
   steps: [], diagnostics: [],
   ...(input.live && { live: input.live }),
-}
+} : null
 const cs = (el) => getComputedStyle(el)
 const box = (el) => { const b = el.getBoundingClientRect(); return { x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10 } }
 
 // Converts any computed CSS color (rgb, rgba, color(srgb ...), etc.) to [r, g, b, alpha 0..1] via a 1x1 canvas.
-const colorCanvas = new OffscreenCanvas(1, 1), colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true })
+let colorCtx = null
 function rgbaOf(cssColor) {
   if (!cssColor || cssColor === 'transparent' || cssColor === 'rgba(0, 0, 0, 0)') return [0, 0, 0, 0]
+  colorCtx ??= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
   colorCtx.clearRect(0, 0, 1, 1)
   colorCtx.fillStyle = cssColor
   colorCtx.fillRect(0, 0, 1, 1)
@@ -445,6 +448,7 @@ let hostRef = null, regionRef = null, liftsRef = false, leavesRef = [], paneHead
 const rowHosts = [], rowBoxes = []
 const baseDiags = []
 
+if (IS_BROWSER) {
 try {
   const info = await (await fetch('/__preview-names.json')).json()
   const N = Object.fromEntries(Object.entries(info.names).map(([k, v]) => [k, v.value]))
@@ -905,3 +909,6 @@ window.__report = report
 await fetch(`/__save?name=${saveName()}`, { method: 'POST', body: JSON.stringify(report, null, 1) })
 window.__done = true
 resolveDone(report.failed ?? 'ok')
+}
+
+export { withWireHandles, collectDegraded, checkWireTree, wireVerdict, treeToDraw, literalColor, linkInk, styleInk, hasInk, engineRef, loadStylesheets }

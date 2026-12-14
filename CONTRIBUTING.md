@@ -45,7 +45,7 @@ tests/                  # node:test suite for the commit gates, preview, probe, 
 CONTRIBUTING.md         # this file
 SECURITY.md             # how to report a vulnerability
 LICENSE                 # MIT
-assets/                 # README banners, plugin icon, edition badge, UI diagrams, mod showcase and preview renders
+assets/                 # README banners, plugin icon, edition badge, before/after comparison and preview renders
 docs/
 └── knowledge/          # how-it-works.md, examples.md, install.md, limits.md and benchmarks.md
 README.md               # the front page: what Mod Kit does, install, limits and the evidence
@@ -65,9 +65,7 @@ The README is the front page. The pages under `docs/knowledge/` hold the detail 
 
 **The preview never ships the app.** It reads the user's installed Claude Desktop on every run, into a cache outside any Git work tree. No file from that cache goes into this repository, a test fixture or an issue. Its settings reader keeps a fixed list of keys, and its server answers only `127.0.0.1`. Test fixtures are written by hand.
 
-**Published figures follow one rule.** Each result names its host, model, date and sample size. Losses and limits stay, a host with no results shows `Not measured`, and a result from one host never stands for another.
-
-A figure about Mod Kit names its host, model, date and sample size. The skill's values about the app are not such figures.
+**Published figures follow one rule.** Every result about Mod Kit names its host, model, date and sample size. Losses and limits stay, a host with no results shows `Not measured`, and a result from one host never stands for another. The skill's values about Claude Desktop and the terminal are build measurements, not benchmark figures.
 
 ---
 
@@ -84,7 +82,7 @@ A pull request that changes behavior without updating its tests is not merged.
 
 Some preview tests start a headless Edge, Chrome or Chromium on a page of their own, and skip when none is installed. The shader playback tests also use the Claude Desktop app and the `claude` CLI installed on your computer, and skip when either is missing; a Desktop build the preview cannot read fails them.
 
-CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It checks that `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` parse and name the same version, installs Claude Code 2.1.346 and runs `claude plugin validate --profile directory .`, runs the README nav check, installs TypeScript for the `mod-check` types tests and runs `node --test tests/*.test.js`. Its `private-details` job scans each pull request for private details. The `test` job passes only when both succeed.
+CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It checks that `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` parse, agree on `version` (including `plugins[0].version`) and point `icon` at an existing file inside the repository, installs Claude Code 2.1.346 and runs `claude plugin validate --profile directory .`, runs the README nav check, installs TypeScript 6.0.2 for the `mod-check` types tests and runs `node --test tests/*.test.js`. Its `private-details` job scans every push to `main` and every pull request for private details. The `test` job passes only when both succeed.
 
 Validate the package for Claude Code with `claude plugin validate --profile directory .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`references/verification-and-probe.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line.
 
@@ -98,7 +96,7 @@ Run this once after cloning:
 git config core.hooksPath scripts/git-hooks
 ```
 
-This enables a `pre-commit` hook that runs `node --test tests/*.test.js` and blocks the commit on failure. It also blocks a commit that stages a Markdown file while the root `README.md` lacks its navigation line, or while a link to a heading anchor in any tracked Markdown file no longer resolves.
+This enables a `pre-commit` hook that runs `node --test tests/*.test.js` and blocks the commit on failure. Whenever a commit stages a Markdown file or deletes any tracked file, it also checks the Git index and blocks the commit if the root `README.md` lacks its navigation line or if any heading anchor, relative file/directory link or relative asset path in any tracked Markdown file no longer resolves.
 
 Keep credentials and personal session data out of commits.
 

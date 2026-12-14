@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "Mod Kit's published results: the same mod requests built with and without Mod Kit on Claude Code 2.1.341 with Opus 5.5 (2026-12-09 to 2026-12-11, latest on Mod Kit 0.7.0), what they showed and what they lost; read before publishing a figure about Mod Kit."
+summary: "Mod Kit's published results: the same mod requests built with and without Mod Kit on Claude Code 2.1.341 with Opus 5.5 (2026-12-09 to 2026-12-11; latest measured run on Mod Kit 0.7.0, not re-run for 0.8.0), what they showed and what they lost; read before publishing a figure about Mod Kit."
 related_files:
   - README.md
   - skills/mod-native-guide/SKILL.md
@@ -26,6 +26,8 @@ Every result here comes from one host and one model: Claude Code 2.1.341 with Op
 
 ## Results
 
+*The latest controlled benchmark ran on Mod Kit 0.7.0 (2026-12-11). Mod Kit 0.8.0 (check, preview and documentation hardening) has not been re-measured yet.*
+
 ### Mod Kit 0.7.0 (2026-12-11): six requests, 18 sessions with Mod Kit
 
 Mod Kit 0.7.0 built each of the six requests 3 times. The sessions without Mod Kit are the 3 per request from 2026-12-10, on the same Claude Code and model. One new session per request without Mod Kit checked that they still hold: 5 of 6 cost within a quarter of the earlier range, and the theme cost more ($1.20 against $0.72 to $0.85). Every mod, old and new, was drawn again by the current preview and scored blind in one set. Claude Code updated itself to 2.1.346 after the sessions and before most pictures; 10 mods drawn under both versions gave the same pictures, apart from a clock one pane prints.
@@ -43,7 +45,7 @@ Mod Kit 0.7.0 built each of the six requests 3 times. The sessions without Mod K
 | Total cost, footer chip and reply line (6 sessions) | $12.19 | $7.85 (−36%) |
 | Chips the preview can draw | 1 of 4 | 3 of 3 |
 
-The three likely defects were an orange count on three bands. The "without" column holds the new sessions as well as the earlier ones (all 24 in the first row), except the cost rows, which compare 3 sessions with 3. Look was compared for the band, panes and theme only; the footer chip and reply line still have no look result (see [Losses](#losses)). Only the band gap shows in both the scores and the defect checklist: the checklist found no likely defect in any pane or theme, with or without Mod Kit, so those gaps rest on the scores alone.
+The three likely defects were an orange count on three bands. **Why the denominators are 24 vs. 18 and 16 vs. 12:** Mod Kit 0.7.0 ran 3 sessions per request across all 6 requests (18 total; 12 across the 4 scored visual surfaces: band, two panes and theme). The "Without Mod Kit" column pools the 3 baseline sessions per request from 2026-12-10 with 1 fresh drift-check session per request from 2026-12-11 (4 × 6 = 24 sessions; 4 × 4 = 16 scored mods). Cost rows compare 3 sessions against 3. Look was compared for the band, panes and theme only; the footer chip and reply line still have no look result (see [Losses](#losses)). Only the band gap shows in both the scores and the defect checklist: the checklist found no likely defect in any pane or theme, with or without Mod Kit, so those gaps rest on the scores alone.
 
 <details>
 <summary>Earlier benchmark runs (2026-12-09 to 2026-12-10)</summary>

@@ -321,3 +321,84 @@ test("every child process invocation in mod-drift.mjs passes closed stdin stdio"
     assert.match(line, /stdio:\s*(?:'ignore'|"ignore"|\[\s*['"]ignore['"])/, `missing closed stdin stdio: ${line.trim()}`);
   }
 });
+
+test("every child process invocation in mod-drift.mjs passes a timeout option", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "scripts", "mod-drift.mjs"), "utf8");
+  const childCalls = src.split(/\r?\n/).filter((l) => /\b(spawnSync|execFileSync|spawn|execFile)\s*\(/.test(l));
+  assert.ok(childCalls.length >= 5, `expected >=5 child calls, found ${childCalls.length}`);
+  for (const line of childCalls) {
+    assert.match(line, /\btimeout\b/, `missing timeout option: ${line.trim()}`);
+  }
+});
+
+test("docsOf aborts hanging fetches via AbortSignal.timeout and labels them fetch-timeout", async () => {
+  const hanging = (_url, opts) =>
+    new Promise((_resolve, reject) => {
+      assert.ok(opts?.signal, "fetcher must receive an AbortSignal");
+      const socketHold = setTimeout(() => {}, 5000);
+      opts.signal.addEventListener("abort", () => {
+        clearTimeout(socketHold);
+        reject(opts.signal.reason ?? Object.assign(new Error("aborted"), { name: "TimeoutError" }));
+      });
+    });
+  const t0 = performance.now();
+  const docs = await drift.docsOf(hanging, { timeoutMs: 30, concurrency: 4 });
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 1000, `expected fast timeout, took ${elapsed} ms`);
+  for (const p of drift.DOC_PAGES) {
+    assert.equal(docs[p], "fetch-timeout");
+  }
+  const snap = { ...base(), docs };
+  const r = drift.compare(base(), snap);
+  assert.equal(r.code, 3);
+  assert.equal(r.findings.length, 0);
+  assert.equal(r.sourceMissing.length, drift.DOC_PAGES.length);
+  const carried = drift.nextLatest(base(), snap);
+  assert.deepEqual(carried.docs, base().docs);
+});
+
+test("nextLatest preserves previous docs when an offline or --no-docs snapshot omits docs", () => {
+  const old = base();
+  const offlineSnap = base();
+  delete offlineSnap.docs;
+  const carried = drift.nextLatest(old, offlineSnap);
+  assert.deepEqual(carried.docs, old.docs);
+});
+
+test("resolvePreviewTools falls back to local disk outside git, but fails closed when --mod-kit-ref is explicit", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mod-drift-offline-"));
+  const cache = path.join(dir, "cache");
+  const fakeRoot = path.join(dir, "plugin-root");
+  try {
+    const previewDir = path.join(fakeRoot, "scripts", "desktop-preview");
+    fs.mkdirSync(previewDir, { recursive: true });
+    fs.writeFileSync(path.join(previewDir, "asar.mjs"), "export const extractAsar = () => {}\n");
+    fs.writeFileSync(path.join(previewDir, "locate.mjs"), "export const locate = () => ({})\n");
+
+    const local = drift.resolvePreviewTools(null, { root: fakeRoot, cache });
+    assert.equal(local.source, "local");
+    assert.match(local.ref, /^local-[0-9a-f]{12}$/);
+    assert.equal(local.asarPath, path.join(previewDir, "asar.mjs"));
+    assert.equal(local.locatePath, path.join(previewDir, "locate.mjs"));
+
+    assert.throws(() => drift.resolvePreviewTools("HEAD", { root: fakeRoot, cache }));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI validates --timeout-ms and accepts --offline in --help", () => {
+  const SCRIPT = path.join(__dirname, "..", "scripts", "mod-drift.mjs");
+  const runCli = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+
+  const help = runCli(["--help"]);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--offline/);
+  assert.match(help.stdout, /--timeout-ms/);
+
+  for (const bad of ["0", "-10", "NaN", "abc"]) {
+    const r = runCli(["snapshot", "--timeout-ms", bad]);
+    assert.equal(r.status, 2, bad);
+    assert.match(r.stderr, /--timeout-ms/);
+  }
+});

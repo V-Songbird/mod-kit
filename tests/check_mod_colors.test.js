@@ -195,3 +195,47 @@ test("CLI parseArgs: --help exits 0, unknown flag, missing mod dir and missing -
   assert.match(missingEx.stderr, /--exceptions/);
   assert.doesNotMatch(missingEx.stderr, /\n\s+at /);
 });
+
+test("OBJ[dyn].prop resolves only the named property without false positives on sibling fields", () => {
+  const mod = path.join(tempDir("mod-colors-dynprop-"), "dynprop-mod");
+  fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mod, "hooks", "register.tsx"),
+    [
+      "const MARK: Record<string, { glyph: string; label: string; color: string }> = {",
+      "  running: { glyph: '●', label: 'Running', color: 'success' },",
+      "  idle: { glyph: '○', label: 'Idle', color: 'subtle' },",
+      "} as const",
+      "const NESTED = {",
+      "  dark: { ok: { title: 'Clean', fg: 'success' }, bad: { title: 'Warn', fg: 'crimsonKey' } },",
+      "}",
+      "const ENTRY = { glyph: '!', color: 'warning' }",
+      "const BY_KIND = { a: ENTRY }",
+      "export const view = (status: string, mode: string, state: string, kind: string) => [",
+      "  <Text color={MARK[status].color} borderColor={MARK[status]?.['color']} />,",
+      "  <Text color={BY_KIND[kind].color} />,",
+      "  <Text backgroundColor={NESTED[mode][state].fg} />,",
+      "]",
+    ].join("\n") + "\n"
+  );
+  const r = run([mod]);
+  assert.equal(r.status, 1, JSON.stringify(r.report));
+  const got = r.report.findings.map((f) => `${f.rule}:${f.value}`);
+  assert.deepEqual(got, ["unknown-theme-key:crimsonKey"]);
+});
+
+test("in-process checkModColors export matches CLI and normalizes backslash and ./ paths in flat exceptions", () => {
+  const { checkModColors } = require(SCRIPT);
+  const file = path.join(tempDir("mod-colors-norm-"), "allow.json");
+  const entry = (filePath, value) => ({ file: filePath, value, reason: "Svg icon fill", by: "fixture owner", approved: "2026-11-03" });
+  fs.writeFileSync(
+    file,
+    JSON.stringify([
+      entry(".\\pass-mod\\hooks\\register.tsx", "#184f95"),
+      entry("./hooks/register.tsx", "#6da7ec"),
+    ])
+  );
+  const res = checkModColors({ mods: [path.join(FIX, "pass-mod")], types: TYPES, exceptionsFile: file });
+  assert.equal(res.exitCode, 0, JSON.stringify(res.findings));
+  assert.equal(res.findings.length, 0);
+});

@@ -7,6 +7,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
 const PROBE = path.join(__dirname, "..", "scripts", "probe");
@@ -384,6 +385,44 @@ describe("reader", () => {
     assert.strictEqual(lines.length, 201);
     assert.match(lines[200], /stopped after 200 \.json files/);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("CLI uses parseArgs (--help/-h, short flags, extra positionals, --shapes scope) and writes errors to stderr", () => {
+    const readScript = path.join(PROBE, "read.mjs");
+    const runCli = (args) => spawnSync(process.execPath, [readScript, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const dir = fresh();
+    try {
+      const file = path.join(dir, "plain.json");
+      fs.writeFileSync(file, JSON.stringify({ a: 1 }));
+
+      for (const flag of ["--help", "-h"]) {
+        const help = runCli([flag]);
+        assert.strictEqual(help.status, 0);
+        assert.match(help.stdout, /read\.mjs summary/);
+        assert.strictEqual(help.stderr, "");
+      }
+
+      const ok = runCli(["dump", file, "--shapes"]);
+      assert.strictEqual(ok.status, 0);
+      assert.deepStrictEqual(JSON.parse(ok.stdout), { a: "number" });
+      assert.strictEqual(ok.stderr, "");
+
+      for (const [args, wantCode, wantErr] of [
+        [["--bogus", file], 2, /unknown flag --bogus/],
+        [["-x", file], 2, /unknown flag -x/],
+        [["summary", file, "extra.json"], 2, /unexpected argument extra\.json/],
+        [["summary", file, "--shapes"], 2, /--shapes only applies to dump/],
+        [["summary", file], 1, /no probe record/],
+        [[path.join(dir, "missing.json")], 1, /cannot read/],
+      ]) {
+        const r = runCli(args);
+        assert.strictEqual(r.status, wantCode, args.join(" "));
+        assert.strictEqual(r.stdout, "", `expected empty stdout for ${args.join(" ")}`);
+        assert.match(r.stderr, wantErr, args.join(" "));
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

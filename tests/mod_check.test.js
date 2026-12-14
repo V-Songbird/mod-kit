@@ -203,20 +203,49 @@ test("--allow that is not a JSON array is a usage error, not a crash", () => {
   assert.match(r.stderr, /--allow takes a JSON array/);
 });
 
-// A run cut off by --timeout says so, rather than reading the missing output as a clean mod with broken engine types.
-for (const [name, args, opts] of [
-  ["types", ["--only", "types", path.join(FIX, "types-pass")], { skip: !HAS_TSC && "tsc is not on PATH" }],
-  ["colors", ["--only", "colors", "--types", path.join(COLORS, "types.d.ts"), "--exceptions", path.join(COLORS, "exceptions.json"), path.join(COLORS, "fail-mod")], {}],
-]) {
-  test(`a ${name} run cut off by --timeout reports a timeout, exit 2`, opts, () => {
-    const r = check(["--timeout", "0.001", ...args]);
-    assert.equal(r.status, 2, r.stderr || JSON.stringify(r.report));
-    const c = r.report.mods[0].checks[0];
+// A subprocess run cut off by --timeout says so, rather than reading the missing output as a clean mod or finding.
+test("a types run cut off by --timeout reports a timeout, exit 2", { skip: !HAS_TSC && "tsc is not on PATH" }, () => {
+  const r = check(["--timeout", "0.001", "--only", "types", path.join(FIX, "types-pass")]);
+  assert.equal(r.status, 2, r.stderr || JSON.stringify(r.report));
+  const c = r.report.mods[0].checks[0];
+  assert.equal(c.status, "error", JSON.stringify(c));
+  assert.match(c.reason, /timed out/);
+  assert.match(c.fix_hint, /Raise --timeout/);
+});
+
+test("a claude run cut off by --timeout reports a timeout, exit 2", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-timeout-"));
+  const env = { ...process.env, MOD_KIT_BUNDLED_SKILLS: NO_BUNDLED };
+  for (const k of Object.keys(env)) if (k.toLowerCase() === "path") delete env[k];
+  const binDir = path.join(root, "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  env[process.platform === "win32" ? "Path" : "PATH"] = binDir;
+  try {
+    const slowJs = path.join(binDir, "slow-claude.js");
+    fs.writeFileSync(slowJs, "setTimeout(() => {}, 5000);\n");
+    if (process.platform === "win32") {
+      fs.writeFileSync(
+        path.join(binDir, "claude.cmd"),
+        `@ECHO off\r\n"${process.execPath}" "%~dp0\\slow-claude.js" %*\r\n`
+      );
+    } else {
+      fs.writeFileSync(path.join(binDir, "claude"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(slowJs)} "$@"\n`, { mode: 0o755 });
+    }
+    const r = spawnSync(process.execPath, [SCRIPT, "--json", "--timeout", "0.05", "--only", "validate", path.join(FIX, "look-pass")], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env,
+    });
+    const report = JSON.parse(r.stdout);
+    assert.equal(r.status, 2, JSON.stringify(report));
+    const c = report.mods[0].checks[0];
     assert.equal(c.status, "error", JSON.stringify(c));
     assert.match(c.reason, /timed out/);
     assert.match(c.fix_hint, /Raise --timeout/);
-  });
-}
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 for (const [name, want, status] of [
   ["types-pass", 0, "pass"],
@@ -504,4 +533,127 @@ test("claudeCheck resolves claude shell-free (handles spaces and & in folder pat
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("--allow normalizes path separators, prefixes and ./, rejects loose suffix matches, and flags stale entries", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-allow-"));
+  const entry = (file, value) => ({ file, value, reason: "fixture", by: "owner", approved: "2026-12-14" });
+  try {
+    // Backslashes, leading ./, and repo-prefixed mod paths all normalize cleanly; unrelated mod entries are ignored.
+    for (const filePath of [
+      "./hooks/register.tsx",
+      "hooks\\register.tsx",
+      "look-gap-fail/hooks/register.tsx",
+      "mods\\look-gap-fail\\hooks\\register.tsx",
+    ]) {
+      const allow = path.join(dir, "ok.json");
+      fs.writeFileSync(
+        allow,
+        JSON.stringify([
+          entry(filePath, 'gap key="actions"'),
+          entry("other-mod/hooks/register.tsx", "unused-in-other-mod"),
+        ])
+      );
+      const r = look("look-gap-fail", ["--allow", allow]);
+      assert.equal(r.status, 0, `${filePath}: ${JSON.stringify(r.report)}`);
+    }
+
+    // Partial filename suffix must NOT match hooks/register.tsx.
+    const loose = path.join(dir, "loose.json");
+    fs.writeFileSync(loose, JSON.stringify([entry("register.tsx", 'gap key="actions"')]));
+    assert.equal(look("look-gap-fail", ["--allow", loose]).status, 1);
+
+    // Unused entries targeting this mod are flagged as stale-allow (exit 1).
+    const stale = path.join(dir, "stale.json");
+    fs.writeFileSync(
+      stale,
+      JSON.stringify([
+        entry("look-pass/hooks/register.tsx", "OLD_VALUE"),
+        entry("./hooks\\register.tsx", "OTHER_OLD"),
+        entry("unrelated-mod/hooks/register.tsx", "NOT_THIS_MOD"),
+      ])
+    );
+    const rStale = look("look-pass", ["--allow", stale]);
+    assert.equal(rStale.status, 1, JSON.stringify(rStale.report));
+    assert.deepEqual(values(rStale), [
+      "stale-allow:allow:OLD_VALUE",
+      "stale-allow:allow:OTHER_OLD",
+    ]);
+
+    // Multi-mod run: unscoped entry used by mod A is not flagged on mod B, while unused unscoped entry is flagged once.
+    const multi = path.join(dir, "multi.json");
+    fs.writeFileSync(
+      multi,
+      JSON.stringify([
+        entry("hooks/register.tsx", 'gap key="actions"'),
+        entry("hooks/register.tsx", "NEVER_USED"),
+      ])
+    );
+    const rMulti = check(["--only", "look", "--allow", multi, path.join(FIX, "look-gap-fail"), path.join(FIX, "look-pass")]);
+    assert.equal(rMulti.status, 1, JSON.stringify(rMulti.report));
+    const allFindings = rMulti.report.mods.flatMap((m) => m.checks[0].findings);
+    assert.deepEqual(
+      allFindings.map((f) => `${f.message.split(":")[0]}:${f.value}`),
+      ["stale-allow:NEVER_USED"]
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("signal kills and null-status exits map to error (exit 2) rather than fail (exit 1)", async () => {
+  const { pathToFileURL } = require("node:url");
+  const modCheck = await import(pathToFileURL(SCRIPT).href);
+  const fakeResolver = () => ({ cmd: "fake", prefix: [] });
+
+  const cSig = modCheck.claudeCheck(
+    "validate",
+    path.join(FIX, "look-pass"),
+    5000,
+    () => ({ status: null, signal: "SIGKILL", out: "partial output", error: undefined }),
+    fakeResolver
+  );
+  assert.equal(cSig.status, "error");
+  assert.match(cSig.reason, /killed by signal SIGKILL/);
+  assert.ok(cSig.fix_hint);
+
+  const tSig = modCheck.tscCheck(
+    path.join(FIX, "types-pass"),
+    path.join(FIX, "types-pass"),
+    5000,
+    () => ({ status: null, signal: "SIGTERM", out: "hooks/register.ts(1,1): error TS2322: partial", error: undefined }),
+    fakeResolver
+  );
+  assert.equal(tSig.status, "error");
+  assert.match(tSig.reason, /killed by signal SIGTERM/);
+
+  const cNull = modCheck.claudeCheck(
+    "test",
+    path.join(FIX, "look-pass"),
+    5000,
+    () => ({ status: null, signal: null, out: "", error: undefined }),
+    fakeResolver
+  );
+  assert.equal(cNull.status, "error");
+  assert.match(cNull.reason, /without a status code/);
+
+  // Timeout still takes precedence when both ETIMEDOUT and SIGTERM are present.
+  const cTimeout = modCheck.claudeCheck(
+    "validate",
+    path.join(FIX, "look-pass"),
+    2000,
+    () => ({ status: null, signal: "SIGTERM", out: "", error: Object.assign(new Error("etimedout"), { code: "ETIMEDOUT" }) }),
+    fakeResolver
+  );
+  assert.equal(cTimeout.status, "error");
+  assert.match(cTimeout.reason, /timed out after 2 s/);
+});
+
+test("colors check runs in-process without spawning child node processes", () => {
+  const src = fs.readFileSync(SCRIPT, "utf8");
+  assert.match(src, /import\s+colorChecker\s+from\s+['"]\.\/check-mod-colors\.js['"]/);
+  assert.doesNotMatch(src, /check-mod-colors\.js['"],\s*\.\.\./);
+  const r = check(["--only", "colors", "--types", path.join(COLORS, "types.d.ts"), "--exceptions", path.join(COLORS, "exceptions.json"), path.join(COLORS, "pass-mod")]);
+  assert.equal(r.status, 0, JSON.stringify(r.report));
+  assert.equal(r.report.mods[0].checks[0].status, "pass");
 });

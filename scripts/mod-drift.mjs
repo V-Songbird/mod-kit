@@ -3,10 +3,11 @@
 // references were measured on, so a person or an agent knows which reference lines may be stale.
 //
 //   node scripts/mod-drift.mjs snapshot [--out <file>] [--asar <ion-dist.asar>] [--desktop-version <v>]
-//                                       [--engine-version <v>] [--dts <claude-code.d.ts>] [--no-docs] [--mod-kit-ref <ref>]
+//                                       [--engine-version <v>] [--dts <claude-code.d.ts>] [--no-docs] [--offline]
+//                                       [--timeout-ms <ms>] [--mod-kit-ref <ref>]
 //   node scripts/mod-drift.mjs from-tsv <cds-colors.tsv> --desktop-version <v> [--dts <file>] [--out <file>]
 //   node scripts/mod-drift.mjs compare <old.json> <new.json> [--json]
-//   node scripts/mod-drift.mjs run [--baseline <file>] [--state <dir>]   (gate, then snapshot and compare)
+//   node scripts/mod-drift.mjs run [--baseline <file>] [--state <dir>] [--no-docs] [--offline] [--timeout-ms <ms>]
 //   node scripts/mod-drift.mjs stale <report.json> [--refs <skill folder>]   (the reference lines each finding touches)
 //
 // Exit codes: 0 no change (or --help), 1 changes found, 2 usage or unreadable CLI inputs, 3 a source is missing and nothing else changed.
@@ -25,6 +26,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const MOD_KIT_ROOT = process.env.MOD_KIT_ROOT ?? path.resolve(here, '..')
 const STATE = path.join(MOD_KIT_ROOT, '.private', 'mod-drift')
 export const DOC_PAGES = ['overview', 'create', 'interface', 'api', 'events', 'reference', 'test', 'troubleshoot', 'gallery']
+export const DEFAULT_TIMEOUT_MS = 30_000
+export const DEFAULT_FETCH_TIMEOUT_MS = 10_000
 const DOC_BASE = 'https://code.claude.com/docs/en/plugins/mods/'
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex')
 const sortObj = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
@@ -33,6 +36,13 @@ const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, 
 const isDocHash = (h) => /^[0-9a-f]{16}$/.test(h ?? '')
 
 export class UsageError extends Error {}
+
+function resolveTimeoutMs(raw, fallback) {
+  if (raw === undefined || raw === null) return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n) || !(n > 0)) throw new UsageError('--timeout-ms takes milliseconds > 0')
+  return Math.round(n)
+}
 
 function dtsHash(dtsPath) {
   const buf = fs.readFileSync(dtsPath)
@@ -48,7 +58,8 @@ export function findDesktop(args) {
     return { asar: args.asar, version: args['desktop-version'] ?? 'unknown' }
   }
   if (process.platform !== 'win32') throw new Error('only the Windows Store install is found on its own; pass --asar and --desktop-version')
-  const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const timeout = resolveTimeoutMs(args['timeout-ms'], DEFAULT_TIMEOUT_MS)
+  const out = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name Claude | Select-Object -First 1 | ForEach-Object { $_.Version + "|" + $_.InstallLocation })'], { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const [version, loc] = out.split('|')
   const asar = loc && path.join(loc, 'app', 'resources', 'ion-dist.asar')
   if (!asar || !fs.existsSync(asar)) throw new Error('no Claude Desktop Store install found; pass --asar')
@@ -175,55 +186,87 @@ export function apiOf(dtsFile, ts) {
   return { events, calls: calls.sort(), components: components.sort(), types: [...exp.keys()].sort() }
 }
 
-function loadTs() {
+function loadTs(timeoutMs = DEFAULT_TIMEOUT_MS) {
   const req = createRequire(import.meta.url)
   try { return req('typescript') } catch {}
-  const root = process.env.TYPESCRIPT_DIR ?? spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] }).stdout?.trim()
+  const root = process.env.TYPESCRIPT_DIR ?? spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] }).stdout?.trim()
   try { return req(path.join(root, 'typescript')) } catch { return null }
 }
 
 /** The nine mods pages as Markdown, normalized: line endings and trailing spaces only. */
-export async function docsOf(fetcher = fetch) {
-  const out = {}
-  for (const p of DOC_PAGES) {
-    try {
-      const r = await fetcher(`${DOC_BASE}${p}.md`)
-      out[p] = r.ok ? sha((await r.text()).replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim()).slice(0, 16) : `http-${r.status}`
-    } catch { out[p] = 'fetch-failed' }
+export async function docsOf(fetcher = fetch, { timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, concurrency = 4 } = {}) {
+  const results = new Array(DOC_PAGES.length)
+  let nextIdx = 0
+  const worker = async () => {
+    while (nextIdx < DOC_PAGES.length) {
+      const idx = nextIdx++
+      const p = DOC_PAGES[idx]
+      try {
+        const signal = AbortSignal.timeout(timeoutMs)
+        const r = await fetcher(`${DOC_BASE}${p}.md`, { signal })
+        results[idx] = [p, r.ok ? sha((await r.text()).replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim()).slice(0, 16) : `http-${r.status}`]
+      } catch (err) {
+        const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError'
+        results[idx] = [p, timedOut ? 'fetch-timeout' : 'fetch-failed']
+      }
+    }
   }
-  return out
+  const workers = Array.from({ length: Math.min(Math.max(1, concurrency), DOC_PAGES.length) }, worker)
+  await Promise.all(workers)
+  return Object.fromEntries(results)
 }
 
 /** Refuses a folder inside a Git work tree, so nothing extracted can be committed by accident. */
-function assertOutsideGit(dir) {
+function assertOutsideGit(dir, timeoutMs = DEFAULT_TIMEOUT_MS) {
   let probe = path.resolve(dir)
   while (!fs.existsSync(probe)) probe = path.dirname(probe)
-  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] })
   if (r.status === 0) throw new Error(`cache ${dir} is inside the Git work tree ${r.stdout.trim()}`)
 }
 
-/** Extracts the asar into this tool's own cache and runs the committed locate.mjs of mod-kit on it. */
-async function desktopOf({ asar, version }, modKitRef) {
-  const ref = execFileSync('git', ['-C', MOD_KIT_ROOT, 'rev-parse', modKitRef], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-  const cache = path.join(os.tmpdir(), 'mod-drift-cache')
-  assertOutsideGit(cache)
-  const tools = path.join(cache, 'tools', ref)
-  fs.mkdirSync(tools, { recursive: true })
-  for (const f of ['asar.mjs', 'locate.mjs']) {
-    const t = path.join(tools, f)
-    if (!fs.existsSync(t)) fs.writeFileSync(t, execFileSync('git', ['-C', MOD_KIT_ROOT, 'show', `${ref}:scripts/desktop-preview/${f}`], { stdio: ['ignore', 'pipe', 'pipe'] }))
+/** Resolves asar.mjs and locate.mjs from a git ref, falling back to local disk when offline/outside git (unless a ref was pinned). */
+export function resolvePreviewTools(modKitRef = null, { root = MOD_KIT_ROOT, cache = path.join(os.tmpdir(), 'mod-drift-cache'), timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  assertOutsideGit(cache, timeoutMs)
+  const loadFromGit = (gitRef) => {
+    const ref = execFileSync('git', ['-C', root, 'rev-parse', gitRef], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    const tools = path.join(cache, 'tools', ref)
+    fs.mkdirSync(tools, { recursive: true })
+    for (const f of ['asar.mjs', 'locate.mjs']) {
+      const t = path.join(tools, f)
+      if (!fs.existsSync(t)) fs.writeFileSync(t, execFileSync('git', ['-C', root, 'show', `${ref}:scripts/desktop-preview/${f}`], { timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] }))
+    }
+    return { ref, asarPath: path.join(tools, 'asar.mjs'), locatePath: path.join(tools, 'locate.mjs'), source: 'git' }
   }
+  if (modKitRef != null) return loadFromGit(modKitRef)
+  try {
+    return loadFromGit('HEAD')
+  } catch {
+    const localDir = path.join(root, 'scripts', 'desktop-preview')
+    const asarPath = path.join(localDir, 'asar.mjs')
+    const locatePath = path.join(localDir, 'locate.mjs')
+    if (!fs.existsSync(asarPath) || !fs.existsSync(locatePath)) {
+      throw new Error(`cannot load preview tools from git or local disk under ${localDir}`)
+    }
+    const ref = `local-${sha(Buffer.concat([fs.readFileSync(asarPath), fs.readFileSync(locatePath)])).slice(0, 12)}`
+    return { ref, asarPath, locatePath, source: 'local' }
+  }
+}
+
+/** Extracts the asar into this tool's own cache and runs mod-kit's locate.mjs on it. */
+async function desktopOf({ asar, version }, modKitRef, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const cache = path.join(os.tmpdir(), 'mod-drift-cache')
+  const { ref, asarPath, locatePath } = resolvePreviewTools(modKitRef, { root: MOD_KIT_ROOT, cache, timeoutMs })
   const asarSha = sha(fs.readFileSync(asar))
   const bundle = path.join(cache, 'bundle', asarSha.slice(0, 16))
   if (!fs.existsSync(path.join(bundle, 'index.html'))) {
     fs.rmSync(bundle, { recursive: true, force: true })
-    const { extractAsar } = await import(pathToFileURL(path.join(tools, 'asar.mjs')).href)
+    const { extractAsar } = await import(pathToFileURL(asarPath).href)
     extractAsar(asar, bundle)
   }
   const v1 = path.join(bundle, 'assets', 'v1')
   let anchors, sheets
   try {
-    const { locate } = await import(pathToFileURL(path.join(tools, 'locate.mjs')).href)
+    const { locate } = await import(pathToFileURL(locatePath).href)
     const found = locate(bundle)
     anchors = Object.fromEntries([...Object.keys(found.names), 'chunks', 'shaderWorker'].map((k) => [k, k === 'shaderWorker' ? (found.shader ? 'ok' : 'missing') : 'ok']))
     sheets = found.sheets.map((s) => path.join(bundle, s))
@@ -239,27 +282,30 @@ async function desktopOf({ asar, version }, modKitRef) {
   return { source: { version, asarSha256: asarSha, modKitRef: ref }, tokens: tokensOf(main), selectors: selectorsOf(allCss), anchors }
 }
 
-export async function snapshot(args) {
+export async function snapshot(args, { docs } = {}) {
+  const timeoutMs = resolveTimeoutMs(args['timeout-ms'], DEFAULT_TIMEOUT_MS)
+  const fetchTimeoutMs = resolveTimeoutMs(args['timeout-ms'], DEFAULT_FETCH_TIMEOUT_MS)
   const snap = { schema: 1, sources: {} }
   const d = findDesktop(args)
-  const desk = await desktopOf(d, args['mod-kit-ref'] ?? 'HEAD')
+  const desk = await desktopOf(d, args['mod-kit-ref'] ?? null, { timeoutMs })
   snap.sources.desktop = desk.source
   snap.tokens = desk.tokens
   snap.selectors = desk.selectors
   snap.anchors = desk.anchors
-  Object.assign(snap, apiSection(args, findEngineVersion(args)))
-  if (!args['no-docs']) snap.docs = await docsOf()
+  Object.assign(snap, apiSection(args, findEngineVersion(args), timeoutMs))
+  const skipDocs = Boolean(args['no-docs'] || args.offline)
+  if (!skipDocs) snap.docs = docs ?? await docsOf(fetch, { timeoutMs: fetchTimeoutMs })
   return snap
 }
 
-function apiSection(args, engine) {
+function apiSection(args, engine, timeoutMs = DEFAULT_TIMEOUT_MS) {
   if (args.dts && !fs.existsSync(args.dts)) throw new UsageError(`--dts file not found: ${args.dts}`)
   const types = findTypes()
   const dts = args.dts ?? (engine && types.get(engine))
   const dtsVersion = dts && /Written by Claude Code (\d+\.\d+\.\d+)/.exec(fs.readFileSync(dts, 'utf8').slice(0, 200))?.[1]
   const source = { version: engine ?? 'unknown', dtsVersion: dtsVersion ?? null, dtsSha256: dts ? dtsHash(dts) : null }
   if (!dts) return { sources_engine: source, api: null }
-  const ts = loadTs()
+  const ts = loadTs(timeoutMs)
   if (!ts) return { sources_engine: { ...source, error: 'typescript not found' }, api: null }
   return { sources_engine: source, api: apiOf(dts, ts) }
 }
@@ -370,7 +416,8 @@ export function nextLatest(old, snap) {
     next.api = old.api
     next.sources_engine = { ...next.sources_engine, dtsVersion: old.sources_engine?.dtsVersion ?? null, dtsSha256: old.sources_engine?.dtsSha256 ?? null, carried: true }
   }
-  if (next.docs && old.docs) for (const [p, h] of Object.entries(next.docs)) if (!isDocHash(h) && old.docs[p] !== undefined) next.docs[p] = old.docs[p]
+  if (next.docs == null && old.docs != null) next.docs = structuredClone(old.docs)
+  else if (next.docs && old.docs) for (const [p, h] of Object.entries(next.docs)) if (!isDocHash(h) && old.docs[p] !== undefined) next.docs[p] = old.docs[p]
   return next
 }
 
@@ -428,6 +475,8 @@ function parse(argv) {
         'engine-version': { type: 'string' },
         dts: { type: 'string' },
         'no-docs': { type: 'boolean', default: false },
+        offline: { type: 'boolean', default: false },
+        'timeout-ms': { type: 'string' },
         'mod-kit-ref': { type: 'string' },
         json: { type: 'boolean', default: false },
         baseline: { type: 'string' },
@@ -441,6 +490,7 @@ function parse(argv) {
   } catch (err) {
     throw new UsageError(err.message)
   }
+  if (parsed.values['timeout-ms'] !== undefined) resolveTimeoutMs(parsed.values['timeout-ms'], DEFAULT_TIMEOUT_MS)
   return { ...parsed.values, _: parsed.positionals }
 }
 
@@ -507,6 +557,9 @@ async function main() {
   }
   if (cmd === 'run') {
     if (rest.length) throw new UsageError(`run takes no positional arguments, got: ${rest.join(' ')}`)
+    const timeoutMs = resolveTimeoutMs(args['timeout-ms'], DEFAULT_TIMEOUT_MS)
+    const fetchTimeoutMs = resolveTimeoutMs(args['timeout-ms'], DEFAULT_FETCH_TIMEOUT_MS)
+    const skipDocs = Boolean(args['no-docs'] || args.offline)
     const state = args.state ?? STATE
     const last = path.join(state, 'latest.json')
     const baseline = args.baseline ?? last
@@ -516,18 +569,19 @@ async function main() {
     if (args.dts && !fs.existsSync(args.dts)) throw new UsageError(`--dts file not found: ${args.dts}`)
     const types = findTypes()
     const dts = args.dts ?? (engine && types.get(engine))
+    const fetchedDocs = skipDocs ? old.docs : await docsOf(fetch, { timeoutMs: fetchTimeoutMs })
     const gate = {
       desktop: d.version,
       asar: sha(fs.readFileSync(d.asar)),
       engine,
       dts: dts ? dtsHash(dts) : null,
-      docs: args['no-docs'] ? old.docs : await docsOf(),
+      docs: fetchedDocs,
     }
-    if (isGateUnchanged(old, gate, { noDocs: Boolean(args['no-docs']) })) {
+    if (isGateUnchanged(old, gate, { noDocs: skipDocs })) {
       console.log(`no change since ${baseline}: Desktop ${gate.desktop}, engine ${gate.engine}`)
       return 0
     }
-    const snap = await snapshot(args)
+    const snap = await snapshot(args, { docs: skipDocs ? undefined : fetchedDocs })
     const r = compare(old, snap)
     const tag = `${snap.sources.desktop.version}-${snap.sources_engine.version}`
     write(path.join(state, 'snapshots', `${tag}.json`), stable(snap))

@@ -20,72 +20,16 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { parseArgs } = require('node:util')
 
+class UsageError extends Error {}
+
 const failUsage = (msg) => { console.error(`check-mod-colors: ${msg}`); process.exit(2) }
 const printHelp = () => {
   const head = fs.readFileSync(__filename, 'utf8').split('\nconst fs =')[0].replace(/^#!.*\r?\n/, '').replace(/^"use strict";\r?\n\r?\n?/, '').replace(/^\/\/ ?/gm, '')
   console.log(head.trimEnd())
 }
 
-let parsed
-try {
-  parsed = parseArgs({
-    args: process.argv.slice(2),
-    options: {
-      types: { type: 'string' },
-      exceptions: { type: 'string' },
-      json: { type: 'string' },
-      help: { type: 'boolean', short: 'h', default: false },
-    },
-    allowPositionals: true,
-    strict: true,
-  })
-} catch (err) {
-  failUsage(err.message)
-}
+const normalizeRelPath = (p) => String(p ?? '').trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+/g, '/').replace(/\/$/, '')
 
-if (parsed.values.help) { printHelp(); process.exit(0) }
-
-let types = parsed.values.types ?? null
-const exceptionsFile = parsed.values.exceptions ?? null
-const jsonOut = parsed.values.json ?? null
-const mods = parsed.positionals
-
-if (!mods.length) failUsage('usage: [--types <d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...')
-for (const m of mods) {
-  let st
-  try { st = fs.statSync(m) } catch { failUsage(`${m}: mod folder not found`) }
-  if (!st.isDirectory()) failUsage(`${m}: not a directory`)
-}
-
-if (types !== null) {
-  if (!fs.existsSync(types)) failUsage(`--types file not found: ${types}`)
-} else {
-  types = mods.map(m => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find(p => fs.existsSync(p))
-}
-if (!types) failUsage('no engine types: open a Claude Code session with the mod loaded once so it lays .claude-plugin/types/, or pass --types <claude-code.d.ts>')
-
-let typesText
-try { typesText = fs.readFileSync(types, 'utf8') } catch (err) { failUsage(`cannot read --types ${types}: ${err.message}`) }
-const union = typesText.match(/export type ThemeKey\s*=\s*([^;]+);/)
-if (!union) failUsage(`no ThemeKey union in ${types}`)
-const THEME = new Set([...union[1].matchAll(/'([^']+)'/g)].map(m => m[1]))
-
-let rawExceptions = {}
-if (exceptionsFile !== null) {
-  let text
-  try { text = fs.readFileSync(exceptionsFile, 'utf8') } catch (err) { failUsage(`cannot read --exceptions ${exceptionsFile}: ${err.message}`) }
-  try { rawExceptions = JSON.parse(text) } catch (err) { failUsage(`invalid JSON in --exceptions ${exceptionsFile}: ${err.message}`) }
-  if (!Array.isArray(rawExceptions) && (!rawExceptions || typeof rawExceptions !== 'object' || (rawExceptions.exceptions !== undefined && !Array.isArray(rawExceptions.exceptions)))) {
-    failUsage(`--exceptions takes a JSON array or { exceptions: [...] }, not ${typeof rawExceptions}`)
-  }
-}
-
-// A flat list ({file, value, reason, by, approved}, file from any folder above the mod) is the format --allow takes in mod-check.
-const names = mods.map(m => path.basename(path.resolve(m)))
-const exceptions = !Array.isArray(rawExceptions) ? rawExceptions.exceptions ?? [] : rawExceptions.map(e => {
-  const parts = String(e.file ?? '').split('/'), at = parts.findIndex(p => names.includes(p))
-  return { mod: parts[at] ?? null, file: parts.slice(at + 1).join('/'), values: [String(e.value).replace(/\(\)$/, '')], reason: e.reason, approvedBy: e.by, approvedOn: e.approved }
-})
 const CSS_NAMES = new Set('black white red green blue yellow cyan magenta gray grey orange purple pink brown silver gold navy teal maroon olive lime aqua fuchsia transparent'.split(' '))
 
 function files(d, out = []) {
@@ -312,7 +256,7 @@ function collectBindings(cleanSrc, file) {
       if (q) { if (c === '\\') i++; else if (c === q) q = '' }
       else if (c === '"' || c === "'" || c === '`') q = c
       else if (c === '(' || c === '[' || c === '{' || c === '<') depth++
-      else if (c === ')' || c === ']' || c === '}' || c === '>') { if (depth > 0) depth-- }
+      else if (c === ')' || c === ']' || c === '}' || (c === '>' && cleanSrc[i - 1] !== '=')) { if (depth > 0) depth-- }
       else if (depth === 0 && c === '=' && cleanSrc[i + 1] !== '>' && cleanSrc[i + 1] !== '=') { i++; break }
       else if (depth === 0 && (c === ';' || c === '\n')) { i = -1; break }
       i++
@@ -378,49 +322,84 @@ function mergeImports(cleanSrc, file, baseBindings, byFile) {
   return env
 }
 
-function collectObjectStrings(obj, env, currentFile, atIndex, seen, out) {
+function collectObjectStrings(obj, env, currentFile, atIndex, seen, out, envByFile) {
   for (const entry of obj.props.values()) {
-    if (entry.kind === 'object') collectObjectStrings(entry, env, currentFile, atIndex, seen, out)
-    else resolveExpr(entry.expr, env, currentFile, atIndex, false, entry.file === currentFile, seen, out)
+    const entryEnv = (entry.file && envByFile?.get(entry.file)) ?? env
+    if (entry.kind === 'object') collectObjectStrings(entry, entryEnv, currentFile, atIndex, seen, out, envByFile)
+    else resolveExpr(entry.expr, entryEnv, currentFile, atIndex, false, entry.file === currentFile, seen, out, envByFile)
   }
 }
 
-function resolveMemberChain(expr, env, currentFile, atIndex) {
-  // Matches OBJ.a.b or OBJ['a'].b or OBJ[dyn]
-  const head = /^([A-Za-z_$][\w$]*)/.exec(expr)
-  if (!head) return null
-  let cur = lookupBinding(env, head[1], atIndex, currentFile)
-  if (!cur) return null
-  let i = head[0].length
-  while (i < expr.length) {
-    if (expr[i] === '.') {
-      const p = /^\.([A-Za-z_$][\w$]*)/.exec(expr.slice(i))
-      if (!p) return null
-      i += p[0].length
-      if (cur?.kind !== 'object') return null
-      if (!cur.props.has(p[1])) return null
-      cur = cur.props.get(p[1])
-    } else if (expr[i] === '[') {
-      const b = readBalanced(expr, i, '[', ']')
-      i = b.end
-      if (cur?.kind !== 'object') return null
-      const inner = b.text.slice(1, -1).trim()
-      if ((inner.startsWith("'") || inner.startsWith('"')) && readStringLiteral(inner, 0)?.end === inner.length) {
-        const key = readStringLiteral(inner, 0).text
-        if (!cur.props.has(key)) return null
-        cur = cur.props.get(key)
-      } else {
-        // Dynamic index into object literal: resolve all values in the object
-        return { kind: 'all-values', obj: cur }
-      }
-    } else {
-      return null
-    }
+function derefObjectNode(node, env, currentFile, atIndex, envByFile, seen = new Set()) {
+  let cur = node
+  while (cur && cur.kind === 'expr' && /^[A-Za-z_$][\w$]*$/.test(cur.expr)) {
+    const file = cur.file ?? currentFile
+    const k = `${file}:${cur.expr}`
+    if (seen.has(k)) break
+    seen.add(k)
+    const lookupEnv = (envByFile?.get(file)) ?? env
+    const next = lookupBinding(lookupEnv, cur.expr, file === currentFile ? atIndex : Number.MAX_SAFE_INTEGER, file)
+    if (!next) break
+    cur = next
   }
   return cur
 }
 
-function resolveExpr(raw, env, currentFile, atIndex, inline, sameFile, seen = new Set(), out = []) {
+function resolveMemberChain(expr, env, currentFile, atIndex, envByFile) {
+  // Matches OBJ.a.b, OBJ['a'].b, OBJ[dyn], OBJ[dyn].prop, OBJ[a][b].prop, OBJ?.[dyn]?.prop
+  const head = /^([A-Za-z_$][\w$]*)/.exec(expr)
+  if (!head) return null
+  const root = lookupBinding(env, head[1], atIndex, currentFile)
+  if (!root) return null
+  let nodes = [root]
+  let i = head[0].length
+  while (i < expr.length) {
+    let step = null
+    if (expr.startsWith('?.', i)) {
+      if (expr[i + 2] === '[') {
+        i += 2
+        continue
+      }
+      const p = /^\?\.([A-Za-z_$][\w$]*)/.exec(expr.slice(i))
+      if (!p) return null
+      i += p[0].length
+      step = { kind: 'prop', key: p[1] }
+    } else if (expr[i] === '.') {
+      const p = /^\.([A-Za-z_$][\w$]*)/.exec(expr.slice(i))
+      if (!p) return null
+      i += p[0].length
+      step = { kind: 'prop', key: p[1] }
+    } else if (expr[i] === '[') {
+      const b = readBalanced(expr, i, '[', ']')
+      if (b.end === i || !b.text.endsWith(']')) return null
+      i = b.end
+      const inner = unwrapExpr(b.text.slice(1, -1))
+      if (inner.startsWith("'") || inner.startsWith('"') || inner.startsWith('`')) {
+        const lit = readStringLiteral(inner, 0)
+        step = lit && lit.end === inner.length && !lit.hasInterp ? { kind: 'prop', key: lit.text } : { kind: 'dynamic' }
+      } else {
+        step = { kind: 'dynamic' }
+      }
+    } else {
+      return null
+    }
+    const nextNodes = []
+    for (const rawNode of nodes) {
+      const node = derefObjectNode(rawNode, env, currentFile, atIndex, envByFile)
+      if (node?.kind !== 'object') continue
+      if (step.kind === 'prop') {
+        if (node.props.has(step.key)) nextNodes.push(node.props.get(step.key))
+      } else {
+        for (const val of node.props.values()) nextNodes.push(val)
+      }
+    }
+    if (!nextNodes.length) return null
+    nodes = nextNodes
+  }
+  return { kind: 'nodes', nodes }
+}
+
+function resolveExpr(raw, env, currentFile, atIndex, inline, sameFile, seen = new Set(), out = [], envByFile = null) {
   const expr = unwrapExpr(raw)
   if (!expr || /^(?:undefined|null|true|false|-?\d+(?:\.\d+)?)$/.test(expr)) return out
   // Direct string literal
@@ -434,22 +413,22 @@ function resolveExpr(raw, env, currentFile, atIndex, inline, sameFile, seen = ne
   // Ternary: evaluate consequent and alternate only (never the condition)
   const tern = splitTernary(expr)
   if (tern) {
-    resolveExpr(tern[0], env, currentFile, atIndex, inline, sameFile, seen, out)
-    resolveExpr(tern[1], env, currentFile, atIndex, inline, sameFile, seen, out)
+    resolveExpr(tern[0], env, currentFile, atIndex, inline, sameFile, seen, out, envByFile)
+    resolveExpr(tern[1], env, currentFile, atIndex, inline, sameFile, seen, out, envByFile)
     return out
   }
   // Nullish coalescing and logical OR: evaluate all branches
   for (const op of ['??', '||']) {
     const parts = splitTopLevel(expr, op)
     if (parts.length > 1) {
-      for (const p of parts) resolveExpr(p, env, currentFile, atIndex, inline, sameFile, seen, out)
+      for (const p of parts) resolveExpr(p, env, currentFile, atIndex, inline, sameFile, seen, out, envByFile)
       return out
     }
   }
   // Logical AND: evaluate only the value branch (right-hand side)
   const andParts = splitTopLevel(expr, '&&')
   if (andParts.length > 1) {
-    resolveExpr(andParts.at(-1), env, currentFile, atIndex, inline, sameFile, seen, out)
+    resolveExpr(andParts.at(-1), env, currentFile, atIndex, inline, sameFile, seen, out, envByFile)
     return out
   }
   // Plain identifier or object member access
@@ -458,133 +437,241 @@ function resolveExpr(raw, env, currentFile, atIndex, inline, sameFile, seen = ne
     const b = lookupBinding(env, expr, atIndex, currentFile)
     if (!seen.has(key) && b) {
       const nextSeen = new Set(seen); nextSeen.add(key)
-      if (b.kind === 'expr') resolveExpr(b.expr, env, currentFile, b.at, false, b.file === currentFile, nextSeen, out)
+      const nextEnv = (b.file && envByFile?.get(b.file)) ?? env
+      if (b.kind === 'expr') resolveExpr(b.expr, nextEnv, currentFile, b.at, false, b.file === currentFile, nextSeen, out, envByFile)
     }
     return out
   }
-  const member = resolveMemberChain(expr, env, currentFile, atIndex)
+  const member = resolveMemberChain(expr, env, currentFile, atIndex, envByFile)
   if (member) {
     const key = `mem:${expr}`
     if (!seen.has(key)) {
       const nextSeen = new Set(seen); nextSeen.add(key)
-      if (member.kind === 'all-values') collectObjectStrings(member.obj, env, currentFile, atIndex, nextSeen, out)
-      else if (member.kind === 'expr') resolveExpr(member.expr, env, currentFile, atIndex, false, member.file === currentFile, nextSeen, out)
+      for (const node of member.nodes) {
+        const nextEnv = (node.file && envByFile?.get(node.file)) ?? env
+        if (node.kind === 'object') collectObjectStrings(node, nextEnv, currentFile, atIndex, nextSeen, out, envByFile)
+        else if (node.kind === 'expr') resolveExpr(node.expr, nextEnv, currentFile, atIndex, false, node.file === currentFile, nextSeen, out, envByFile)
+      }
     }
   }
   return out
-}
-
-const findings = []
-const used = new Set()
-const seenFinding = new Set()
-const pushFinding = (f) => {
-  const k = `${f.mod}\0${f.file}\0${f.line}\0${f.rule}\0${f.value}\0${f.status}`
-  if (seenFinding.has(k)) return
-  seenFinding.add(k)
-  findings.push(f)
 }
 
 const GENERATED = /^\/\/ make-colors\.js: [^\n]*\n\/\/ Generated from the design system's theme code/
 const PAINT_BY_NAME = /(?<![-\w])(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*\{\s*(?!["'`])/
 const PROP_RE = /(?<![-\w])(color|backgroundColor|borderColor|borderTopColor|borderBottomColor|borderLeftColor|borderRightColor)\s*=\s*/g
 
-for (const mod of mods) {
-  const root = path.resolve(mod)
-  const modName = path.basename(root)
-  const sources = files(root).map(f => {
-    const raw = fs.readFileSync(f, 'utf8')
-    return { f, raw, clean: stripComments(raw) }
-  }).filter(({ raw }) => !GENERATED.test(raw))
-  const isTheme = sources.some(({ clean }) => /\btheme\.set\s*\(/.test(clean))
+function loadRawExceptions(exceptionsFile) {
+  if (exceptionsFile === null || exceptionsFile === undefined) return {}
+  let text
+  try { text = fs.readFileSync(exceptionsFile, 'utf8') } catch (err) { throw new UsageError(`cannot read --exceptions ${exceptionsFile}: ${err.message}`) }
+  let rawExceptions
+  try { rawExceptions = JSON.parse(text) } catch (err) { throw new UsageError(`invalid JSON in --exceptions ${exceptionsFile}: ${err.message}`) }
+  if (!Array.isArray(rawExceptions) && (!rawExceptions || typeof rawExceptions !== 'object' || (rawExceptions.exceptions !== undefined && !Array.isArray(rawExceptions.exceptions)))) {
+    throw new UsageError(`--exceptions takes a JSON array or { exceptions: [...] }, not ${typeof rawExceptions}`)
+  }
+  return rawExceptions
+}
 
-  const byFile = new Map()
-  for (const s of sources) {
-    byFile.set(s.f, { ...s, bindings: collectBindings(s.clean, s.f) })
+// A flat list ({file, value, reason, by, approved}, file from any folder above the mod) is the format --allow takes in mod-check.
+function normalizeExceptions(rawExceptions, names) {
+  if (!Array.isArray(rawExceptions)) {
+    return (rawExceptions.exceptions ?? []).map(e => ({ ...e, file: normalizeRelPath(e.file) }))
+  }
+  return rawExceptions.map(e => {
+    const norm = normalizeRelPath(e.file)
+    const parts = norm.split('/')
+    const at = parts.findIndex((p, idx) => names.includes(p) && idx < parts.length - 1)
+    let mod = null, file = norm
+    if (at >= 0) {
+      mod = parts[at]
+      file = parts.slice(at + 1).join('/')
+    } else if (names.length === 1 && parts[0] === 'hooks') {
+      mod = names[0]
+      file = norm
+    }
+    return { mod, file, values: [String(e.value).replace(/\(\)$/, '')], reason: e.reason, approvedBy: e.by, approvedOn: e.approved }
+  })
+}
+
+function checkModColors({ mods, types = null, exceptionsFile = null, rawExceptions = undefined, jsonOut = null }) {
+  if (!mods || !mods.length) throw new UsageError('usage: [--types <d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...')
+  for (const m of mods) {
+    let st
+    try { st = fs.statSync(m) } catch { throw new UsageError(`${m}: mod folder not found`) }
+    if (!st.isDirectory()) throw new UsageError(`${m}: not a directory`)
   }
 
-  for (const { f, clean } of sources) {
-    const relf = path.relative(root, f).split(path.sep).join('/')
-    const env = mergeImports(clean, f, byFile.get(f).bindings, byFile)
-    // A file that paints a prop by name (color={x}) may paint with any literal it holds, so its literals stay violations.
-    const isInput = isTheme && !PAINT_BY_NAME.test(clean)
-    const lineOf = (idx) => clean.slice(0, idx).split('\n').length
-    const inPropSpans = []
+  let typesPath = types ?? null
+  if (typesPath !== null) {
+    if (!fs.existsSync(typesPath)) throw new UsageError(`--types file not found: ${typesPath}`)
+  } else {
+    typesPath = mods.map(m => path.join(m, '.claude-plugin', 'types', 'claude-code', 'index.d.ts')).find(p => fs.existsSync(p)) ?? null
+  }
+  if (!typesPath) throw new UsageError('no engine types: open a Claude Code session with the mod loaded once so it lays .claude-plugin/types/, or pass --types <claude-code.d.ts>')
 
-    // Painting props: direct literals, expressions, constants, and object lookups.
-    for (const m of clean.matchAll(PROP_RE)) {
-      const valStart = m.index + m[0].length
-      const ch = clean[valStart]
-      let resolved = []
-      let propEnd = valStart
-      if (ch === '"' || ch === "'" || ch === '`') {
-        const lit = readStringLiteral(clean, valStart)
-        if (!lit || lit.hasInterp) continue
-        propEnd = lit.end
-        resolved = [{ value: lit.text, inline: true, sameFile: true }]
-      } else if (ch === '{') {
-        const b = readBalanced(clean, valStart, '{', '}')
-        propEnd = b.end
-        resolved = resolveExpr(b.text.slice(1, -1), env, f, m.index, true, true)
-      } else {
-        continue
-      }
-      const at = { mod: modName, file: relf, line: lineOf(m.index) }
-      for (const { value: v, inline, sameFile } of resolved) {
-        if (!v || THEME.has(v)) continue
-        const raw = /^#|^rgba?\(|^hsla?\(/i.test(v)
-        const norm = raw ? v.replace(/\(.*$/, '') : v
-        if (raw) {
-          if (inline && !isTheme) continue // the literal rule below reports it once
-          if (!inline && sameFile) continue // already reported once by the literal rule at its declaration
-        }
-        const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(norm))
-        if (raw && inline) inPropSpans.push([m.index, propEnd])
-        if (ex) {
-          used.add(ex)
-          if (ex.approvedBy && ex.approvedOn) continue
-          const rule = raw || CSS_NAMES.has(v.toLowerCase()) ? 'raw-color-prop' : 'unknown-theme-key'
-          pushFinding({ ...at, rule, value: norm, status: 'exception-pending-approval', reason: ex.reason })
-          continue
-        }
-        if (raw || CSS_NAMES.has(v.toLowerCase())) pushFinding({ ...at, rule: 'raw-color-prop', value: norm, status: 'violation' })
-        else pushFinding({ ...at, rule: 'unknown-theme-key', value: v, status: 'violation' })
-      }
+  let typesText
+  try { typesText = fs.readFileSync(typesPath, 'utf8') } catch (err) { throw new UsageError(`cannot read --types ${typesPath}: ${err.message}`) }
+  const union = typesText.match(/export type ThemeKey\s*=\s*([^;]+);/)
+  if (!union) throw new UsageError(`no ThemeKey union in ${typesPath}`)
+  const THEME = new Set([...union[1].matchAll(/'([^']+)'/g)].map(m => m[1]))
+
+  const loadedRaw = rawExceptions !== undefined ? rawExceptions : loadRawExceptions(exceptionsFile)
+  const names = mods.map(m => path.basename(path.resolve(m)))
+  const exceptions = normalizeExceptions(loadedRaw, names)
+
+  const findings = []
+  const used = new Set()
+  const seenFinding = new Set()
+  const pushFinding = (f) => {
+    const k = `${f.mod}\0${f.file}\0${f.line}\0${f.rule}\0${f.value}\0${f.status}`
+    if (seenFinding.has(k)) return
+    seenFinding.add(k)
+    findings.push(f)
+  }
+
+  for (const mod of mods) {
+    const root = path.resolve(mod)
+    const modName = path.basename(root)
+    const sources = files(root).map(f => {
+      const raw = fs.readFileSync(f, 'utf8')
+      return { f, raw, clean: stripComments(raw) }
+    }).filter(({ raw }) => !GENERATED.test(raw))
+    const isTheme = sources.some(({ clean }) => /\btheme\.set\s*\(/.test(clean))
+
+    const byFile = new Map()
+    for (const s of sources) {
+      byFile.set(s.f, { ...s, bindings: collectBindings(s.clean, s.f) })
+    }
+    const envByFile = new Map()
+    for (const s of sources) {
+      envByFile.set(s.f, mergeImports(s.clean, s.f, byFile.get(s.f).bindings, byFile))
     }
 
-    // Raw color literals anywhere in source.
-    let offset = 0
-    for (const [i, line] of clean.split('\n').entries()) {
-      const lineStart = offset
-      offset += line.length + 1
-      const at = { mod: modName, file: relf, line: i + 1 }
-      for (const m of line.matchAll(/["'`](#[0-9a-fA-F]{3,8})["'`]|\b(rgba?|hsla?)\(/g)) {
-        const abs = lineStart + m.index
-        if (inPropSpans.some(([a, b]) => abs >= a && abs < b)) continue
-        const v = m[1] ?? m[2]
-        const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(v))
-        if (ex) {
-          used.add(ex)
-          if (ex.approvedBy && ex.approvedOn) continue
-          pushFinding({ ...at, rule: 'raw-color-literal', value: v, status: 'exception-pending-approval', reason: ex.reason })
+    for (const { f, clean } of sources) {
+      const relf = path.relative(root, f).split(path.sep).join('/')
+      const env = envByFile.get(f)
+      // A file that paints a prop by name (color={x}) may paint with any literal it holds, so its literals stay violations.
+      const isInput = isTheme && !PAINT_BY_NAME.test(clean)
+      const lineOf = (idx) => clean.slice(0, idx).split('\n').length
+      const inPropSpans = []
+
+      // Painting props: direct literals, expressions, constants, and object lookups.
+      for (const m of clean.matchAll(PROP_RE)) {
+        const valStart = m.index + m[0].length
+        const ch = clean[valStart]
+        let resolved = []
+        let propEnd = valStart
+        if (ch === '"' || ch === "'" || ch === '`') {
+          const lit = readStringLiteral(clean, valStart)
+          if (!lit || lit.hasInterp) continue
+          propEnd = lit.end
+          resolved = [{ value: lit.text, inline: true, sameFile: true }]
+        } else if (ch === '{') {
+          const b = readBalanced(clean, valStart, '{', '}')
+          propEnd = b.end
+          resolved = resolveExpr(b.text.slice(1, -1), env, f, m.index, true, true, new Set(), [], envByFile)
+        } else {
           continue
         }
-        pushFinding({ ...at, rule: 'raw-color-literal', value: v, status: isInput ? 'theme-input' : 'violation' })
+        const at = { mod: modName, file: relf, line: lineOf(m.index) }
+        for (const { value: v, inline, sameFile } of resolved) {
+          if (!v || THEME.has(v)) continue
+          const raw = /^#|^rgba?\(|^hsla?\(/i.test(v)
+          const norm = raw ? v.replace(/\(.*$/, '') : v
+          if (raw) {
+            if (inline && !isTheme) continue // the literal rule below reports it once
+            if (!inline && sameFile) continue // already reported once by the literal rule at its declaration
+          }
+          const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(norm))
+          if (raw && inline) inPropSpans.push([m.index, propEnd])
+          if (ex) {
+            used.add(ex)
+            if (ex.approvedBy && ex.approvedOn) continue
+            const rule = raw || CSS_NAMES.has(v.toLowerCase()) ? 'raw-color-prop' : 'unknown-theme-key'
+            pushFinding({ ...at, rule, value: norm, status: 'exception-pending-approval', reason: ex.reason })
+            continue
+          }
+          if (raw || CSS_NAMES.has(v.toLowerCase())) pushFinding({ ...at, rule: 'raw-color-prop', value: norm, status: 'violation' })
+          else pushFinding({ ...at, rule: 'unknown-theme-key', value: v, status: 'violation' })
+        }
+      }
+
+      // Raw color literals anywhere in source.
+      let offset = 0
+      for (const [i, line] of clean.split('\n').entries()) {
+        const lineStart = offset
+        offset += line.length + 1
+        const at = { mod: modName, file: relf, line: i + 1 }
+        for (const m of line.matchAll(/["'`](#[0-9a-fA-F]{3,8})["'`]|\b(rgba?|hsla?)\(/g)) {
+          const abs = lineStart + m.index
+          if (inPropSpans.some(([a, b]) => abs >= a && abs < b)) continue
+          const v = m[1] ?? m[2]
+          const ex = exceptions.find(e => e.mod === modName && e.file === relf && (e.values ?? []).includes(v))
+          if (ex) {
+            used.add(ex)
+            if (ex.approvedBy && ex.approvedOn) continue
+            pushFinding({ ...at, rule: 'raw-color-literal', value: v, status: 'exception-pending-approval', reason: ex.reason })
+            continue
+          }
+          pushFinding({ ...at, rule: 'raw-color-literal', value: v, status: isInput ? 'theme-input' : 'violation' })
+        }
       }
     }
+  }
+
+  // Stale: no finding used it and its file no longer holds the value.
+  const dirOf = Object.fromEntries(mods.map(m => [path.basename(path.resolve(m)), path.resolve(m)]))
+  const holds = e => { try { const s = fs.readFileSync(path.join(dirOf[e.mod], e.file), 'utf8'); return (e.values ?? []).some(v => s.includes(v)) } catch { return false } }
+  const stale = exceptions.filter(e => !used.has(e) && e.mod in dirOf && !holds(e))
+  for (const e of stale) pushFinding({ mod: e.mod, file: e.file, line: 0, rule: 'stale-exception', value: (e.values ?? []).join(','), status: 'violation' })
+
+  const count = s => findings.filter(f => f.status === s).length
+  const summary = { mods: mods.length, themeKeys: THEME.size, violations: count('violation'), pending: count('exception-pending-approval'), themeInputs: count('theme-input') }
+  if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ summary, findings }, null, 2))
+  return { summary, findings, exitCode: summary.violations || summary.pending ? 1 : 0 }
+}
+
+function main(argv) {
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: argv,
+      options: {
+        types: { type: 'string' },
+        exceptions: { type: 'string' },
+        json: { type: 'string' },
+        help: { type: 'boolean', short: 'h', default: false },
+      },
+      allowPositionals: true,
+      strict: true,
+    })
+  } catch (err) {
+    failUsage(err.message)
+  }
+
+  if (parsed.values.help) { printHelp(); return 0 }
+
+  try {
+    const { summary, findings, exitCode } = checkModColors({
+      mods: parsed.positionals,
+      types: parsed.values.types ?? null,
+      exceptionsFile: parsed.values.exceptions ?? null,
+      jsonOut: parsed.values.json ?? null,
+    })
+    console.log(JSON.stringify(summary))
+    const groups = {}
+    for (const f of findings) { const k = `${f.status} ${f.rule} ${f.mod}/${f.file}`; (groups[k] ??= []).push(`${f.line}:${f.value}`) }
+    for (const [k, v] of Object.entries(groups)) console.log(`${k} (${v.length}): ${v.slice(0, 6).join(' ')}${v.length > 6 ? ' ...' : ''}`)
+    return exitCode
+  } catch (err) {
+    if (err instanceof UsageError) failUsage(err.message)
+    throw err
   }
 }
 
-// Stale: no finding used it and its file no longer holds the value.
-const dirOf = Object.fromEntries(mods.map(m => [path.basename(path.resolve(m)), path.resolve(m)]))
-const holds = e => { try { const s = fs.readFileSync(path.join(dirOf[e.mod], e.file), 'utf8'); return (e.values ?? []).some(v => s.includes(v)) } catch { return false } }
-const stale = exceptions.filter(e => !used.has(e) && e.mod in dirOf && !holds(e))
-for (const e of stale) pushFinding({ mod: e.mod, file: e.file, line: 0, rule: 'stale-exception', value: (e.values ?? []).join(','), status: 'violation' })
+if (require.main === module) {
+  process.exit(main(process.argv.slice(2)))
+}
 
-const count = s => findings.filter(f => f.status === s).length
-const summary = { mods: mods.length, themeKeys: THEME.size, violations: count('violation'), pending: count('exception-pending-approval'), themeInputs: count('theme-input') }
-if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ summary, findings }, null, 2))
-console.log(JSON.stringify(summary))
-const groups = {}
-for (const f of findings) { const k = `${f.status} ${f.rule} ${f.mod}/${f.file}`; (groups[k] ??= []).push(`${f.line}:${f.value}`) }
-for (const [k, v] of Object.entries(groups)) console.log(`${k} (${v.length}): ${v.slice(0, 6).join(' ')}${v.length > 6 ? ' ...' : ''}`)
-process.exit(summary.violations || summary.pending ? 1 : 0)
+module.exports = { checkModColors, UsageError, normalizeRelPath, resolveMemberChain }

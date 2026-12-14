@@ -4,10 +4,12 @@
 //   node read.mjs dump <file> [--shapes]  the whole file as JSON; --shapes prints each top-level value's shape instead
 //   node read.mjs find <dir>              the .json files under a folder (3 levels, 200 files), marking those that hold a
 //                                         probe record, and saying so when it stopped at 200
-// A bare <file> means summary; any flag but --shapes is refused with exit 2. Read-only: it writes nothing.
+// A bare <file> means summary; --help / -h prints usage (exit 0); any flag but --shapes/--help is refused with exit 2.
+// Read-only: it writes nothing. Errors are written to stderr when run as a CLI.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
 import { FORMAT, shapeOf } from './hooks/recorder.mjs'
 
@@ -110,14 +112,36 @@ function readJson(file) {
 
 /** Runs one command line; returns { code, text }. */
 export function run(argv) {
-  const words = argv.filter(arg => !arg.startsWith('--'))
-  const flags = argv.filter(arg => arg.startsWith('--'))
   const commands = ['summary', 'dump', 'find']
   const usage = 'usage: read.mjs summary <file> | dump <file> [--shapes] | find <dir>'
-  const unknown = flags.find(flag => flag !== '--shapes')
-  if (unknown) return { code: 2, text: `unknown flag ${unknown}; ${usage}` }
-  const [command, target] = commands.includes(words[0]) ? words : ['summary', words[0]]
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: argv,
+      options: {
+        shapes: { type: 'boolean', default: false },
+        help: { type: 'boolean', short: 'h', default: false },
+      },
+      allowPositionals: true,
+      strict: true,
+    })
+  } catch (error) {
+    const unknown = /Unknown option '([^']+)'/.exec(error.message)
+    if (unknown) return { code: 2, text: `unknown flag ${unknown[1]}; ${usage}` }
+    return { code: 2, text: `${error.message}; ${usage}` }
+  }
+  if (parsed.values.help) {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0].replace(/^#!.*\r?\n/, '').replace(/^\/\/ ?/gm, '').trimEnd()
+    return { code: 0, text: head }
+  }
+  const words = parsed.positionals
+  const hasCmd = commands.includes(words[0])
+  const command = hasCmd ? words[0] : 'summary'
+  const target = hasCmd ? words[1] : words[0]
+  const extra = hasCmd ? words.slice(2) : words.slice(1)
   if (!target) return { code: 2, text: usage }
+  if (extra.length) return { code: 2, text: `unexpected argument ${extra[0]}; ${usage}` }
+  if (parsed.values.shapes && command !== 'dump') return { code: 2, text: `--shapes only applies to dump; ${usage}` }
   try {
     if (command === 'find') {
       const files = findFiles(target)
@@ -125,11 +149,11 @@ export function run(argv) {
       if (files.isCut) lines.push(`stopped after ${FIND_LIMIT} .json files under ${target}; run find on a deeper folder to see the rest`)
       return { code: 0, text: lines.join('\n') || `no .json files under ${target}` }
     }
-    const parsed = readJson(target)
-    if (command === 'dump') return { code: 0, text: JSON.stringify(flags.includes('--shapes') ? shapesOf(parsed) : parsed, null, 2) }
-    const record = findRecord(parsed)
+    const parsedJson = readJson(target)
+    if (command === 'dump') return { code: 0, text: JSON.stringify(parsed.values.shapes ? shapesOf(parsedJson) : parsedJson, null, 2) }
+    const record = findRecord(parsedJson)
     if (!record) {
-      return { code: 1, text: `no probe record in ${target}; its top-level values have these shapes:\n${JSON.stringify(shapesOf(parsed), null, 2)}` }
+      return { code: 1, text: `no probe record in ${target}; its top-level values have these shapes:\n${JSON.stringify(shapesOf(parsedJson), null, 2)}` }
     }
     return { code: 0, text: summarize(record) }
   } catch (error) {
@@ -139,6 +163,7 @@ export function run(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { code, text } = run(process.argv.slice(2))
-  console.log(text)
+  if (code === 0) console.log(text)
+  else console.error(text)
   process.exitCode = code
 }

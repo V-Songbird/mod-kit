@@ -16,7 +16,7 @@
 //                         [--shots <dir>] [--modes light,dark] [--size 1628x1348]
 //                         [--asar <ion-dist.asar>] [--cache <dir>] [--port <n>]
 //                         [--shader <plugin dir> [--frames <n,n,...> | --click <x,y,tMs[,holdMs[,upX,upY]]> | --measure <ms>]]
-//                         [--test <test file> --shots <dir>]
+//                         [--test <test file> [--pair] --shots <dir>]
 // With --shots it captures each mode and exits; without it, it serves until stopped.
 // With --test it runs `claude plugin test` on a temporary copy of the mod with that one test file, rewritten to print each
 // tree the test mounts and, after each session trigger the test fires, the trees that changed, the mod's theme calls
@@ -125,6 +125,7 @@ export function prepareBundle({ asar, version, cache = path.join(os.tmpdir(), 'm
 /** Reads the inputs: a tree file holds a node or { tree }, a theme file holds the $.theme.set argument plus an optional backdropTree. */
 export function readInput({ tree, site, theme, settings, timeline, times }) {
   const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'))
+  if (settings !== undefined && settings !== null && settings !== 'user') throw new Error(`--settings takes "user", not ${settings}`)
   const tl = timeline ? json(timeline) : null
   site = site ?? tl?.site ?? 'pane'
   if (tl && site === 'transcript') throw new Error('--timeline takes no site transcript: a transcript draws the rows a mod is asked for, with --plugin and --rows or --from-jsonl')
@@ -132,7 +133,7 @@ export function readInput({ tree, site, theme, settings, timeline, times }) {
   const t = tree ? json(tree) : null
   const input = { tree: t ? (t.type ? t : t.tree) : null, site, theme: theme ? json(theme) : null, settings: settings === 'user' ? readSettings() : null }
   if (tl) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, ...tl })
-  else if (times) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: times.split(',').map((s) => ({ t: Number(s) })) })
+  else if (times !== undefined && times !== null) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: parseTimes(times).map((t) => ({ t })) })
   return input
 }
 
@@ -145,11 +146,117 @@ export function resolveTimeline({ tree = null, theme = null, frames }) {
   if (!Array.isArray(frames) || frames.length === 0) throw new Error('a timeline needs a non-empty frames list')
   let since = 0 // a tree given outside the frames is drawn at 0
   return frames.map((f, i) => {
+    if (!f || typeof f !== 'object') throw new Error(`frame ${i}: must be an object`)
     if (!Number.isFinite(f.t) || f.t < 0 || (i > 0 && f.t < frames[i - 1].t)) throw new Error(`frame ${i}: t must be a number of ms, 0 or more, not below the frame before`)
     if ('tree' in f) { const next = f.tree?.type ? f.tree : f.tree?.tree ?? null; if (JSON.stringify(next) !== JSON.stringify(tree)) { tree = next; since = f.t } }
     if ('theme' in f) theme = f.theme
     return { t: f.t, svgTime: f.t - since, tree, theme }
   })
+}
+
+/** --size: WxH in CSS px, whole numbers from 100 to 8192. */
+export function parseSize(text) {
+  const m = /^(\d+)x(\d+)$/.exec(String(text ?? '').trim())
+  const w = m ? Number(m[1]) : NaN, h = m ? Number(m[2]) : NaN
+  if (!(w >= 100 && w <= 8192 && h >= 100 && h <= 8192)) throw new Error(`--size takes WxH whole pixels from 100 to 8192, such as 1628x1348; not ${text}`)
+  return [w, h]
+}
+
+/** --port: whole TCP port from 0 to 65535. */
+export function parsePort(text) {
+  const s = String(text ?? '').trim()
+  const n = /^\d+$/.test(s) ? Number(s) : NaN
+  if (!(n >= 0 && n <= 65535)) throw new Error(`--port takes a whole number from 0 to 65535; not ${text}`)
+  return n
+}
+
+/** --modes: comma-separated distinct values from light, dark. */
+export function parseModes(text) {
+  const parts = String(text ?? '').split(',').map((s) => s.trim())
+  if (!parts.length || parts.some((m) => m !== 'light' && m !== 'dark') || new Set(parts).size !== parts.length) {
+    throw new Error(`--modes takes distinct values from light, dark (such as light,dark); not ${text}`)
+  }
+  return parts
+}
+
+/** --crop [padPx]: whole padding pixels from 0 to 2000 (default 24 when omitted). */
+export function parseCrop(text) {
+  const s = String(text ?? '').trim()
+  const n = /^\d+$/.test(s) ? Number(s) : NaN
+  if (!(n >= 0 && n <= 2000)) throw new Error(`--crop takes a whole number of px from 0 to 2000; not ${text}`)
+  return n
+}
+
+/** --settle: whole milliseconds from 0 to 60000 (0 turns settle polling off). */
+export function parseSettle(text) {
+  const s = String(text ?? '').trim()
+  const n = /^\d+$/.test(s) ? Number(s) : NaN
+  if (!(n >= 0 && n <= 60000)) throw new Error(`--settle takes whole milliseconds from 0 to 60000 (0 turns it off); not ${text}`)
+  return n
+}
+
+/** --times: comma-separated non-decreasing finite ms timestamps, 0 or more. */
+export function parseTimes(text) {
+  const raw = String(text ?? '').trim()
+  const parts = raw ? raw.split(',').map((s) => s.trim()) : []
+  if (!parts.length || parts.some((s) => !/^\d+(\.\d+)?$/.test(s))) {
+    throw new Error(`--times takes non-decreasing ms numbers 0 or more, such as 0,250,500; not ${text}`)
+  }
+  const list = parts.map(Number)
+  if (list.some((n, i) => !Number.isFinite(n) || (i > 0 && n < list[i - 1]))) {
+    throw new Error(`--times takes non-decreasing ms numbers 0 or more, such as 0,250,500; not ${text}`)
+  }
+  return list
+}
+
+const VALUE_FLAGS = new Set([
+  'plugin', 'cwd', 'pane', 'props', 'settle', 'tree', 'site', 'theme', 'settings',
+  'timeline', 'times', 'hover', 'shots', 'modes', 'size', 'asar', 'cache', 'port',
+  'shader', 'frames', 'click', 'measure', 'test', 'rows', 'from-jsonl', 'last',
+])
+const ACTION_FLAGS = new Set(['press', 'input', 'submit', 'select', 'pointer'])
+const BOOL_FLAGS = new Set(['step-frames', 'no-shader', 'reduced-motion', 'video', 'pair'])
+
+/** Strict CLI flag parser: rejects unknown flags, stray positional args, missing values, and invalid --crop values. */
+export function parseCliArgs(argv) {
+  const values = new Map()
+  const flags = new Set()
+  let crop = null
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i]
+    if (tok === '--help' || tok === '-h') return { help: true, values, flags, crop }
+    if (!tok.startsWith('--')) throw new Error(`unexpected argument: ${tok}`)
+    const name = tok.slice(2)
+    if (name === 'crop') {
+      flags.add('crop')
+      const next = argv[i + 1]
+      if (next !== undefined && !next.startsWith('--')) { crop = parseCrop(next); i++ }
+      else crop = 24
+      continue
+    }
+    if (BOOL_FLAGS.has(name)) { flags.add(name); continue }
+    if (ACTION_FLAGS.has(name)) {
+      flags.add(name)
+      const next = argv[i + 1]
+      if (next === undefined || next.startsWith('--')) throw new Error(`${tok} needs a value`)
+      i++
+      continue
+    }
+    if (VALUE_FLAGS.has(name)) {
+      flags.add(name)
+      const next = argv[i + 1]
+      if (next === undefined || next.startsWith('--')) {
+        if (name === 'test') throw new Error('--test needs a *.test.ts or *.test.tsx file')
+        if (name === 'rows' || name === 'from-jsonl') throw new Error(`--${name} needs a file`)
+        throw new Error(`${tok} needs a value`)
+      }
+      values.set(name, next)
+      i++
+      continue
+    }
+    throw new Error(`unknown flag: ${tok}`)
+  }
+  return { help: false, values, flags, crop }
 }
 
 /** --frames: frame numbers after the Shader's first drawn frame, whole, 0 or more, each once. */
@@ -189,8 +296,9 @@ export function parseActions(argv) {
       const eq = val.indexOf('=')
       actions.push(eq > 0 ? { kind: 'submit', key: val.slice(0, eq), value: val.slice(eq + 1) } : { kind: 'submit', key: val, value: null })
     } else if (flag === '--pointer') {
-      const parts = val.split(',').map((s) => Number(s.trim()))
-      if (parts.length !== 2 || parts.some((n) => !Number.isFinite(n) || n < 0)) throw new Error(`--pointer takes x,y numbers 0 or more (0..1 stage fraction or CSS px), not ${val}`)
+      const raw = val.split(',').map((s) => s.trim())
+      const parts = raw.map(Number)
+      if (raw.length !== 2 || raw.some((s) => !/^\d+(\.\d+)?$/.test(s)) || parts.some((n) => !Number.isFinite(n) || n < 0)) throw new Error(`--pointer takes x,y numbers 0 or more (0..1 stage fraction or CSS px), not ${val}`)
       actions.push({ kind: 'pointer', x: parts[0], y: parts[1] })
     }
   }
@@ -203,6 +311,9 @@ export function parseActions(argv) {
  * point as fractions of the stage rounded to 1/64. `data` is null when the app sends none, and `why` says which rule.
  */
 export function clickPayload({ x, y, hold, upX = x, upY = y }, stage) {
+  if (!(Number.isFinite(stage?.width) && stage.width > 0 && Number.isFinite(stage?.height) && stage.height > 0)) {
+    return { data: null, why: 'invalid stage size' }
+  }
   const fx = upX / stage.width, fy = upY / stage.height
   const why = hold > 400 ? `held ${hold} ms, over 400` : Math.hypot(upX - x, upY - y) > 8 ? `moved ${Math.round(Math.hypot(upX - x, upY - y) * 100) / 100} px, over 8` : Math.min(fx, fy) < 0 || Math.max(fx, fy) > 1 ? 'released outside the stage' : null
   return why ? { data: null, why } : { data: { type: 'click', x: Math.round(fx * 64) / 64, y: Math.round(fy * 64) / 64 }, why: null }
@@ -967,10 +1078,10 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   }
 }
 
-/** --test: removes the trees, reports and sheet an earlier --test run left in the shots folder, so none shows as this run's. */
+/** --test: removes the trees, reports, pair crops and sheet an earlier --test run left in the shots folder, so none shows as this run's. */
 export function clearTestShots(dir) {
   if (!fs.existsSync(dir)) return
-  for (const f of fs.readdirSync(dir)) if (/^(tree-\d+-[\w-]+\.(png|json)|contact-sheet(-\d+)?\.(png|html)|trees\.json)$/.test(f)) fs.rmSync(path.join(dir, f), { force: true })
+  for (const f of fs.readdirSync(dir)) if (/^(tree-\d+-[\w-]+\.(png|json)|tree-\d+-pair\.html|contact-sheet(-\d+)?\.(png|html)|trees\.json)$/.test(f)) fs.rmSync(path.join(dir, f), { force: true })
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -1009,6 +1120,26 @@ export function pairPage(files) {
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#808080}body{display:inline-flex;gap:${gap}px;align-items:flex-start}img{display:block;max-width:calc((100vw - ${gap * (n - 1)}px) / ${n});max-height:100vh}</style></head><body>${imgs}<script>
 window.__cropClip = () => { const b = document.body.getBoundingClientRect(); return { x: 0, y: 0, width: Math.ceil(b.width), height: Math.ceil(b.height) } }
 addEventListener('load', () => { window.__done = true })</script></body></html>`
+}
+
+/** --test --pair: pair specs for each non-transcript item whose modes all rendered ok as single-file PNGs. */
+export function testPairJobs(items, modes, shotMap, base) {
+  if (modes.length < 2) return []
+  const jobs = []
+  for (const it of items) {
+    if (it.site === 'transcript') continue
+    const modeShots = modes.map((m) => shotMap.get(`tree-${String(it.n).padStart(4, '0')}-${m}`))
+    if (modeShots.some((s) => !s || s.status !== 'ok' || s.slices)) continue
+    const name = `tree-${String(it.n).padStart(4, '0')}-pair`
+    jobs.push({
+      item: it,
+      name,
+      htmlFile: `${name}.html`,
+      files: modeShots.map((s) => path.basename(s.file)),
+      shot: { url: `${base}/__out/${name}.html`, name, mode: 'light', crop: 0 },
+    })
+  }
+  return jobs
 }
 
 /**
@@ -1076,7 +1207,7 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
     if (url.pathname.startsWith('/__out/')) {
       let name
       try { name = decodeURIComponent(url.pathname.slice('/__out/'.length)) } catch { return res.writeHead(400).end() }
-      if (!/^(contact-sheet\.html|preview\.html|[\w-]+\.png)$/.test(name)) return res.writeHead(404).end()
+      if (!/^((contact-sheet|preview|tree-\d+-pair)\.html|[\w-]+\.png)$/.test(name)) return res.writeHead(404).end()
       return fs.readFile(path.join(saveDir, name), (err, buf) => {
         if (err) return res.writeHead(404).end('not found')
         res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-store' }).end(buf)
@@ -1106,8 +1237,13 @@ function parseJsonOrFile(raw) {
 }
 
 async function main(argv) {
-  const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d }
-  const has = (k) => argv.includes(`--${k}`)
+  const parsed = parseCliArgs(argv)
+  if (parsed.help) {
+    console.log('usage: node preview.mjs [--plugin <mod dir> [--cwd <dir>] [--pane <id>] [--props <json|file>] [--press|--input|--submit|--select|--pointer ...] [--step-frames] [--no-shader] [--settle <ms>]] [--tree <file>] [--site pane|rail|band|footer|beside|message|tool|theme|transcript] [--rows <file> | --from-jsonl <file> [--last <n>]] [--theme <file>] [--settings user] [--timeline <file> | --times <ms,...>] [--reduced-motion] [--video] [--hover <target>] [--crop [padPx]] [--shots <dir>] [--modes light,dark] [--size 1628x1348] [--asar <file>] [--cache <dir>] [--port <n>] [--shader <mod dir> [--frames <n,...> | --click <spec> | --measure <ms>]] [--test <test file> [--pair] --shots <dir>]')
+    return
+  }
+  const arg = (k, d) => (parsed.values.has(k) ? parsed.values.get(k) : d)
+  const has = (k) => parsed.flags.has(k)
   const testFile = arg('test')
   if (has('test')) {
     if (!testFile) throw new Error('--test needs a *.test.ts or *.test.tsx file')
@@ -1115,10 +1251,19 @@ async function main(argv) {
     const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'settle', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure', 'rows', 'from-jsonl', 'last'].find(has)
     if (no) throw new Error(`--test takes no --${no}: the test decides each tree and its site`)
   }
-  if (has('settle') && !(/^\d+$/.test(arg('settle', '')) && arg('plugin'))) throw new Error('--settle takes whole milliseconds (0 turns it off) and needs --plugin')
+  if (has('pair') && !has('test')) throw new Error('--pair needs --test: single-shot --shots runs already save preview.png in multi-mode')
+  const [w, h] = parseSize(arg('size', '1628x1348'))
+  const explicitModes = has('modes') ? parseModes(arg('modes')) : null
+  if (has('pair') && explicitModes && explicitModes.length < 2) throw new Error('--pair needs at least two --modes, such as light,dark')
+  const port = parsePort(arg('port', arg('shots') ? 0 : 4173))
+  const explicitSite = arg('site')
+  if (explicitSite !== undefined && !SITES.includes(explicitSite)) throw new Error(`--site must be one of ${SITES.join(', ')}, not ${explicitSite}`)
+  if (has('settings') && arg('settings') !== 'user') throw new Error(`--settings takes "user", not ${arg('settings')}`)
+  if (has('times')) parseTimes(arg('times'))
+  const settleMs = has('settle') ? (arg('plugin') ? parseSettle(arg('settle')) : (() => { throw new Error('--settle takes whole milliseconds (0 turns it off) and needs --plugin') })()) : undefined
   // --site transcript: its flags and its rows are checked before any Desktop lookup.
   let rows = null
-  if (arg('site') === 'transcript') {
+  if (explicitSite === 'transcript') {
     const feeders = ['rows', 'from-jsonl'].filter(has)
     if (feeders.length !== 1) throw new Error('--site transcript needs one of --rows <file> or --from-jsonl <session.jsonl>')
     if (!arg('plugin')) throw new Error('--site transcript needs --plugin <mod dir>: each row is asked of its hooks')
@@ -1135,21 +1280,25 @@ async function main(argv) {
     const no = ['rows', 'from-jsonl', 'last'].find(has)
     if (no) throw new Error(`--${no} needs --site transcript`)
   }
-  if (arg('site') === 'beside' && !arg('plugin')) throw new Error('--site beside needs --plugin <mod dir>: the preview names the cell a mod draws beside the prompt, and draws none')
-  const { asar, version } = findAsar(arg('asar'))
-  const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
-  console.log(`Claude Desktop ${version}: engine ${found.engineFile}, sites ${found.sitesFile}, theme ${found.themeFile}`)
-  console.log(`cache ${cache}`)
-  if (!found.wire) console.warn(`wire validation unavailable: ${found.wireMissing}; the preview checks only the tree's size limits, not Desktop's ui_render schema, so a tree Desktop refuses can still draw here`)
-  const [w, h] = arg('size', '1628x1348').split('x').map(Number)
-  const explicitSite = arg('site')
-  const input = readInput({ tree: arg('tree'), site: explicitSite, theme: arg('theme'), settings: arg('settings'), timeline: arg('timeline'), times: arg('times') })
+  if (explicitSite === 'beside' && !arg('plugin')) throw new Error('--site beside needs --plugin <mod dir>: the preview names the cell a mod draws beside the prompt, and draws none')
   const shaderDir = arg('shader'), pluginDir = arg('plugin')
   if (has('frames') && !shaderDir && !pluginDir) throw new Error('--frames needs --shader or --plugin')
   if (has('click') && !shaderDir && !pluginDir) throw new Error('--click needs --shader or --plugin')
   if (has('click') && has('frames')) throw new Error('--click takes no --frames: the page clock runs free')
   if (has('measure') && !shaderDir && !pluginDir) throw new Error('--measure needs --shader or --plugin')
   if (has('measure') && (has('frames') || has('click'))) throw new Error('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
+  if (has('frames')) parseFrames(arg('frames'))
+  if (has('click')) parseClick(arg('click'))
+  if (has('measure')) parseMeasure(arg('measure'))
+  if (shaderDir && (has('timeline') || has('times'))) throw new Error('--shader takes no --timeline or --times')
+  const actions = parseActions(argv)
+  if (actions.length && !pluginDir) throw new Error(`--${actions[0].kind} needs --plugin`)
+  const { asar, version } = findAsar(arg('asar'))
+  const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
+  console.log(`Claude Desktop ${version}: engine ${found.engineFile}, sites ${found.sitesFile}, theme ${found.themeFile}`)
+  console.log(`cache ${cache}`)
+  if (!found.wire) console.warn(`wire validation unavailable: ${found.wireMissing}; the preview checks only the tree's size limits, not Desktop's ui_render schema, so a tree Desktop refuses can still draw here`)
+  const input = readInput({ tree: arg('tree'), site: explicitSite, theme: arg('theme'), settings: arg('settings'), timeline: arg('timeline'), times: arg('times') })
   let run = null
   if (testFile) {
     run = await runTestTrees({ testFile })
@@ -1162,7 +1311,6 @@ async function main(argv) {
   }
 
   if (pluginDir) {
-    const actions = parseActions(argv)
     const stepFrames = has('step-frames')
     const live = await fetchPlugin({
       pluginDir: path.resolve(pluginDir),
@@ -1175,7 +1323,7 @@ async function main(argv) {
       stepFrames,
       stageSize: { width: w, height: h },
       rows,
-      ...(arg('settle') !== undefined && { settleMs: Number(arg('settle')) }),
+      ...(settleMs !== undefined && { settleMs }),
     })
     input.site = live.site
     if (rows) {
@@ -1187,7 +1335,7 @@ async function main(argv) {
     input.live = live.live
     input.wireSource = 'cli'
     if (live.frames) input.frames = live.frames
-    else if (arg('times')) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: arg('times').split(',').map((s) => ({ t: Number(s) })) })
+    else if (arg('times')) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: parseTimes(arg('times')).map((t) => ({ t })) })
     console.log(`plugin ${live.plugin} (${live.cli}): site ${live.site}, ${themeOnly(live) ? `a theme with no UI site of its own; it set ${Object.keys(live.theme).join(', ')}` : `hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}`}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}${live.live.settle?.redraws ? `, settled after ${live.live.settle.waitedMs} ms (${live.live.settle.redraws} redraw${live.live.settle.redraws > 1 ? 's' : ''})` : ''}`)
     if (live.site === 'beside') { console.log(besideNote(live.tree)); return }
     if (live.shader && !has('no-shader') && !input.frames && found.shader) {
@@ -1207,15 +1355,15 @@ async function main(argv) {
     console.log(`shader worker ${found.shader.worker} (started by ${found.shader.backdropFile}), ${s.cli}`)
   }
   const shots = arg('shots')
-  const server = await startServer({ bundle, input, saveDir: shots ? path.resolve(shots) : path.join(cache, 'out'), port: Number(arg('port', shots ? 0 : 4173)) })
+  const defaultModes = input.settings ? input.settings.mode : (input.theme?.overrideColorScheme === 'light' || input.theme?.overrideColorScheme === 'dark' ? input.theme.overrideColorScheme : 'light,dark')
+  const modes = explicitModes ?? parseModes(defaultModes)
+  if (has('pair') && modes.length < 2) throw new Error('--pair needs at least two --modes, such as light,dark')
+  const server = await startServer({ bundle, input, saveDir: shots ? path.resolve(shots) : path.join(cache, 'out'), port })
   const base = `http://127.0.0.1:${server.address().port}`
   if (!shots) { console.log(`${base}/preview.html?mode=light  ${base}/preview.html?mode=dark`); return }
-  const defaultModes = input.settings ? input.settings.mode : (input.theme?.overrideColorScheme === 'light' || input.theme?.overrideColorScheme === 'dark' ? input.theme.overrideColorScheme : 'light,dark')
-  const modes = arg('modes', defaultModes).split(',')
   const reducedMotion = has('reduced-motion')
   const hover = arg('hover', null)
-  const cropIdx = argv.indexOf('--crop')
-  const crop = cropIdx < 0 ? null : (argv[cropIdx + 1] && /^\d+$/.test(argv[cropIdx + 1]) ? Number(argv[cropIdx + 1]) : 24)
+  const crop = parsed.crop
   const out = path.resolve(shots)
   if (input.items) clearTestShots(out)
   const treeName = (n, m) => `tree-${String(n).padStart(4, '0')}-${m}`
@@ -1246,11 +1394,27 @@ async function main(argv) {
         return { ...it, files, status: st, diagnostics }
       })
       const manifest = { test: path.basename(testFile), cli: run.cli, desktop: version, exit: run.exit, modes, items, skipped: run.skipped, steps: run.steps }
-      fs.writeFileSync(path.join(out, 'trees.json'), JSON.stringify(manifest, null, 1))
       fs.writeFileSync(path.join(out, 'contact-sheet.html'), contactSheet(manifest))
-      const [sheet] = await capture([{ url: `${base}/__out/contact-sheet.html`, name: 'contact-sheet', mode: 'light', full: true }], out, w, h)
-      for (const s of sheet.slices ?? [sheet]) console.log(`${s.file}\t${sheet.status}\t${s.sha256}`)
-      failed ||= sheet.status !== 'ok'
+      const pairJobs = has('pair') ? testPairJobs(items, modes, shot, base) : []
+      for (const job of pairJobs) fs.writeFileSync(path.join(out, job.htmlFile), pairPage(job.files))
+      try {
+        const [sheet, ...pairResults] = await capture([{ url: `${base}/__out/contact-sheet.html`, name: 'contact-sheet', mode: 'light', full: true }, ...pairJobs.map((j) => j.shot)], out, w, h)
+        for (const s of sheet.slices ?? [sheet]) console.log(`${s.file}\t${sheet.status}\t${s.sha256}`)
+        failed ||= sheet.status !== 'ok'
+        for (let i = 0; i < pairJobs.length; i++) {
+          const job = pairJobs[i], pr = pairResults[i]
+          if (pr?.status === 'ok') {
+            job.item.pair = path.basename(pr.file)
+            console.log(`${pr.file}\tok\t${pr.sha256}\t(${modes.join(' | ')})`)
+          } else {
+            failed = true
+            console.log(`${job.name}.png not saved (${pr?.status ?? 'missing'})`)
+          }
+        }
+      } finally {
+        for (const job of pairJobs) fs.rmSync(path.join(out, job.htmlFile), { force: true })
+      }
+      fs.writeFileSync(path.join(out, 'trees.json'), JSON.stringify(manifest, null, 1))
       if (run.exit !== 0) { failed = true; console.log(`the test run exited ${run.exit}; its trees were still drawn:\n${run.output}`) }
     }
     if (!input.frames && !input.items) for (const m of modes) {

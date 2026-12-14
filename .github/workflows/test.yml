@@ -43,7 +43,7 @@ jobs:
 
       - name: Validate Claude Code directory plugin and catalog
         run: |
-          npm install -g @anthropic-ai/claude-code@2.1.332
+          npm install -g @anthropic-ai/claude-code@2.1.346
           claude plugin validate --profile directory .
 
       - name: Markdown anchors and README nav

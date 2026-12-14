@@ -426,6 +426,20 @@ function rowWrapper(attr, value, child) {
   return w
 }
 
+/** Loads every bundle stylesheet in reverse prepend order and returns any hrefs that failed to load. */
+async function loadStylesheets(sheets, doc = document) {
+  const failed = []
+  await Promise.all([...sheets].reverse().map((href) => new Promise((ok) => {
+    const l = doc.createElement('link')
+    l.rel = 'stylesheet'
+    l.href = href
+    l.onload = () => ok()
+    l.onerror = () => { failed.push(href); ok() }
+    doc.head.prepend(l)
+  })))
+  return failed
+}
+
 const saveName = () =>`${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : 'preview'}-${mode}`
 let hostRef = null, regionRef = null, liftsRef = false, leavesRef = [], paneHeadRef = null
 const rowHosts = [], rowBoxes = []
@@ -436,7 +450,11 @@ try {
   const N = Object.fromEntries(Object.entries(info.names).map(([k, v]) => [k, v.value]))
   const X = info.extra ?? {}
   report.build = { engine: info.engineFile, sites: info.sitesFile, theme: info.themeFile }
-  await Promise.all([...info.sheets].reverse().map((href) => new Promise((ok) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.onload = l.onerror = ok; document.head.prepend(l) })))
+  const failedSheets = await loadStylesheets(info.sheets)
+  if (failedSheets.length) {
+    report.failedSheets = failedSheets
+    baseDiags.push({ code: 'STYLESHEET_LOAD_FAILED', severity: 'error', message: `Failed to load ${failedSheets.length} Desktop stylesheet${failedSheets.length > 1 ? 's' : ''}: ${failedSheets.join(', ')}`, sheets: failedSheets })
+  }
   const [Eng, Sites, Theme, StyleMod, WireMod] = await Promise.all([
     import('/assets/v1/__preview-engine.js'),
     import('/assets/v1/__preview-sites.js'),
@@ -839,6 +857,7 @@ try {
   }
   report.page = { dpr: devicePixelRatio, userAgent: navigator.userAgent, fonts: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => `${f.family} ${f.weight}`) }
 } catch (e) {
+  if (baseDiags.length && !report.diagnostics.length) report.diagnostics = [...baseDiags]
   report.failed = String(e?.stack ?? e).slice(0, 800)
 }
 

@@ -2,7 +2,7 @@
 // ../transcript-rows.mjs. An `ask` row is sent to the mod's ui.render hooks; a `native` row is a kind Desktop never asks
 // a mod for (CODE 18.19841, skills/mod-native-guide/references/mounts-and-transcript.md section 2a), so it always draws
 // natively. No browser, no DOM.
-import { NON_MESSAGE, inventory, isQueuedPrompt } from '../transcript-rows.mjs'
+import { NON_MESSAGE, isQueuedPrompt } from '../transcript-rows.mjs'
 
 /** The transcript components the preview asks, one ui.render each. */
 export const ROW_COMPONENTS = ['UserMessage', 'AssistantMessage', 'ToolUse', 'ToolResult', 'ToolGroup']
@@ -49,8 +49,45 @@ export function parseLast(text) {
   return n
 }
 
-const ENGINE_USER = new Set(['user:interrupt', 'user:commandOutput', 'user:textBesideToolResult'])
 const blockText = (content) => typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => String(b.text ?? '')).join('') : ''
+
+/** Last length-delimited protobuf field `field`; throws on malformed varint/length (matches transcript-rows.mjs). */
+const protoField = (buf, field) => {
+  let at = 0, found
+  const varint = () => {
+    let value = 0
+    for (let i = 0, scale = 1; i < 10 && at < buf.length; i++, scale *= 128) {
+      const byte = buf[at++]
+      value += (byte & 127) * scale
+      if (!(byte & 128)) return value
+    }
+    throw new Error('bad varint')
+  }
+  while (at < buf.length) {
+    const key = varint(), wire = key & 7
+    if (wire === 0) varint()
+    else if (wire === 1 || wire === 5) at += wire === 1 ? 8 : 4
+    else if (wire === 2) {
+      const len = varint()
+      if (len > buf.length - at) throw new Error('bad length')
+      if (Math.floor(key / 8) === field) found = buf.subarray(at, at + len)
+      at += len
+    } else throw new Error('bad wire type')
+    if (at > buf.length) throw new Error('truncated')
+  }
+  return found
+}
+
+/** Whether a thinking block is a narration: signature protobuf field 2.1.8 === "narration" (CODE 18.19841 c7beb2bf5). */
+const isNarration = (b) => {
+  if (typeof b.signature !== 'string' || !b.signature) return false
+  try {
+    const outer = protoField(Buffer.from(atob(b.signature), 'latin1'), 2)
+    const inner = outer && protoField(outer, 1)
+    const kind = inner && protoField(inner, 8)
+    return kind !== undefined && kind.toString('utf8') === 'narration'
+  } catch { return false }
+}
 
 /**
  * --from-jsonl: the rows of a session transcript, in order, the last `last` of them. Each record is classified by
@@ -93,26 +130,37 @@ export function rowsFromJsonl(text, { last = Infinity } = {}) {
     try { r = JSON.parse(lines[line]) } catch { continue }
     if (!r || typeof r !== 'object' || typeof r.type !== 'string' || NON_MESSAGE.has(r.type)) continue
     const key = typeof r.uuid === 'string' && r.uuid ? r.uuid : `line${line + 1}`
-    if (r.type === 'attachment' || r.type === 'system') {
-      const t = inventory(JSON.stringify(r)).totals
-      const queued = r.attachment?.prompt
-      if (t.queuedCommand && isQueuedPrompt(queued)) prompt(`${key}-0`, queued)
-      else if (t.queuedCommand) native('queued', `${key}-queued`, blockText(queued))
-      else if (t.hookRow && run.length) continue
-      else if (t.hookRow) native('hookNotice', `${key}-hook`, String(r.attachment?.hookName ?? r.attachment?.type ?? r.subtype ?? ''))
-      else if (t.compaction) native('compaction', `${key}-compaction`)
+    if (r.type === 'attachment') {
+      const kind = String(r.attachment?.type ?? '')
+      if (kind === 'queued_command') {
+        const queued = r.attachment?.prompt
+        if (isQueuedPrompt(queued)) prompt(`${key}-0`, queued)
+        else native('queued', `${key}-queued`, blockText(queued))
+      } else if (kind.startsWith('hook_')) {
+        if (run.length) continue
+        native('hookNotice', `${key}-hook`, String(r.attachment?.hookName ?? r.attachment?.type ?? ''))
+      }
+    } else if (r.type === 'system') {
+      const sub = String(r.subtype ?? '')
+      if (sub === 'compact_boundary') native('compaction', `${key}-compaction`)
+      else if (/hook/.test(sub)) {
+        if (run.length) continue
+        native('hookNotice', `${key}-hook`, String(r.attachment?.hookName ?? r.attachment?.type ?? r.subtype ?? ''))
+      }
     } else if (r.type === 'user') {
       const content = r.message?.content
-      const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : []
+      const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+      const results = blocks.filter((b) => b?.type === 'tool_result')
       for (const b of results) {
         const call = calls.get(b.tool_use_id)
         if (!call) continue
         call.props.output = results.length === 1 && r.toolUseResult !== undefined ? r.toolUseResult : b.content
         call.props.isErrored = b.is_error === true
       }
-      const inv = inventory(JSON.stringify(r))
-      if (inv.totals.userPrompt) prompt(`${key}-0`, content)
-      else if (Object.keys(inv.skipped).some((k) => ENGINE_USER.has(k))) closeRun()
+      if (r.isCompactSummary === true || r.isMeta === true || !blocks.some((b) => b?.type !== 'tool_result')) continue
+      if (results.length > 0) closeRun()
+      else if (isQueuedPrompt(content)) prompt(`${key}-0`, content)
+      else closeRun()
     } else if (r.type === 'assistant') {
       const blocks = Array.isArray(r.message?.content) ? r.message.content : []
       blocks.forEach((b, i) => {
@@ -123,16 +171,22 @@ export function rowsFromJsonl(text, { last = Infinity } = {}) {
           run.push(row)
           return
         }
-        if (b?.type === 'text' && !String(b.text ?? '').trim()) return
-        const t = inventory(JSON.stringify({ type: 'assistant', message: { content: [b] } })).totals
-        if (t.text) {
+        if (b?.type === 'text') {
+          if (!String(b.text ?? '').trim()) return
           closeRun()
           rows.push({ kind: 'ask', component: 'AssistantMessage', requestId: uniq(`${key}-${i}`), props: { text: String(b.text), isFirstOfReply: firstOfReply } })
           firstOfReply = false
-        } else if (t.narration) {
-          closeRun()
-          native('narration', `${key}-${i}`, String(b.thinking))
-        } else if (!(t.serverToolUse || t.serverToolResult || Object.keys(t).some((k) => k.startsWith('thinking:')) || b?.type === 'redacted_thinking')) closeRun()
+          return
+        }
+        if (b?.type === 'thinking') {
+          if (String(b.thinking ?? '').trim() && isNarration(b)) {
+            closeRun()
+            native('narration', `${key}-${i}`, String(b.thinking))
+          }
+          return
+        }
+        const server = b?.type === 'server_tool_use' || /_tool_result$/.test(String(b?.type ?? ''))
+        if (!(server || b?.type === 'redacted_thinking')) closeRun()
       })
     }
   }

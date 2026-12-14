@@ -55,13 +55,14 @@ Just ask Claude, in your own words. Mod Kit steps in by itself.
 - **"Show me what `my-mod` looks like."** Claude draws it in light and dark mode on your computer; the drawing itself spends no tokens.
 - **"Why do my mod's buttons touch?"** Claude finds the cause and fixes it.
 
-Or check a mod yourself:
+Or check or preview a mod yourself:
 
 ```text
 /mod-kit:check my-mod
+/mod-kit:preview my-mod
 ```
 
-It checks that the mod loads, passes its tests, uses theme colors, keeps the app's spacing and types, and lists each problem with the file, the line and the fix. Mod Kit has no settings.
+`/mod-kit:check` checks that the mod loads, passes its tests, uses theme colors, keeps the app's spacing and types, and lists each problem with the file, the line and the fix. `/mod-kit:preview` draws the mod (or a `*.test.tsx` file) in Claude Desktop's light and dark modes on your computer and explains any layout or contrast diagnostic. Mod Kit has no settings.
 
 ## See it on real mods
 

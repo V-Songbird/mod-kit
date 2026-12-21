@@ -3,8 +3,7 @@
   "version": "0.9.0",
   "description": "Build Claude Code mods that look native: Claude Desktop and terminal rules measured from the app, a local light & dark preview, one-command checks with fixes, and a 10-point UI audit.",
   "author": {
-    "name": "Victor Villegas",
-    "email": "victor.villegas@tuta.com"
+    "name": "Songbird"
   },
   "license": "MIT",
   "homepage": "https://github.com/V-Songbird/mod-kit",

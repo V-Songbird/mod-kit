@@ -4,8 +4,7 @@
   "version": "0.9.0",
   "description": "Measured Claude Desktop and terminal design rules, local Desktop preview, one-command mod checks, drift detection and a read-only UI auditor for Claude Code mods.",
   "owner": {
-    "name": "Victor Villegas",
-    "email": "victor.villegas@tuta.com"
+    "name": "Songbird"
   },
   "plugins": [
     {
@@ -13,8 +12,7 @@
       "description": "Build Claude Code mods that look native: Claude Desktop and terminal rules measured from the app, a local light & dark preview, one-command checks with fixes, and a 10-point UI audit.",
       "version": "0.9.0",
       "author": {
-        "name": "Victor Villegas",
-        "email": "victor.villegas@tuta.com"
+        "name": "Songbird"
       },
       "source": "./",
       "category": "development",

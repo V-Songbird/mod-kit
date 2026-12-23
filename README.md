@@ -73,13 +73,20 @@ Mod Kit runs nothing in the background and has nothing to set up. It works only 
 
 ## Does it work?
 
-**Claude already makes simple mods well.** We asked for two of them, a bar above the prompt and a side panel, six times each and without Mod Kit. All 12 worked, and when we drew them none had a visible defect.
+We asked Claude for two simple mods, a bar above the prompt and a side panel. 12 sessions did not have Mod Kit and 6 had it. The words were always the same and never named Mod Kit.
 
-**But it cannot tell.** All 12 times, Claude finished by saying that it had not seen the mod on screen. 9 times it asked the person to look at it in light and dark.
+| | Without Mod Kit | With Mod Kit |
+| --- | --- | --- |
+| Claude saw the mod it made, in light and dark | 0 of 12 | 6 of 6 |
+| Claude asked the person to look at it in light and dark | 9 of 12 | 0 of 6 |
+| The mod worked, and our checks found no visible defect | 12 of 12 | 6 of 6 |
+| Average cost of a session, at API prices | $1.78 | $1.40 |
 
-**With Mod Kit it looks for itself.** In an older comparison, with six requests built 3 or 4 times each, Claude looked at the mod it made in 18 of 18 sessions with Mod Kit and in 0 of 24 without it. 3 of 16 mods made without it had a likely defect that you could see, an orange number on a bar, and 0 of 12 made with it.
+**With Mod Kit, Claude looks for itself.** Without it, Claude finished all 12 times by saying that it had not seen the mod on screen. With it, Claude looked each time and said where to find the picture. In 4 of the 6 sessions it changed something it had seen there, and in 5 the last picture it opened was of the finished mod.
 
-The first two results are from Claude Code 2.1.354 with Opus 5.6. The comparison used Mod Kit 0.7.0 on Claude Code 2.1.341 with Opus 5.5. It has not been repeated, so whether a mod looks better with today's Mod Kit is not known. The numbers, with their losses, are in [Mod Kit benchmarks](docs/knowledge/benchmarks.md).
+**We found no sign that a simple mod comes out prettier.** Claude already makes these two well. Two judges who did not know which was which picked the one made with Mod Kit in 3 of 6 pairs and in 4 of 6, about what chance gives. And what Claude changed after looking had come from Mod Kit's own templates, which are corrected now.
+
+This was measured on 2026-12-22, on one Windows computer, with Claude Code 2.1.354 and Opus 5.6. Harder mods have not been measured on these versions. Every number, with its losses, is in [Mod Kit benchmarks](docs/knowledge/benchmarks.md).
 
 ## Good to know
 
@@ -87,7 +94,7 @@ The first two results are from Claude Code 2.1.354 with Opus 5.6. The comparison
 - **It was tested on Windows.** On a Mac it looks for the app in its usual place, and nobody has confirmed it there yet.
 - **It follows your app, and its notes follow a build.** The picture comes from the Claude Desktop you have. The written colors and sizes were last measured on Claude Desktop 19.39161.7, and a newer app can change them.
 - **It never presses your mod's buttons by itself,** because a press does whatever you wired to it. It names the buttons and lets you or Claude decide.
-- **Drawing is free, but looking is not.** Reading the picture and fixing the mod use some of your Claude plan. How much that adds on today's versions is not known.
+- **The drawing is made on your computer, but looking at it uses your Claude plan,** and so does fixing the mod. In our test a session with Mod Kit still cost less than one without it, and Claude read about half as much text. A mod that needs many rounds can cost more.
 - **While Claude builds a mod, it checks and draws it without asking you each time.** Both run your mod's code on your computer, and the first picture copies about 150 MB of the app to a temporary folder. [SECURITY.md](SECURITY.md) lists everything that runs.
 - **Claude Code comes with its own guide for writing mods.** Mod Kit does not repeat it. It adds the part that guide leaves to you: looking.
 

@@ -17,7 +17,7 @@ related_files:
 
 A mod is something you add to Claude Code's own screen: a panel, a bar, a chip, a line in a reply, a theme. You ask for one and Claude writes it. But Claude cannot see what it wrote, and Claude Code's own guide for mods says so: it tells Claude to ask you to look.
 
-So you become the tester. Without Mod Kit, Claude finished [12 of 12 test sessions](benchmarks.md) by saying that it had not seen the mod on screen, and in 9 it asked the person to look at it in light and dark. You open the app and look, and if something is off you describe it and wait for the next try. Mod Kit is there to save you that round trip.
+So you become the tester. Without Mod Kit, Claude finished [12 of 12 test sessions](benchmarks.md) by saying that it had not seen the mod on screen, and in 9 it asked the person to look at it in light and dark. You open the app and look, and if something is off you describe it and wait for the next try. Mod Kit is there to save you that round trip: with it, Claude looked at its own mod in 6 of 6.
 
 ## What it promises
 

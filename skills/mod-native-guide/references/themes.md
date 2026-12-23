@@ -39,7 +39,7 @@ Read the bundled `plugin-authoring` `look.md` first for the API, `makeColors`, s
 - **Guard ownership and surface.** Check `e.props.plugin`, the scene name, and `e.surface` (`Backdrop` fires on both `desktop` and `mobile`), passing everything else to `next(e)` (`DOC` 2.1.330).
 - **Answer immediately from a cached string.** Building the SVG in event hooks (persisting snapshots in `$.state` across reloads) and returning a cached string synchronously avoids frozen animations that late async answers can trigger (`MOD`, 2.1.325; `DOC` examples are async).
 - **Stay well below 131,072 characters.** Desktop rewrites the markup, which grows it, and silently drops a scene that passes the limit: plain long paths fit up to about 110,000 characters, many short tags or CSS up to about 55,000 (`DOC` 2.1.354, `look.md`). Trim to that, and run-length-encode adjacent same-color pixels into merged `<path>` runs instead of emitting hundreds of `<rect>` nodes (`MOD`).
-- **Hyphenate every SVG `id` and keep `href` local.** Desktop strips ids that match built-in page names (`open`, `clear`), breaking gradients and masks; a hyphen guarantees safety (`DOC`). Reuse shapes with `<use href="#my-id">`; non-fragment `href` values freeze the scene (`MOD`, 2.1.325).
+- **Hyphenate every SVG `id` and keep `href` local.** Desktop strips ids that match built-in page names (`open`, `clear`), breaking gradients and masks; a hyphen guarantees safety (`DOC`). Reuse shapes with `<use href="#my-id">`. Desktop's player takes no other `href`, no `<image>` or `<foreignObject>`, and nothing in the tree beside that one Svg: it draws such a scene and never moves it (`CODE` 19.56994.1). The preview names the piece (`SCENE_HELD_STILL`).
 
 ## Motion across redraws
 

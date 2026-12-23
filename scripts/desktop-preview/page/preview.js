@@ -7,7 +7,7 @@
 //   style       -> the ThemeStyle chunk's validator and 3:1 contrast/variable builder on the transcript region
 // Then it measures what was drawn, runs layout/contrast/wire checks, and saves the report.
 import { settleRows, unanswered } from './answers.mjs'
-import { clientsIn, styleInk, undrawnClients, undrawnLeaves } from './leaves.mjs'
+import { clientsIn, styleInk, svgsIn, undrawnClients, undrawnLeaves } from './leaves.mjs'
 
 const IS_BROWSER = typeof window !== 'undefined' && typeof document !== 'undefined'
 let resolveDone, q = null, frameNo = null, itemNo = null, placeNo = null, input = null, user = null, root = null, mode = 'light'
@@ -467,6 +467,57 @@ async function loadStylesheets(sheets, doc = document) {
   return failed
 }
 
+// What Desktop writes to its console as it draws: it tells only there why it refuses an Svg, and each reason once.
+const said = []
+if (IS_BROWSER) {
+  const warn = console.warn
+  console.warn = (...words) => { said.push(words.filter((w) => typeof w === 'string').join(' ').replace(/^\[\w+\] /, '')); warn.apply(console, words) }
+}
+
+/** The sources of a tree's Svgs. */
+const svgSources = (tree) => svgsIn(tree).map((n) => String(n.props?.source ?? ''))
+
+/** A scene as a Backdrop site shapes it, and what Desktop said about it: which limit an Svg is past. */
+function sceneShape(site, tree) {
+  const before = said.length, shaped = site.shapeTree(tree)
+  return { shaped, said: said.slice(before).join('; ') }
+}
+
+/** A scene as Desktop's player shows it: in one color mode, with the app's letters and text color, as big as its layer. */
+function playedMarkup(markup, layer, S) {
+  const [inMode, ink, withInk, atSize, playable] = ['sceneInMode', 'sceneInk', 'sceneWithInk', 'sceneAtSize', 'playableScene'].map((k) => S(k))
+  if (!inMode || !ink || !withInk || !atSize || !playable) return null
+  return playable(atSize(withInk(inMode(markup, mode), ink(layer)()), layer.clientWidth, layer.clientHeight))?.markup ?? null
+}
+
+/**
+ * Why Desktop never moves a scene that has motion in it, or null. It plays one Svg alone, made of the elements,
+ * attributes and CSS on its own list, and tells nobody about another. Its own judge is asked here about each piece.
+ */
+function heldStill(tree, { S, markup, allowMotion }) {
+  const sources = svgSources(tree), playable = S('playableScene')
+  if (!sources.some((s) => /animation[\w-]*\s*:|<(?:\w+:)?(?:animate(?:Motion|Transform)?|set)[\s/>]/i.test(s))) return null
+  const moving = JSON.stringify(S('backdropMovingSite')?.shapeTree(tree) ?? null)
+  if (sources.every((s) => moving.includes(JSON.stringify(s)))) return null // one of Desktop's own scenes, which its site moves
+  if (markup !== null || !playable) return allowMotion ? 'these frames show the still copy of a scene that has motion: the preview could not play it as this Desktop build does' : null
+  const judged = sources.map((s) => playable(s)), never = (why) => `Desktop draws this scene but never moves it: its player ${why}`
+  if (judged.every((j) => j && !j.isMoving)) return null // only its words tell of a motion
+  if (sources.length > 1 || judged[0]) return never('takes a tree of one Svg alone')
+  const doc = new DOMParser().parseFromString(sources[0], 'image/svg+xml')
+  if (doc.querySelector('parsererror')) return never('takes well-formed XML alone')
+  if ([...doc.childNodes].some((n) => n !== doc.documentElement && !(n instanceof Comment))) return never('takes nothing beside the <svg>, such as a doctype')
+  const takes = (el) => playable(`<svg xmlns="http://www.w3.org/2000/svg">${new XMLSerializer().serializeToString(el)}</svg>`) !== null
+  for (const el of doc.querySelectorAll('*')) {
+    const only = (change) => { const one = doc.createElementNS(el.namespaceURI, el.localName); change(one); return one }
+    if (!takes(only(() => {}))) return never(`does not take <${el.localName}>`)
+    const attribute = [...el.attributes].find((a) => !takes(only((one) => one.setAttributeNode(a.cloneNode()))))
+    if (attribute) return never(`does not take ${attribute.name}="${attribute.value.slice(0, 80)}" on <${el.localName}>`)
+    const rule = el.localName === 'style' && el.textContent.split(/(?<=[;{}])/).find((text) => !takes(only((one) => { one.textContent = text })))
+    if (rule) return never(`does not take this in its <style>: ${rule.trim().slice(0, 80)}`)
+  }
+  return never('takes only the elements, attributes and CSS on its own list')
+}
+
 const saveName = () => `${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : placeNo !== null ? q.get('as') : 'preview'}-${mode}`
 let hostRef = null, regionRef = null, liftsRef = false, leavesRef = [], paneHeadRef = null, treeRef = null
 const rowHosts = [], rowBoxes = []
@@ -531,27 +582,43 @@ try {
   }
 
   if (theme.backdrop && theme.backdropTree && !input.shader) {
-    const sanitize = S('sanitizeScene')
-    const rawSvg = theme.backdropTree.type === 'Svg' ? theme.backdropTree.props?.source : null
-    if (sanitize && typeof rawSvg === 'string') {
-      const cleaned = sanitize(rawSvg)
-      report.backdrop = { chars: rawSvg.length, accepted: cleaned !== null }
-      if (cleaned === null) baseDiags.push({ code: 'BACKDROP_SCENE_REFUSED', severity: 'error', message: `Desktop's scene sanitizer refused the Backdrop Svg (${rawSvg.length} chars; max 131,072, pure <svg> with no <image> or embedded fonts)` })
+    const allowMotion = frameNo !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const site = (allowMotion && S('backdropMovingSite')) || S('backdropSite')
+    const given = svgSources(theme.backdropTree), { shaped, said } = sceneShape(site, theme.backdropTree)
+    const markup = S('playedScene')?.(theme.backdropTree) ?? null
+    if (given.length) {
+      const chars = given.reduce((n, s) => n + s.length, 0), accepted = svgSources(shaped).length === given.length
+      report.backdrop = { chars, accepted }
+      // The still copy has a limit of its own, so a scene can play and still be missing wherever nothing may move.
+      const what = markup === null ? `leaves out ${given.length > 1 ? 'an Svg of the Backdrop' : 'the Backdrop Svg'}` : 'draws the Backdrop Svg only while it moves, and leaves it out with reduced motion'
+      if (!accepted) baseDiags.push({ code: 'BACKDROP_SCENE_REFUSED', severity: 'error', message: `Desktop ${what} (${chars} chars). ${said || 'It takes one whole <svg>, of at most 131,072 chars once Desktop has spelled out every tag and color'}` })
     }
     const layer = S('backdropLayer')(document)
     ground.prepend(layer)
     S('backdropMark')(layer, theme.backdrop.scene)
+    const played = allowMotion && markup !== null ? playedMarkup(markup, layer, S) : null
+    if (report.backdrop?.accepted && played === null) {
+      const why = heldStill(theme.backdropTree, { S, markup, allowMotion })
+      if (why) baseDiags.push({ code: 'SCENE_HELD_STILL', severity: 'warn', message: why })
+    }
     const holder = document.createElement('div'); holder.className = 'absolute inset-0'
     const host = document.createElement('div'); host.className = 'absolute inset-0'; host.setAttribute('data-plugin-drawn', 'Backdrop'); host.setAttribute('data-engine-swaps-once-loaded', '')
-    holder.appendChild(host); layer.appendChild(holder)
-    const allowMotion = frameNo !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches
-    const site = (allowMotion && S('backdropMovingSite')) || S('backdropSite')
-    attach(host, site.surfaceCss)
-    E('build')(host, site.shapeTree(theme.backdropTree), { handlers, clients: null, liftsHoverCards: false })
+    layer.appendChild(holder)
+    if (played !== null) {
+      // Desktop plays a mod's own scene as an image of the whole layer, and hides the still copy that the site draws.
+      const img = document.createElement('img')
+      img.className = 'absolute inset-0 size-full max-w-none'; img.alt = ''
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(played.toWellFormed())}`
+      holder.appendChild(img)
+    } else {
+      holder.appendChild(host)
+      attach(host, site.surfaceCss)
+      E('build')(host, shaped, { handlers, clients: null, liftsHoverCards: false })
+    }
     if (theme.backdrop.glass) { S('glass')(frame, theme.backdrop.glass, mode); report.steps.push('glass') }
     S('backdropOn')(frame)
     report.steps.push('backdrop')
-    await new Promise((ok) => { const img = host.shadowRoot.querySelector('img'); if (!img || img.complete) ok(); else { img.onload = img.onerror = ok } })
+    await new Promise((ok) => { const img = (host.shadowRoot ?? holder).querySelector('img'); if (!img || img.complete) ok(); else { img.onload = img.onerror = ok } })
   }
 
   // The Shader, in the app's own worker, driven with the messages the PointerBackdrop chunk sends.
@@ -1023,4 +1090,4 @@ window.__done = true
 resolveDone(report.failed ?? 'ok')
 }
 
-export { withWireHandles, collectDegraded, checkWireTree, wireVerdict, treeToDraw, literalColor, linkInk, styleInk, hasInk, engineRef, loadStylesheets }
+export { withWireHandles, collectDegraded, checkWireTree, wireVerdict, treeToDraw, heldStill, literalColor, linkInk, styleInk, hasInk, engineRef, loadStylesheets }

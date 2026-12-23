@@ -228,7 +228,7 @@ describe("locator", () => {
     assert.strictEqual(fs.readFileSync(path.join(bundle, "assets", "shader-worker-Ab_1.js"), "utf8").includes("preview-metrics"), false, "the app's own worker file stays as extracted");
   });
 
-  test("extracts optional footer, stillGround, backdropMovingSite, ThemeStyle and wire-validator anchors when present", async () => {
+  test("extracts optional footer, stillGround, backdropMovingSite, moving-scene, ThemeStyle and wire-validator anchors when present", async () => {
     const { locate } = await load("locate.mjs");
     const bundle = fakeBundle();
     const v1 = path.join(bundle, "assets", "v1");
@@ -237,7 +237,9 @@ describe("locator", () => {
       "ENGINE_MOUNTS;",
       'function Ea(e,t,n){let r=Q(e,"data-engine-glass")}',
       'function ua(e){if(!F(e)||ia(e.scene)||ia(e.glass))return null;let{color:t}=e;return{style:{}}}',
-      'function Ia(e){if(e.length>131072)return null;return e}',
+      'function Yk(e){let t=IA(e)?void 0:lB(e),n=t===void 0?null:q6(t);return n?.isMoving===!0?n.markup:null}',
+      'let u=Dk(e)(),d=Dg(t,i);return t1({image:e,box:l,markup:u===null?d:kZ(d,u)})',
+      'try{let e=q6(u_(r,J,Y));if(e===null)throw XF(Error("x"))}catch{}',
       "var oo={surfaceCss:ya,shapeTree:ao(Va)},so={surfaceCss:ya,shapeTree:sh(x)};function lz(e){return{matchMedia:1}}",
       'function lo(e){let t=e.createElement("div");return t.setAttribute("aria-hidden","true"),t.setAttribute("inert",""),t}',
       'function uo(e,t){e.toggleAttribute("data-engine-backdrop-unseen",!t)}',
@@ -247,7 +249,7 @@ describe("locator", () => {
     fs.writeFileSync(path.join(v1, "style.js"), 'function ze(e){try{if(!Be(e))throw new P(`style may hold at most 1`)}catch{}}function rn(e,t){let n=new Map,r=[],i=(e,t)=>{for(let[r,i]of Object.entries(t))i!==void 0&&n.set(`--engine-${e}`,i)};return{variables:n}}export{Cn as ThemeStyle};');
     fs.writeFileSync(path.join(v1, "wire.js"), 'var x="pressableLinks",y="client_modules",z=262144;function At(e){if(!Ae(typeof e=="object"&&e&&"tree"in e?e.tree:void 0))return null;return e}');
     const r = locate(bundle);
-    assert.deepStrictEqual(r.extra, { footerSite: "Wh", footerCss: "Uh", footerShaper: "Vh", backdropMovingSite: "oo", stillGround: "ua", sanitizeScene: "Ia" });
+    assert.deepStrictEqual(r.extra, { footerSite: "Wh", footerCss: "Uh", footerShaper: "Vh", backdropMovingSite: "oo", stillGround: "ua", playedScene: "Yk", sceneInk: "Dk", sceneInMode: "Dg", sceneWithInk: "kZ", playableScene: "q6", sceneAtSize: "u_" });
     assert.ok(r.sheets.includes("/assets/v1/style.css"));
     assert.strictEqual(r.themeStyle.patched, "/assets/v1/__preview-theme-style.js");
     assert.strictEqual(r.wire.patched, "/assets/v1/__preview-wire.js");
@@ -784,8 +786,17 @@ describe("wire verdict", () => {
     const bad = (n) => typeof n === "object" && n !== null && (["div", "span", "b"].includes(n.type) || (n.children ?? []).some(bad));
     return bad(arg.tree) ? null : { tree: arg.tree };
   };
-  let checkWireTree, wireVerdict, treeToDraw;
-  before(async () => { ({ checkWireTree, wireVerdict, treeToDraw } = await load("page/preview.js")); });
+  let checkWireTree, wireVerdict, treeToDraw, heldStill;
+  before(async () => { ({ checkWireTree, wireVerdict, treeToDraw, heldStill } = await load("page/preview.js")); });
+
+  test("a scene with motion is no still one when Desktop moves it itself, and one the preview cannot play says so in frames", () => {
+    const svg = (source) => ({ type: "Svg", props: { source } }), moving = svg("<svg><animate/></svg>");
+    const ask = (shapeTree, allowMotion, tree = moving) => heldStill(tree, { S: (k) => ({ backdropMovingSite: { shapeTree } })[k], markup: null, allowMotion });
+    const keeps = (tree) => ({ ...tree, props: { ...tree.props, isInteractive: true } }), strips = () => svg("<svg></svg>");
+    assert.strictEqual(ask(keeps, true), null);
+    assert.match(ask(strips, true), /^these frames show the still copy of a scene that has motion: the preview could not play it as this Desktop build does$/);
+    assert.deepStrictEqual([ask(strips, false), ask(strips, true, svg("<svg><rect/></svg>"))], [null, null]);
+  });
   const verdict = (tree, validator, missing = null) => { const { parsedTree, ...info } = checkWireTree(tree, validator, true); return wireVerdict(info, missing); };
   const wide = { type: "Box", props: {}, children: Array.from({ length: 2001 }, () => "x") };
   // Hands the tree back with each Svg whose alt is empty degraded to a fragment: a stand-in rule, not 18.19841's schema,

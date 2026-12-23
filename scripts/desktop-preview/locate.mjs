@@ -158,8 +158,12 @@ export function locate(bundle) {
   const bdEsc = n.backdropSite.value.replace(/\$/g, '\\$')
   const extraS = {
     ...opt(sitesFile, S, `var (${ID})=\\{surfaceCss:${ID},shapeTree:${ID}\\(${ID}\\)\\},${bdEsc}=\\{surfaceCss:`, ['backdropMovingSite']),
+    // How Desktop plays a mod's own scene: the markup of a tree that moves, in one color mode, with the app's letters and
+    // text color, at one size.
+    ...opt(sitesFile, S, `function (${ID})\\(e\\)\\{let t=${ID}\\(e\\)\\?void 0:${ID}\\(e\\),n=t===void 0\\?null:${ID}\\(t\\);return n\\?\\.isMoving===!0\\?n\\.markup:null\\}`, ['playedScene']),
+    ...opt(sitesFile, S, `let ${ID}=(${ID})\\(e\\)\\(\\),${ID}=(${ID})\\(t,${ID}\\);return ${ID}\\(\\{image:e,box:l,markup:${ID}===null\\?${ID}:(${ID})\\(`, ['sceneInk', 'sceneInMode', 'sceneWithInk']),
+    ...opt(sitesFile, S, `let e=(${ID})\\((${ID})\\(r,${ID},${ID}\\)\\);if\\(e===null\\)throw`, ['playableScene', 'sceneAtSize']),
     ...opt(sitesFile, S, GROUND, ['stillGround']),
-    ...opt(sitesFile, S, `function (${ID})\\(e\\)\\{if\\(e\\.length>131072\\)return null`, ['sanitizeScene']),
   }
   const ground = extraS.stillGround ? null : groundCopy(v1, jsFiles, readJs)
   // The engine and sites chunks get an appended export line; the class names stay as data.

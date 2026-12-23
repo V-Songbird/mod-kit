@@ -766,6 +766,76 @@ describe("the real app", () => {
     }
   });
 
+  /** Draws a theme whose Backdrop is `tree`. */
+  const drawScene = (tree, ...more) => {
+    const dir = tmp(), file = path.join(dir, "theme.json"), out = path.join(dir, "shots");
+    fs.writeFileSync(file, JSON.stringify({ backdrop: { scene: "toy" }, backdropTree: tree }));
+    return run(["--site", "theme", "--theme", file, "--shots", out, ...more]).then((r) => ({ ...r, out }));
+  };
+  const scene = (body, head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">') => ({ type: "Svg", props: { source: `${head}${body}</svg>`, alt: "scene" } });
+
+  test("a theme's scene is drawn at the moment asked for, as Desktop plays it, and rests with reduced motion", async (t) => {
+    const skip = await missing();
+    if (skip) return t.skip(skip);
+    // Without a viewBox Desktop draws it unscaled at the top left. Both bars move 300 px in a second. The word names no
+    // letters and no color, so it takes the app's.
+    const bar = (y, more) => `<rect x="20" y="${y}" width="60" height="50" ${more}`;
+    const tree = scene(`<style>@keyframes go{to{transform:translateX(300px)}}.a{animation:go 1s linear forwards;fill:light-dark(#cc0000,#0000cc)}</style><rect width="400" height="600" fill="#ffcc00"/><text x="20" y="590" font-size="36" fill="currentColor">Words</text>${bar(400, 'class="a"/>')}${bar(500, 'fill="#00aa00"><animate attributeName="x" from="20" to="320" dur="1s" fill="freeze"/></rect>')}`, '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600">');
+    const [plays, rests] = await Promise.all([[], ["--reduced-motion"]].map((more) => drawScene(tree, "--size", "800x700", "--times", "0,500", ...more)));
+    for (const r of [plays, rests]) {
+      assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /^diagnostics light: none in 2 frames\ndiagnostics dark: none in 2 frames$/m);
+    }
+    const runs = (file, y) => {
+      const { rows, size } = pixels(file), out = [];
+      for (let x = 0; x < 400; x++) { const c = rows[y].toString("hex", x * size, x * size + 3); if (out.at(-1)?.[0] === c) out.at(-1)[1]++; else out.push([c, 1]); }
+      return out;
+    };
+    for (const [mode, first] of [["light", "cc0000"], ["dark", "0000cc"]]) {
+      for (const [r, frame, x] of [[plays, "0000", 20], [plays, "0001", 170], [rests, "0000", 20], [rests, "0001", 20]]) {
+        const file = path.join(r.out, `frame-${frame}-${mode}.png`);
+        assert.deepStrictEqual([runs(file, 425), runs(file, 525)], [first, "00aa00"].map((c) => [["ffcc00", x], [c, 60], ["ffcc00", 340 - x]]), file);
+      }
+      const words = [plays, rests].map((r) => { const { rows, size } = pixels(path.join(r.out, `frame-0001-${mode}.png`)); return rows.slice(555, 599).map((row) => row.toString("hex", 0, 400 * size)).join("\n"); });
+      assert.match(words[1], /^(ffcc00)+(?!ffcc00)\w/m, `${mode}: the still copy has the word`);
+      assert.ok(words[0] === words[1], `${mode}: the word has the letters and the color of the still copy`);
+    }
+  });
+
+  test("a scene that Desktop never moves, or leaves out, says which part of it is why", async (t) => {
+    const skip = await missing();
+    if (skip) return t.skip(skip);
+    const go = "@keyframes go{to{transform:translateX(90px)}}circle{animation:go 1s linear infinite}";
+    const body = `<style>${go}</style><circle cx="200" cy="150" r="100" fill="#cc0000"/>`, held = "SCENE_HELD_STILL (Desktop draws this scene but never moves it: its player ";
+    const still = '<circle cx="200" cy="150" r="100" fill="#cc0000"/>', [long, longToo] = [still, body].map((b) => scene(b + "<g/>".repeat(20000))), many = scene(body + '<mask id="a-b"/>'.repeat(257));
+    const out = ({ props }, why, does = "leaves out the Backdrop Svg") => `BACKDROP_SCENE_REFUSED (Desktop ${does} (${props.source.length} chars). ${why})`;
+    const tooLong = "It takes one whole <svg>, of at most 131,072 chars once Desktop has spelled out every tag and color", plays = "draws the Backdrop Svg only while it moves, and leaves it out with reduced motion";
+    const cases = [
+      [scene(`${body}<foreignObject width="9" height="9"/>`), 0, `${held}does not take <foreignObject>)`],
+      [scene(`${body}<use href="https://example.com/a.svg#b"/>`), 0, `${held}does not take href="https://example.com/a.svg#b" on <use>)`],
+      [scene(`<style>circle{fill:#cc0000}/* a glow(soft) */${go}</style>${body}`), 0, `${held}does not take this in its <style>: /* a glow(soft) */@keyframes go{)`],
+      [scene(body.replace('"200"', "200")), 0, `${held}takes well-formed XML alone)`],
+      [scene(body, '<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">'), 0, `${held}takes nothing beside the <svg>, such as a doctype)`],
+      [box(scene(body), text("hi")), 0, `${held}takes a tree of one Svg alone)`],
+      [long, 1, out(long, tooLong)],
+      [longToo, 1, out(longToo, tooLong, plays)],
+      [box(many), 1, out(many, "backdrop scene: an Svg is past a limit (paints 257 > 256), so it is left out or held still. Simplify the Svg.")],
+      [scene(body), 0, "none"],
+      [box(scene(`<desc>Sky animation: none</desc>${still}`)), 0, "none"],
+      [longToo, 1, `${out(longToo, tooLong, plays)} in 1 of 1 frames, first frame-0000-light`, "--times", "0"],
+      [scene(still), 0, "none in 1 frames", "--times", "0"],
+    ];
+    for (let i = 0; i < cases.length; i += 3) {
+      const some = cases.slice(i, i + 3);
+      for (const [k, r] of (await Promise.all(some.map(([tree, , , ...more]) => drawScene(tree, "--modes", "light", "--size", "800x600", ...more)))).entries()) {
+        const [, code, said, ...more] = some[k], { rows, size } = pixels(path.join(r.out, more.length ? "frame-0000-light.png" : "preview-light.png"));
+        assert.deepStrictEqual([/^diagnostics light: (.*)$/m.exec(r.stdout)?.[1], r.code], [said, code], r.stdout + r.stderr);
+        const isThere = code === 0 || more.length > 0;
+        assert.strictEqual(rows[450].toString("hex", 400 * size, 400 * size + 3) === "cc0000", isThere, `${said}: the scene is ${isThere ? "" : "not "}in the picture`);
+      }
+    }
+  });
+
   test("a window too short for the band says how much is above the picture, and the size it names shows it all", async (t) => {
     const skip = await missing();
     if (skip) return t.skip(skip);

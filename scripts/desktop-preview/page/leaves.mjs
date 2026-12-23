@@ -2,11 +2,12 @@
 // app's own lazy component fills with the formatted content. That component needs the app's React providers, which
 // this page does not have, so a leaf whose holder is still empty was not drawn.
 
-/** Every Client node of a tree. */
-export function clientsIn(node) {
+/** Every node of one type in a tree. */
+function nodesIn(node, type) {
   if (!node || typeof node !== 'object') return []
-  return [...(node.type === 'Client' ? [node] : []), ...(Array.isArray(node.children) ? node.children.flatMap(clientsIn) : [])]
+  return [...(node.type === type ? [node] : []), ...(Array.isArray(node.children) ? node.children.flatMap((n) => nodesIn(n, type)) : [])]
 }
+export const clientsIn = (tree) => nodesIn(tree, 'Client'), svgsIn = (tree) => nodesIn(tree, 'Svg')
 
 /** The diagnostic for the Client modules of a drawing, or null without one: Desktop runs them in a runner of its own. */
 export function undrawnClients(clients) {

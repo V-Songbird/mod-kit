@@ -5,7 +5,7 @@
 // skills/mod-native-guide/references/builds-and-rules.md:
 // a painting prop takes a ThemeKey, which follows the person's theme. A raw color
 // (hex, rgb(), hsl() or a CSS color name) in a mod's source is a violation unless the
-// exceptions file lists that file and value with the owner's approval and its date.
+// exceptions file lists that file and value with the approval and its date.
 // Constants and object bindings passed to painting props (including ternary/logical
 // expressions and local relative imports) are resolved to their string values.
 // A theme's colors are raw by nature (makeColors inputs, glass.tint, message colors): in a mod whose source calls
@@ -13,7 +13,8 @@
 // file also paints a prop by name (color={x}), and a raw value given to a painting prop stays a violation. The
 // generated make-colors.js helper is not read.
 // ThemeKey is read from the engine's own types file, never from a copy kept here: --types, or else the
-// .claude-plugin/types/claude-code/index.d.ts the engine lays in the first mod named that has one.
+// .claude-plugin/types/claude-code/index.d.ts the engine lays in the first mod named that has one. Four keys that paint
+// though the types leave them out pass too (UNTYPED_KEYS).
 // Usage: node scripts/check-mod-colors.js [--types <claude-code.d.ts>] [--exceptions <json>] [--json <out>] <mod dir>...
 // Exit 0: no violations. 1: violations, unapproved or stale exceptions. 2: bad arguments, unreadable files or no types file.
 const fs = require('node:fs')
@@ -30,25 +31,58 @@ const printHelp = () => {
 
 const normalizeRelPath = (p) => String(p ?? '').trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+/g, '/').replace(/\/$/, '')
 
+// Keys the types leave out and still say work: "Another key the theme holds resolves too". They do not name them, so each
+// one here was seen to paint in the terminal's themes and in Claude Desktop. Any other name paints plain ink, silently.
+const UNTYPED_KEYS = ['userMessageBackground', 'composerSidebarBackground', 'rate_limit_fill', 'rate_limit_empty']
+
 const CSS_NAMES = new Set('black white red green blue yellow cyan magenta gray grey orange purple pink brown silver gold navy teal maroon olive lime aqua fuchsia transparent'.split(' '))
 
-function files(d, out = []) {
+/** Every file of a mod whose code can draw: not its tests, its types, its packages or a hidden folder. */
+function sourceFiles(d, out = []) {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, e.name)
-    if (e.isDirectory()) { if (!/^(node_modules|types|\.claude-plugin)$/.test(e.name)) files(p, out) }
+    if (e.isDirectory()) { if (!/^(\.|node_modules$|types$|tests$)/.test(e.name)) sourceFiles(p, out) }
     else if (/\.(tsx?|jsx?|mjs)$/.test(e.name) && !/\.test\.|\.d\.ts$/.test(e.name)) out.push(p)
   }
   return out
 }
 
-// Strips // and /* */ comments while keeping string literals intact and preserving newline count for exact line numbers.
+// What comes before a `/` that starts a regex. After anything else, such as a value or a `<`, it is a division or a tag.
+const REGEX_AFTER = /(?:^|[(,=:[!&|?{;]|=>|\b(?:return|typeof|case|in|of|void|throw|else|do|await|yield))\s*$/
+
+// The length of the regex that starts at `i`, or 0 when no `/` closes it on its line or the one that would is a JSX tag's.
+function regexLength(src, i) {
+  let inClass = false
+  for (let k = i + 1; k < src.length && src[k] !== '\n'; k++) {
+    if (src[k] === '\\') k++
+    else if (src[k] === '[') inClass = true
+    else if (src[k] === ']') inClass = false
+    else if (src[k] === '/' && !inClass) return src[k + 1] === '>' || (src[k - 1] === '<' && /^[A-Za-z][\w.]*\s*>/.test(src.slice(k + 1, k + 60))) ? 0 : k + 1 - i
+  }
+  return 0
+}
+
+// Blanks // and /* */ comments and the inside of every regex, whose quotes and brackets would mislead the readers below.
+// Strings and templates stay whole, and every offset and line stays as it was.
 function stripComments(src) {
   let out = ''
   let i = 0
   const tplDepth = []
+  const template = () => {
+    while (i < src.length) {
+      if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
+      else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); return }
+      else { out += src[i]; const done = src[i] === '`'; i++; if (done) return }
+    }
+  }
   while (i < src.length) {
     const c = src[i], n = src[i + 1]
-    if (c === '/' && n === '/') {
+    const regex = c === '/' && n !== '/' && n !== '*' && REGEX_AFTER.test(out.slice(-40)) ? regexLength(src, i) : 0
+    if (regex) {
+      out += `/${' '.repeat(regex - 2)}/`; i += regex
+    } else if (c === '/' && n === '/' && /\b(?:https?|wss?|file):$/.test(out.slice(-6))) {
+      out += '//'; i += 2 // a URL in JSX text
+    } else if (c === '/' && n === '/') {
       out += '  '; i += 2
       while (i < src.length && src[i] !== '\n') { out += src[i] === '\r' ? '\r' : ' '; i++ }
     } else if (c === '/' && n === '*') {
@@ -58,30 +92,20 @@ function stripComments(src) {
       }
       if (i < src.length) { out += '  '; i += 2 }
     } else if (c === '"' || c === "'") {
+      // No string holds a line break, so an apostrophe in JSX text ends with its line.
       const q = c; out += c; i++
-      while (i < src.length) {
+      while (i < src.length && src[i] !== '\n') {
         if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
         else { out += src[i]; const done = src[i] === q; i++; if (done) break }
       }
     } else if (c === '`') {
       out += c; i++
-      while (i < src.length) {
-        if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
-        else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
-        else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
-      }
+      template()
     } else if (c === '{' && tplDepth.length) {
       tplDepth[tplDepth.length - 1]++; out += c; i++
     } else if (c === '}' && tplDepth.length) {
       tplDepth[tplDepth.length - 1]--; out += c; i++
-      if (tplDepth[tplDepth.length - 1] === 0) {
-        tplDepth.pop()
-        while (i < src.length) {
-          if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
-          else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
-          else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
-        }
-      }
+      if (tplDepth[tplDepth.length - 1] === 0) { tplDepth.pop(); template() }
     } else {
       out += c; i++
     }
@@ -165,6 +189,8 @@ function unwrapExpr(raw) {
     if (s.startsWith('(') && s.endsWith(')') && readBalanced(s, 0, '(', ')').end === s.length) {
       s = s.slice(1, -1).trim(); continue
     }
+    // In `ok ? 'success' as const : 'red'` the type belongs to one branch: each branch loses its own once it is split off.
+    if (splitTernary(s) || ['??', '||', '&&'].some((op) => splitTopLevel(s, op).length > 1)) break
     const stripped = s.replace(/\s+(?:as|satisfies)\s+[A-Za-z_$][\w$.<>,\s[\]|&'"()?:-]*$/, '').replace(/!+$/, '').trim()
     if (stripped !== s) { s = stripped; continue }
     break
@@ -405,10 +431,17 @@ function resolveExpr(raw, env, currentFile, atIndex, inline, sameFile, seen = ne
   // Direct string literal
   if ((expr[0] === '"' || expr[0] === "'" || expr[0] === '`')) {
     const lit = readStringLiteral(expr, 0)
-    if (lit && lit.end === expr.length && !lit.hasInterp) {
-      out.push({ value: lit.text, inline, sameFile })
+    if (lit && lit.end === expr.length) {
+      if (!lit.hasInterp) out.push({ value: lit.text, inline, sameFile })
+      // A color put together from pieces is as raw as one written whole.
+      else if (/^(?:#|rgba?\(|hsla?\()/i.test(lit.text)) out.push({ value: lit.text, inline, sameFile, isBuilt: true })
       return out
     }
+  }
+  const sum = splitTopLevel(expr, '+')
+  if (sum.length > 1 && /^["'`](?:#|rgba?\(|hsla?\()/i.test(sum[0].trim())) {
+    out.push({ value: expr.replace(/\s+/g, ' '), inline, sameFile, isBuilt: true })
+    return out
   }
   // Ternary: evaluate consequent and alternate only (never the condition)
   const tern = splitTernary(expr)
@@ -486,7 +519,7 @@ function normalizeExceptions(rawExceptions, names) {
     if (at >= 0) {
       mod = parts[at]
       file = parts.slice(at + 1).join('/')
-    } else if (names.length === 1 && parts[0] === 'hooks') {
+    } else if (names.length === 1 && ['hooks', 'src'].includes(parts[0])) {
       mod = names[0]
       file = norm
     }
@@ -533,7 +566,7 @@ function checkModColors({ mods, types = null, exceptionsFile = null, rawExceptio
   for (const mod of mods) {
     const root = path.resolve(mod)
     const modName = path.basename(root)
-    const sources = files(root).map(f => {
+    const sources = sourceFiles(root).map(f => {
       const raw = fs.readFileSync(f, 'utf8')
       return { f, raw, clean: stripComments(raw) }
     }).filter(({ raw }) => !GENERATED.test(raw))
@@ -575,11 +608,12 @@ function checkModColors({ mods, types = null, exceptionsFile = null, rawExceptio
           continue
         }
         const at = { mod: modName, file: relf, line: lineOf(m.index) }
-        for (const { value: v, inline, sameFile } of resolved) {
-          if (!v || THEME.has(v)) continue
-          const raw = /^#|^rgba?\(|^hsla?\(/i.test(v)
-          const norm = raw ? v.replace(/\(.*$/, '') : v
-          if (raw) {
+        for (const { value: v, inline, sameFile, isBuilt } of resolved) {
+          if (!v || THEME.has(v) || UNTYPED_KEYS.includes(v)) continue
+          const raw = isBuilt || /^#|^rgba?\(|^hsla?\(/i.test(v)
+          const norm = isBuilt ? v : raw ? v.replace(/\(.*$/, '') : v
+          // The literal rule below reads a color written whole and any rgb( or hsl(, never a # and its pieces.
+          if (raw && !(isBuilt && /^["'`]?#/.test(v))) {
             if (inline && !isTheme) continue // the literal rule below reports it once
             if (!inline && sameFile) continue // already reported once by the literal rule at its declaration
           }
@@ -674,4 +708,4 @@ if (require.main === module) {
   process.exit(main(process.argv.slice(2)))
 }
 
-module.exports = { checkModColors, UsageError, normalizeRelPath, resolveMemberChain }
+module.exports = { checkModColors, UsageError, normalizeRelPath, resolveMemberChain, sourceFiles, stripComments }

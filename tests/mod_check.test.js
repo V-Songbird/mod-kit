@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "mod-check.mjs");
 const FIX = path.join(__dirname, "fixtures", "mod-check");
@@ -172,7 +173,23 @@ test("a mod with no tsconfig.json is type-checked against the bundled types, and
     fs.writeFileSync(src, "import { version } from 'claude-code'\nexport const v: number = version\n");
     const bad = check(["--only", "types", mod], root);
     assert.equal(bad.status, 1);
-    assert.deepEqual(bad.report.mods[0].checks[0].findings.map((f) => [f.file, f.line, f.rule]), [["hooks/register.ts", 2, "TS2322"]]);
+    const found = (r) => r.report.mods[0].checks[0].findings?.map((f) => [f.file, f.line, f.rule]);
+    assert.deepEqual(found(bad), [["hooks/register.ts", 2, "TS2322"]]);
+    // A mod just written extends the engine's config before any session has laid it, which tsc alone cannot read.
+    fs.writeFileSync(path.join(mod, "tsconfig.json"), JSON.stringify({ extends: "./.claude-plugin/types/tsconfig.json", include: ["hooks"] }));
+    const waiting = check(["--only", "types", mod], root);
+    assert.equal(waiting.status, 1, JSON.stringify(waiting.report));
+    assert.deepEqual(found(waiting), [["hooks/register.ts", 2, "TS2322"]]);
+    fs.writeFileSync(src, "import { version } from 'claude-code'\nexport const v: string = version\n");
+    assert.equal(check(["--only", "types", mod], root).report.mods[0].checks[0].status, "pass");
+    // What that file covers is covered here too, and one this check cannot read is an error, never a pass.
+    fs.mkdirSync(path.join(mod, "src"));
+    fs.writeFileSync(path.join(mod, "src", "broken.ts"), "const x: number = 'bad'\nexport {}\n");
+    const covers = (config) => { fs.writeFileSync(path.join(mod, "tsconfig.json"), typeof config === "string" ? config : JSON.stringify({ extends: "./.claude-plugin/types/tsconfig.json", ...config })); return check(["--only", "types", mod], root); };
+    for (const config of [{ include: ["hooks", "./src"] }, {}, { files: ["src/broken.ts"] }]) assert.deepEqual(found(covers(config)), [["src/broken.ts", 1, "TS2322"]], JSON.stringify(config));
+    assert.equal(covers({ include: ["hooks"] }).status, 0, "a file it leaves out stays out");
+    assert.equal(covers({ include: ["hooks", "src"], compilerOptions: { strict: false, noUnusedLocals: true } }).report.mods[0].checks[0].findings.length, 2, "its own options hold");
+    for (const config of ['{ "extends": "./.claude-plugin/types/tsconfig.json", /* mine */ "include": ["hooks"] }', { compilerOptions: { paths: { "~/*": ["./src/*"] } } }]) assert.equal(covers(config).report.mods[0].checks[0].status, "error", JSON.stringify(config));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -462,7 +479,7 @@ test("claudeCheck resolves claude shell-free (handles spaces and & in folder pat
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-claude-shellfree-"));
   const envWithPath = (pathVal) => {
     const env = { ...process.env, MOD_KIT_BUNDLED_SKILLS: NO_BUNDLED };
-    for (const k of Object.keys(env)) if (k.toLowerCase() === "path") delete env[k];
+    for (const k of Object.keys(env)) if (["path", "claude_code_execpath"].includes(k.toLowerCase())) delete env[k];
     env[process.platform === "win32" ? "Path" : "PATH"] = pathVal;
     return env;
   };
@@ -602,7 +619,6 @@ test("--allow normalizes path separators, prefixes and ./, rejects loose suffix 
 });
 
 test("signal kills and null-status exits map to error (exit 2) rather than fail (exit 1)", async () => {
-  const { pathToFileURL } = require("node:url");
   const modCheck = await import(pathToFileURL(SCRIPT).href);
   const fakeResolver = () => ({ cmd: "fake", prefix: [] });
 
@@ -656,4 +672,252 @@ test("colors check runs in-process without spawning child node processes", () =>
   const r = check(["--only", "colors", "--types", path.join(COLORS, "types.d.ts"), "--exceptions", path.join(COLORS, "exceptions.json"), path.join(COLORS, "pass-mod")]);
   assert.equal(r.status, 0, JSON.stringify(r.report));
   assert.equal(r.report.mods[0].checks[0].status, "pass");
+});
+
+/** A mod folder of its own under a temp folder: `files` maps a path inside it to its text. */
+function makeMod(name, files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-made-"));
+  after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const mod = path.join(root, name);
+  const all = { ".claude-plugin/plugin.json": JSON.stringify({ name, version: "0.1.0", description: "x" }), ...files };
+  for (const [file, text] of Object.entries(all)) {
+    fs.mkdirSync(path.dirname(path.join(mod, file)), { recursive: true });
+    fs.writeFileSync(path.join(mod, file), Array.isArray(text) ? `${text.join("\n")}\n` : text);
+  }
+  return mod;
+}
+const lookOf = (mod, extra = []) => check(["--only", "look", ...extra, mod]);
+
+test("a regex that holds a comment's opening or a quote hides nothing below it from the look and colors checks", () => {
+  const mod = makeMod("regex-mod", {
+    "hooks/register.tsx": [
+      "import type { Register } from 'claude-code'",
+      "const GLOB = /[/*]/, QUOTE = /[\"'`]/",
+      "const share = (used: number, all: number) => used / all // kept: a division, then a comment",
+      "export const register: Register = (on) => {",
+      "  on('ui.render', { component: 'Pane', requestId: 'x' }, async ($, e) => { const { Text } = $.ui.resolve(e); return <Text color=\"#123456\">USAGE</Text> })",
+      "}",
+    ],
+  });
+  const r = check(["--only", "look,colors", "--types", path.join(COLORS, "types.d.ts"), mod]);
+  assert.equal(r.status, 1, JSON.stringify(r.report));
+  assert.deepEqual(
+    r.report.mods[0].checks.flatMap((c) => c.findings.map((f) => `${c.check}:${f.line}:${f.value}`)).sort(),
+    ["colors:5:#123456", "look:5:USAGE"]
+  );
+});
+
+test("a URL, a path and an apostrophe in JSX text hide nothing after them", () => {
+  const mod = makeMod("url-mod", {
+    "hooks/register.tsx": [
+      "import type { Register } from 'claude-code'",
+      "export const register: Register = (on) => {",
+      "  on('ui.render', { component: 'Pane', requestId: 'x' }, async ($, e) => { const { Box, Text } = $.ui.resolve(e); return <Box>",
+      "    <Text>https://example.com</Text><Text>MONTHLY</Text>",
+      "    <Text>Don't open https://example.com/* yet</Text>",
+      "    <Text>Kept in: /home</Text><Text>USAGE</Text><Text>{e.surface}: /tmp</Text><Text>TOTAL</Text>",
+      "  </Box> })",
+      "}",
+    ],
+  });
+  const r = lookOf(mod);
+  assert.equal(r.status, 1, JSON.stringify(r.report));
+  assert.deepEqual(values(r), ["caps:9:MONTHLY", "caps:9:TOTAL", "caps:9:USAGE"]);
+});
+
+test("words in parentheses, a bare < and a tag this check does not know are read as text, and the check ends", () => {
+  const mod = makeMod("paren-mod", {
+    "hooks/register.tsx": [
+      "import type { Register } from 'claude-code'",
+      "export const register: Register = (on) => {",
+      "  on('ui.render', { component: 'Pane', requestId: 'x' }, async ($, e) => { const { Box, Text } = $.ui.resolve(e); return <Box>",
+      "    <Text>(EMPTY)</Text><Text>1 < 2 </div></Text><Text>USAGE</Text>",
+      "  </Box> })",
+      "}",
+    ],
+  });
+  // Its own process with a limit: the fault this guards against never came back.
+  const r = spawnSync(process.execPath, [SCRIPT, "--json", "--only", "look", mod], { encoding: "utf8", timeout: 20000, env: { ...process.env, MOD_KIT_BUNDLED_SKILLS: NO_BUNDLED } });
+  assert.equal(r.status, 1, r.error?.message ?? r.stdout + r.stderr);
+  assert.deepEqual(values({ report: JSON.parse(r.stdout) }), ["caps:9:EMPTY", "caps:9:USAGE"]);
+});
+
+test("the look check reads every folder the mod's code is in, but not its tests, and an allow entry can name a file there", () => {
+  const mod = makeMod("src-mod", {
+    "hooks/register.tsx": ["export { register } from '../src/band'"],
+    "tests/sample.ts": ["export const run = async ($) => { await $.ui.toast('DONE') }"],
+    "src/band.tsx": [
+      "import type { Register } from 'claude-code'",
+      "export const register: Register = (on) => { on('session.start', async ($) => { await $.ui.toast('USAGE is high') }) }",
+    ],
+  });
+  const r = lookOf(mod);
+  assert.equal(r.status, 1, JSON.stringify(r.report));
+  assert.deepEqual(r.report.mods[0].checks[0].findings.map((f) => `${f.file}:${f.line}:${f.value}`), ["src/band.tsx:2:USAGE"]);
+  for (const file of ["src/band.tsx", "src-mod/src/band.tsx"]) {
+    const allow = path.join(path.dirname(mod), "allow.json");
+    fs.writeFileSync(allow, JSON.stringify([{ file, value: "USAGE", reason: "x", by: "x", approved: "2026-01-02" }]));
+    assert.equal(lookOf(mod, ["--allow", allow]).status, 0, file);
+  }
+  const lib = makeMod("lib-mod", { "lib/ui/toasts.ts": ["export const run = async ($) => { await $.ui.toast('DONE') }"] });
+  assert.deepEqual(values(lookOf(lib)), ["caps:9:DONE"]);
+});
+
+test("a mod with no test file is skipped by test with the reason, and one whose only test is in node_modules too", () => {
+  const files = { "hooks/hooks.json": '{ "modules": ["./register.ts"] }', "hooks/register.ts": "export const register = () => {}" };
+  for (const mod of [makeMod("no-tests", files), makeMod("package-tests", { ...files, "node_modules/x/x.test.ts": "" })]) {
+    const r = check(["--only", "test", mod]);
+    assert.equal(r.status, 0);
+    assert.deepEqual(r.report.mods[0].checks.map((c) => `${c.status}:${c.reason}`), ["skipped:no *.test.ts or *.test.tsx, so nothing replayed its hooks. To write one, start from examples/pane.test.tsx of the plugin-authoring skill"]);
+  }
+});
+
+test("a mod with no code is skipped by look and colors, never passed", () => {
+  const r = check(["--only", "look,colors", makeMod("words-only", { "skills/x/SKILL.md": "x" })]);
+  assert.equal(r.status, 0);
+  assert.deepEqual(r.report.mods[0].checks.map((c) => `${c.check}:${c.status}:${c.reason}`).sort(), ["colors:skipped:no source files", "look:skipped:no source files"]);
+});
+
+test("a label in capitals fails beside a number, and a standard's name beside its number does not", () => {
+  const mod = (text) => makeMod("caps-mod", { "hooks/register.ts": [`export const register = (on) => { on('session.start', async ($) => { await $.ui.toast('${text}') }) }`] });
+  for (const [text, want] of [["USAGE 5h", ["caps:9:USAGE"]], ["3 FILES CHANGED", ["caps:9:FILES"]], ["Follows WCAG 2.2 and ISO 8601", []], ["DONE", ["caps:9:DONE"]]]) {
+    assert.deepEqual(values(lookOf(mod(text))), want, text);
+  }
+});
+
+test("a glass tint is judged against its own theme's scheme, in hex and in hsl()", () => {
+  const theme = (scheme, tint) => `{ style: {}, backdrop: { overrideColorScheme: '${scheme}', glass: { tint: '${tint}' } } }`;
+  const tints = (lines) => values(lookOf(makeMod("tint-mod", {
+    "hooks/register.ts": [...lines, "export const register = (on) => { on('session.start', async ($) => { await $.theme.set(DAY) }) }"],
+  }))).filter((v) => v.startsWith("theme-tint"));
+  const dark = "#10151c", pale = "#e8eef2";
+  // Side by side in one file, each theme's own scheme decides: neither borrows the first one's.
+  assert.deepEqual(tints([`const DAY = ${theme("light", pale)}`, `const NIGHT = ${theme("dark", dark)}`]), []);
+  assert.deepEqual(tints([`const DAY = ${theme("light", pale)}`, `const NIGHT = ${theme("dark", pale)}`]), [`theme-tint:themes:dark:${pale}`]);
+  assert.deepEqual(tints([`const NIGHT = ${theme("dark", dark)}`, `const DAY = ${theme("light", dark)}`]), [`theme-tint:themes:light:${dark}`]);
+  assert.deepEqual(tints([`const DAY = ${theme("light", "hsl(210, 30%, 92%)")}`]), []);
+  assert.deepEqual(tints([`const DAY = ${theme("light", "hsl(210 30% 9%)")}`]), ["theme-tint:themes:light:hsl(210 30% 9%)"]);
+  assert.deepEqual(tints([`const DAY = ${theme("dark", "hsl(0 0% 50%)")}`]), ["theme-tint:themes:dark:hsl(0 0% 50%)"]);
+});
+
+test("one SVG's reduced-motion rule does not excuse another SVG in the same file", () => {
+  const svg = (rule) => `\`<svg viewBox="0 0 9 9"><style>@keyframes d{to{opacity:.5}}${rule}</style></svg>\``;
+  const still = "@media (prefers-reduced-motion: reduce){.a{animation:none}}";
+  const motion = (lines) => values(lookOf(makeMod("motion-mod", {
+    "hooks/register.ts": [...lines, "export const register = (on) => { on('session.start', async ($) => { await $.theme.set({ style: {} }) }) }"],
+  }))).filter((v) => v.startsWith("theme-reduced-motion"));
+  assert.deepEqual(motion([`const A = ${svg(still)}`, `const B = ${svg(still)}`]), []);
+  assert.deepEqual(motion([`const A = ${svg(still)}`, `const B = ${svg("")}`]), ["theme-reduced-motion:themes:@keyframes"]);
+  // A rule kept in a constant and put in with ${...} counts, since the text it lands in is not known here.
+  assert.deepEqual(motion([`const STILL = '${still}'`, `const A = ${svg("${STILL}")}`]), []);
+});
+
+// What `claude plugin validate` 2.1.354 prints, with exit 0, for a module that does not type-check.
+const VALIDATE_WARNS = (mod) => [
+  `Validating plugin manifest: ${path.join(mod, ".claude-plugin", "plugin.json")}`,
+  "",
+  `Validating hooks: ${path.join(mod, "hooks", "hooks.json")}`,
+  "",
+  "  ❯ ./register.tsx calls: $.ui.resolve",
+  "",
+  `Validating hooks: ${path.join(mod, "hooks", "register.tsx")}`,
+  "",
+  "⚠ Found 2 warnings:",
+  "",
+  "  ❯ line 3, column 9: error TS2322: Type 'string' is not assignable to type 'number'.",
+  "  ❯ line 4, column 1: an ordinary warning",
+  "",
+  "✔ Validation passed with warnings",
+].join("\n");
+
+test("a type error that validate prints as a warning, with exit 0, is a finding", async () => {
+  const { claudeCheck } = await import(pathToFileURL(SCRIPT).href);
+  const mod = path.join(os.tmpdir(), "typed-mod");
+  const stub = (out) => claudeCheck("validate", mod, 1000, () => ({ status: 0, signal: null, out }), () => ({ cmd: "claude", prefix: [] }));
+  const r = stub(VALIDATE_WARNS(mod));
+  assert.equal(r.status, "fail");
+  assert.deepEqual(r.findings.map((f) => `${f.file}:${f.line}:${f.rule}`), ["hooks/register.tsx:3:TS2322"]);
+  assert.match(r.findings[0].message, /not assignable to type 'number'/);
+  assert.deepEqual(stub("✔ Validation passed"), { status: "pass" });
+});
+
+test("mod-check never passes a module whose own validate output names a type error", { skip: !HAS_CLAUDE && "claude is not on PATH" }, (t) => {
+  const mod = makeMod("typed-mod", {
+    "hooks/hooks.json": '{ "modules": ["./register.tsx"] }',
+    "hooks/register.tsx": ["import type { Register } from 'claude-code'", "export const register: Register = (on) => {", "  const n: number = 'x'", "  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => (n ? next(e) : next(e)))", "}"],
+  });
+  const direct = spawnSync("claude", ["plugin", "validate", `"${mod}"`], { shell: true, encoding: "utf8" });
+  if (!/error TS\d+/.test(`${direct.stdout}${direct.stderr}`)) return t.skip("this Claude Code's validate does not type-check");
+  const r = check(["--only", "validate", mod]);
+  assert.equal(r.status, 1, JSON.stringify(r.report));
+  assert.deepEqual(r.report.mods[0].checks[0].findings.map((f) => `${f.file}:${f.line}:${f.rule}`), ["hooks/register.tsx:3:TS2322"]);
+});
+
+test("a tsc that stops without naming an error never says the mod is clean", async () => {
+  const { tscCheck } = await import(pathToFileURL(SCRIPT).href);
+  const mod = path.join(FIX, "types-pass");
+  const stub = (status, out) => tscCheck(mod, mod, 1000, () => ({ status, signal: null, out }), () => ({ cmd: "tsc", prefix: [] }));
+  const crashed = stub(134, "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory");
+  assert.equal(crashed.status, "error");
+  assert.match(crashed.reason, /exit 134 .*was not checked/);
+  assert.match(crashed.output, /heap out of memory/);
+  assert.equal(stub(0, "").status, "pass");
+});
+
+test("the types check changes no file of the mod and passes no hooks module that tsc left out or did not check", { skip: !HAS_TSC && "tsc is not on PATH" }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mod-check-types-"));
+  try {
+    const types = path.join(root, "2.1.341", "h", "plugin-authoring", "types");
+    fs.mkdirSync(types, { recursive: true });
+    fs.writeFileSync(path.join(types, "claude-code.d.ts"), "declare module 'claude-code' { export const version: string }\n");
+    const make = (name, files) => {
+      const mod = path.join(root, name);
+      for (const [f, text] of Object.entries({ ".claude-plugin/plugin.json": { name }, ...files })) {
+        fs.mkdirSync(path.dirname(path.join(mod, f)), { recursive: true });
+        fs.writeFileSync(path.join(mod, f), typeof text === "string" ? text : JSON.stringify(text));
+      }
+      return mod;
+    };
+    const run = (mod) => check(["--only", "types", mod], root).report.mods[0].checks[0];
+    const found = (c) => [c.status, ...(c.findings ?? []).map((f) => `${f.file}:${f.line}:${f.rule}`)];
+    const BAD = "export const n: number = 'x'\n", GOOD = "export const n: number = 1\n", HERE = { modules: ["./register.ts"] }, THERE = { modules: ["../src/register.ts"] };
+    const ENGINE = "./.claude-plugin/types/tsconfig.json";
+
+    // TypeScript keeps build information in the file the config names, even with --noEmit.
+    const kept = make("kept", { "hooks/hooks.json": HERE, "hooks/register.ts": GOOD, "notes.txt": "mine", "tsconfig.json": { compilerOptions: { incremental: true, tsBuildInfoFile: "./notes.txt", types: [] }, include: ["hooks"] } });
+    assert.deepEqual(found(run(kept)), ["pass"]);
+    assert.equal(fs.readFileSync(path.join(kept, "notes.txt"), "utf8"), "mine");
+    const built = make("built", { "hooks/hooks.json": HERE, "hooks/register.ts": GOOD, "tsconfig.json": { compilerOptions: { composite: true, types: [] }, include: ["hooks"] } });
+    assert.deepEqual(found(run(built)), ["pass"]);
+    assert.deepEqual(fs.readdirSync(built).sort(), [".claude-plugin", "hooks", "tsconfig.json"]);
+
+    const off = run(make("off", { "hooks/hooks.json": HERE, "hooks/register.ts": BAD, "tsconfig.json": { compilerOptions: { noCheck: true, types: [] }, include: ["hooks"] } }));
+    assert.equal(off.status, "error", JSON.stringify(off));
+    assert.match(off.reason, /"noCheck": true, so tsc would check no types/);
+    assert.deepEqual(found(run(make("noted", { "hooks/hooks.json": HERE, "hooks/register.ts": GOOD, "tsconfig.json": '{ // "noCheck": true\n "compilerOptions": { "types": [] }, "include": ["hooks"] }' }))), ["pass"], "a comment sets nothing");
+
+    const left = run(make("left", { "hooks/hooks.json": HERE, "hooks/register.ts": BAD, "types/helper.d.ts": "export {}\n", "tsconfig.json": { compilerOptions: { types: [] }, files: ["types/helper.d.ts"] } }));
+    assert.equal(left.status, "error", JSON.stringify(left));
+    assert.match(left.reason, /tsc did not read hooks\/register\.ts, so its types were not checked/);
+
+    // The module can be in a folder of any name; hooks.json says which it is.
+    assert.deepEqual(found(run(make("src-only", { "hooks/hooks.json": THERE, "src/register.ts": BAD }))), ["fail", "src/register.ts:1:TS2322"]);
+    assert.deepEqual(found(run(make("src-too", { "hooks/hooks.json": THERE, "hooks/helper.ts": GOOD, "src/register.ts": BAD }))), ["fail", "src/register.ts:1:TS2322"]);
+    const laid = make("src-laid", { "hooks/hooks.json": THERE, "src/register.ts": BAD, "hooks/helper.ts": GOOD, ".claude-plugin/types/tsconfig.json": { compilerOptions: { strict: true, types: [] }, include: ["../../hooks"] } });
+    assert.deepEqual(found(run(laid)), ["fail", "src/register.ts:1:TS2322"]);
+
+    // A mod just written: a full path stays one, and a second config it extends is not dropped in silence.
+    const full = make("full", { "hooks/hooks.json": THERE, "src/register.ts": BAD });
+    fs.writeFileSync(path.join(full, "tsconfig.json"), JSON.stringify({ extends: ENGINE, include: [path.join(full, "src").split(path.sep).join("/")] }));
+    assert.deepEqual(found(run(full)), ["fail", "src/register.ts:1:TS2322"]);
+    const two = run(make("two", { "hooks/hooks.json": HERE, "hooks/register.ts": GOOD, "strict.json": { compilerOptions: { noUnusedLocals: true } }, "tsconfig.json": { extends: [ENGINE, "./strict.json"], include: ["hooks"] } }));
+    assert.equal(two.status, "error", JSON.stringify(two));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("each look finding says what really happens at that place", () => {
+  const of = (value) => look("look-fail").report.mods[0].checks[0].findings.find((f) => f.value === value && f.message.startsWith("next:"));
+  assert.match(of("AbovePrompt").message, /keeps its row while a survey holds the band/);
+  assert.match(of("SessionMode").message, /hides the app's own words and every other mod's chip/);
+  assert.match(look("look-gap-fail").report.mods[0].checks[0].findings[0].message, /touch in the terminal, and on Desktop when they are plain/);
 });

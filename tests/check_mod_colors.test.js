@@ -68,6 +68,29 @@ test("raw hex, a CSS color name and an unknown key each fail", () => {
   ]);
 });
 
+test("a key the types leave out passes only when it is known to paint, and an approval it no longer needs is not stale", () => {
+  const mod = path.join(tempDir("mod-colors-untyped-"), "untyped-mod");
+  fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mod, "hooks", "register.tsx"),
+    [
+      "const FILL = 'rate_limit_fill'",
+      "export const view = () => [",
+      '  <Box backgroundColor="userMessageBackground"><Box backgroundColor={FILL} /></Box>,',
+      '  <Box backgroundColor="composerSidebarBackground" borderColor="rate_limit_empty" />,',
+      '  <Box backgroundColor="userMessageBackgroun" />,',
+      "]",
+    ].join("\n") + "\n"
+  );
+  const file = path.join(tempDir("mod-colors-untyped-ex-"), "allow.json");
+  fs.writeFileSync(file, JSON.stringify([{ file: "mods/untyped-mod/hooks/register.tsx", value: "rate_limit_fill", reason: "meter fill", by: "fixture owner", approved: "2026-11-03" }]));
+  for (const args of [[mod], ["--exceptions", file, mod]]) {
+    const r = run(args);
+    assert.equal(r.status, 1, JSON.stringify(r.report));
+    assert.deepEqual(r.report.findings.map((f) => `${f.rule}:${f.value}`), ["unknown-theme-key:userMessageBackgroun"]);
+  }
+});
+
 test("Svg colors without an exceptions file fail", () => {
   const r = run([path.join(FIX, "pass-mod")]);
   assert.equal(r.status, 1);
@@ -147,7 +170,10 @@ test("resolves const, object, dynamic index, ternary and relative-import color b
       "  const d = <Text color={MAP.bad} borderColor={MAP.nested.css} />",
       "  const e = <Text color={MAP[key]} />",
       "  const f = <Text color={mode === 'dark' ? IMPORTED_OK : IMPORTED_BAD} borderTopColor={mode === 'light' && IMPORTED_CSS} />",
-      "  return [a, b, d, e, f]",
+      // The type on one branch hides neither the other branch nor what stands after ?? or ||.
+      "  const g = <Text color={mode ? 'success' as const : 'purple'} backgroundColor={(key as Tint) ?? 'teal'} borderColor={(mode ? 'olive' : 'success') as const} />",
+      "  const h = <Text color={key as Tint || 'navy' as const} />",
+      "  return [a, b, d, e, f, g, h]",
       "}",
     ].join("\n") + "\n"
   );
@@ -157,8 +183,12 @@ test("resolves const, object, dynamic index, ternary and relative-import color b
   assert.deepEqual(got, [
     "raw-color-prop:blue",
     "raw-color-prop:blue",
+    "raw-color-prop:navy",
+    "raw-color-prop:olive",
     "raw-color-prop:orange",
+    "raw-color-prop:purple",
     "raw-color-prop:red",
+    "raw-color-prop:teal",
     "unknown-theme-key:brand",
     "unknown-theme-key:crimsonKey",
     "unknown-theme-key:crimsonKey",
@@ -238,4 +268,32 @@ test("in-process checkModColors export matches CLI and normalizes backslash and 
   const res = checkModColors({ mods: [path.join(FIX, "pass-mod")], types: TYPES, exceptionsFile: file });
   assert.equal(res.exitCode, 0, JSON.stringify(res.findings));
   assert.equal(res.findings.length, 0);
+});
+
+test("a painted color put together from pieces is a raw color, whatever its pieces are named", () => {
+  const mod = path.join(tempDir("mod-colors-built-"), "built-mod");
+  fs.mkdirSync(path.join(mod, "hooks"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mod, "hooks", "register.tsx"),
+    [
+      "const hex = 'a1b2c3', tone = 'success'",
+      "export const a = <Text color={`#${hex}`} />",
+      "export const b = <Text color={'#' + hex} />",
+      "export const c = <Text color={`#a1b2c3${'80'}`} />",
+      "export const d = <Text color={`rgb(${hex})`} />",
+      "export const e = <Text color={tone} />",
+      "export const f = <Text color={`${tone}`} />",
+    ].join("\n") + "\n"
+  );
+  const r = run([mod]);
+  assert.equal(r.status, 1);
+  assert.deepEqual(
+    r.report.findings.map((f) => `${f.line}:${f.rule}:${f.value}`),
+    ["2:raw-color-prop:#${hex}", "3:raw-color-prop:'#' + hex", "4:raw-color-prop:#a1b2c3${'80'}", "5:raw-color-literal:rgb"]
+  );
+  const flat = path.join(path.dirname(mod), "allow.json");
+  const values = ["#${hex}", "'#' + hex", "#a1b2c3${'80'}", "rgb"];
+  fs.writeFileSync(flat, JSON.stringify(values.map((value) => ({ file: "hooks/register.tsx", value, reason: "x", by: "x", approved: "2026-01-02" }))));
+  const allowed = run(["--exceptions", flat, mod]);
+  assert.equal(allowed.status, 0, JSON.stringify(allowed.report));
 });

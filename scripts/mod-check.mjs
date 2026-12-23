@@ -5,7 +5,7 @@
 //                              [--types <claude-code.d.ts>] [--exceptions <colors.json>] [--allow <look.json>] <mod dir>...
 //
 // Checks, in order: validate (`claude plugin validate`, shell-free on Windows), test (`claude plugin test`, when
-// hooks/hooks.json exists), colors (in-process check-mod-colors.js, with the mod's engine-laid types, --types, or else
+// hooks/hooks.json and a *.test.ts or *.test.tsx exist), colors (in-process check-mod-colors.js, with the mod's engine-laid types, --types, or else
 // the bundled plugin-authoring skill's types, named in `types_from`), look (shape, JSX-text-aware brand, deterministic
 // theme lints, and normalized --allow stale-entry checks), types (`tsc` with skipLibCheck off, shell-free on Windows,
 // through the mod's tsconfig.json, engine-laid types, --types, or bundled types; fails closed when TypeScript sources
@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import colorChecker from './check-mod-colors.js'
 
-const { checkModColors, normalizeRelPath } = colorChecker
+const { checkModColors, normalizeRelPath, sourceFiles, stripComments } = colorChecker
 const CHECKS = ['validate', 'test', 'colors', 'look', 'types']
 
 // ---- look: shape, brand and deterministic theme checks --------------------------------------------------------
@@ -38,13 +38,14 @@ const NATIVE_TITLES = 'Contexto Context Cambios Changes Archivos Files Resultado
 const LOOK = {
   glyph: ['6', 'A block glyph draws a meter Desktop never does', 'Draw the meter as a thin round Box track with a fill child (recipes.md, meters)'],
   size: ['2', 'A fractional size is half a line on Desktop and a whole row in the terminal', 'Use a step (xs-xl) on the parent gap, or branch on e.surface'],
-  next: ['sites', 'A hook on a shared site that never calls next(e) hides every other plugin there', 'Return next(e) when quiet, and compose your row with it'],
+  next: ['sites', 'A band hook that never calls next(e) keeps its row while a survey holds the band', 'Return next(e) while e.props.hasSurvey is true, and when there is nothing to show'],
+  'next-footer': ['sites', "A footer hook that never calls next(e) hides the app's own words and every other mod's chip", 'Return the tree of await next(e) with your Button after it'],
   caps: ['9', 'A label in capitals; the host writes sentence case', 'Write it in sentence case'],
   title: ['14', 'Desktop already has a surface with this title', 'Name the pane after what only your mod shows'],
   alt: ['17', 'An Svg with an empty alt says nothing where Svg cannot draw', 'Give every Svg a non-empty alt'],
   fragment: ['17', 'A fragment stacks or is refused; siblings belong in a Box', 'Wrap the siblings in a Box'],
   child: ['4', 'A Button holds strings and Text only; Desktop ignores the rest', 'Put state in the Button text and dimColor'],
-  gap: ['3', 'Buttons side by side with no gap touch on Desktop', 'Give the row Box columnGap="xs"'],
+  gap: ['3', 'Buttons side by side with no gap touch in the terminal, and on Desktop when they are plain', 'Give the Box that holds them columnGap={1}'],
   wrap: ['3', 'A wrapping row with no rowGap puts the next line flush under the first', 'Add rowGap="xs" to the Box'],
   locale: ['15', 'A locale-aware call with no locale formats in en-US whatever the interface language', 'Pass the interface language as the locale'],
   brand: ['16', 'Mod UI text names Claude/Anthropic, uses the first-party brand mark, or repeats the plugin name the host adds', 'Write plain feature copy without Claude, brand marks, or the plugin name'],
@@ -64,10 +65,12 @@ const LOOK = {
   'stale-allow': ['allow', 'An --allow entry no longer matches any look finding', 'Remove the unused entry from --allow'],
 }
 
-const sourceFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
-  const p = path.join(d, e.name)
-  return e.isDirectory() ? (['node_modules', 'tests', '.claude-plugin'].includes(e.name) ? [] : sourceFiles(p)) : /\.(tsx?|jsx?|mjs)$/.test(e.name) && !/\.test\.|\.d\.ts$/.test(e.name) ? [p] : []
-})
+/** The TypeScript modules hooks/hooks.json names, which are the files the engine loads. */
+function hookModules(mod) {
+  let modules
+  try { ({ modules } = JSON.parse(fs.readFileSync(path.join(mod, 'hooks', 'hooks.json'), 'utf8'))) } catch { return [] }
+  return (Array.isArray(modules) ? modules : []).filter((m) => typeof m === 'string' && /\.tsx?$/.test(m)).map((m) => path.resolve(mod, 'hooks', m)).filter((f) => fs.existsSync(f))
+}
 
 const hasTypeScriptSources = (mod) => {
   const walk = (d) => {
@@ -82,55 +85,7 @@ const hasTypeScriptSources = (mod) => {
     }
     return false
   }
-  return ['hooks', 'types', 'tests'].some((d) => walk(path.join(mod, d)))
-}
-
-// Strips // and /* */ comments while keeping strings/templates intact and preserving exact newline offsets.
-function stripComments(src) {
-  let out = ''
-  let i = 0
-  const tplDepth = []
-  while (i < src.length) {
-    const c = src[i], n = src[i + 1]
-    if (c === '/' && n === '/') {
-      out += '  '; i += 2
-      while (i < src.length && src[i] !== '\n') { out += src[i] === '\r' ? '\r' : ' '; i++ }
-    } else if (c === '/' && n === '*') {
-      out += '  '; i += 2
-      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
-        out += src[i] === '\n' || src[i] === '\r' ? src[i] : ' '; i++
-      }
-      if (i < src.length) { out += '  '; i += 2 }
-    } else if (c === '"' || c === "'") {
-      const q = c; out += c; i++
-      while (i < src.length) {
-        if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
-        else { out += src[i]; const done = src[i] === q; i++; if (done) break }
-      }
-    } else if (c === '`') {
-      out += c; i++
-      while (i < src.length) {
-        if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
-        else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
-        else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
-      }
-    } else if (c === '{' && tplDepth.length) {
-      tplDepth[tplDepth.length - 1]++; out += c; i++
-    } else if (c === '}' && tplDepth.length) {
-      tplDepth[tplDepth.length - 1]--; out += c; i++
-      if (tplDepth[tplDepth.length - 1] === 0) {
-        tplDepth.pop()
-        while (i < src.length) {
-          if (src[i] === '\\' && i + 1 < src.length) { out += src[i] + src[i + 1]; i += 2 }
-          else if (src[i] === '$' && src[i + 1] === '{') { out += '${'; i += 2; tplDepth.push(1); break }
-          else { out += src[i]; const done = src[i] === '`'; i++; if (done) break }
-        }
-      }
-    } else {
-      out += c; i++
-    }
-  }
-  return out
+  return hookModules(mod).length > 0 || ['hooks', 'types', 'tests'].some((d) => walk(path.join(mod, d)))
 }
 
 const objectSpan = (src, from) => {
@@ -337,7 +292,8 @@ function jsxTextEntries(src) {
       const openM = /^<(?:>|(?:ui\.)?[A-Z][\w.]*(?=[\s/>]))/.exec(src.slice(i))
       if (openM && (inJsxChildren || isTagBoundary(i))) {
         const tag = openTag(src, i)
-        const isTsGeneric = /^<[A-Z][\w.]*\s+extends\b/.test(tag.text) || (/^<[A-Z][\w.]*>$/.test(tag.text) && src[tag.end] === '(')
+        // Between two tags there are no TypeScript generics: `<Text>(empty)</Text>` is a tag and its words.
+        const isTsGeneric = !inJsxChildren && (/^<[A-Z][\w.]*\s+extends\b/.test(tag.text) || (/^<[A-Z][\w.]*>$/.test(tag.text) && src[tag.end] === '('))
         if (!isTsGeneric) {
           if (!tag.isClosed) stack.push({ tag: openM[0].slice(1), exprDepth: 0 })
           i = tag.end
@@ -346,7 +302,8 @@ function jsxTextEntries(src) {
       }
     }
     if (inJsxChildren) {
-      const start = i
+      // Whatever stands here was read as no tag, so it is text, and one character at least is taken: the scan always ends.
+      const start = i++
       while (i < src.length && src[i] !== '<' && src[i] !== '{') i++
       const raw = src.slice(start, i)
       if (/[\p{L}▰▱█▓░✻]/u.test(raw)) out.push({ index: start, text: raw, kind: 'jsx' })
@@ -372,6 +329,7 @@ const uiStrings = (src, jsx) => {
 }
 
 // ---- deterministic theme lints --------------------------------------------------------------------------------
+/** The [r, g, b] of a raw CSS color as a tint may write it, or null when it is none of these. */
 function parseRgbColor(v) {
   const s = v.trim()
   let m = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(s)
@@ -382,6 +340,33 @@ function parseRgbColor(v) {
   }
   m = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)/i.exec(s)
   if (m) return [Number(m[1]), Number(m[2]), Number(m[3])]
+  m = /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:deg)?\s*[, ]\s*(\d+(?:\.\d+)?)%\s*[, ]\s*(\d+(?:\.\d+)?)%/i.exec(s)
+  if (m) {
+    const h = ((Number(m[1]) % 360) + 360) % 360, sat = Math.min(100, Number(m[2])) / 100, light = Math.min(100, Number(m[3])) / 100
+    const part = (n) => { const k = (n + h / 30) % 12; return 255 * (light - sat * Math.min(light, 1 - light) * Math.max(-1, Math.min(k - 3, 9 - k, 1))) }
+    return [part(0), part(8), part(4)]
+  }
+  return null
+}
+
+/**
+ * The overrideColorScheme that goes with the object at `index`: the one in the smallest object around it that sets any,
+ * or null when that object sets both, as a list of two themes does, or when none does.
+ */
+function schemeAround(src, index) {
+  const open = [], around = []
+  let q = ''
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]
+    if (q) { if (c === '\\') i++; else if (c === q || (c === '\n' && q !== '`')) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '{') open.push(i)
+    else if (c === '}') { const start = open.pop(); if (start < index && i > index) around.push(src.slice(start, i + 1)) }
+  }
+  for (const text of [...around, src]) {
+    const schemes = new Set([...text.matchAll(/\boverrideColorScheme\s*:\s*['"](light|dark)['"]/g)].map((m) => m[1]))
+    if (schemes.size) return schemes.size === 1 ? [...schemes][0] : null
+  }
   return null
 }
 
@@ -475,28 +460,18 @@ function themeFindings(src, flag, isThemeMod) {
   }
 
   // glass.tint raw-color and 0.179 luminance gate against overrideColorScheme
-  const schemeInFile = /\boverrideColorScheme\s*:\s*['"](light|dark)['"]/.exec(src)?.[1] ?? null
   for (const m of src.matchAll(/\bglass\s*:\s*\{/g)) {
     const span = objectSpan(src, m.index + m[0].length - 1)
     const tintM = /\btint\s*:\s*['"]([^'"]+)['"]/.exec(span)
     if (!tintM) continue
     const tint = tintM[1]
     const rgb = parseRgbColor(tint)
-    if (!rgb && !/^hsla?\(/i.test(tint)) {
+    if (!rgb) {
       flag(m.index + tintM.index, 'theme-tint', tint)
       continue
     }
-    if (rgb && schemeInFile) {
-      // Check nearest enclosing object for a local overrideColorScheme before falling back to file-wide scheme
-      let localScheme = schemeInFile
-      const before = src.slice(Math.max(0, m.index - 400), m.index + span.length + 200)
-      const near = /\boverrideColorScheme\s*:\s*['"](light|dark)['"]/.exec(before)
-      if (near) localScheme = near[1]
-      const lum = relativeLuminance(rgb)
-      if ((localScheme === 'light' && lum < 0.179) || (localScheme === 'dark' && lum > 0.179)) {
-        flag(m.index + tintM.index, 'theme-tint', `${localScheme}:${tint}`)
-      }
-    }
+    const scheme = schemeAround(src, m.index), lum = relativeLuminance(rgb)
+    if ((scheme === 'light' && lum < 0.179) || (scheme === 'dark' && lum > 0.179)) flag(m.index + tintM.index, 'theme-tint', `${scheme}:${tint}`)
   }
 
   // await inside tool.call in a theme mod
@@ -522,7 +497,8 @@ function themeFindings(src, flag, isThemeMod) {
     const transM = /\btransition\s*:/i.exec(body)
     if (hasShader && (animM || transM)) {
       flag(m.index + (animM ?? transM).index, 'theme-shader-anim', (animM ?? transM)[0].trim())
-    } else if (animM && !/prefers-reduced-motion/.test(body) && !/prefers-reduced-motion/.test(src)) {
+    // Another SVG's rule stops only that one; a piece put in with ${...} may be the one that holds this one's.
+    } else if (animM && !/prefers-reduced-motion/.test(body) && !(body.includes('${') && /prefers-reduced-motion/.test(src))) {
       flag(m.index + animM.index, 'theme-reduced-motion', animM[0].trim())
     }
   }
@@ -537,16 +513,19 @@ function readPluginName(mod) {
   } catch { return null }
 }
 
+// Where an --allow path that names no mod can start; any other path names its mod first.
+const CODE_DIRS = ['hooks', 'src']
+
 export function resolveAllowFile(rawFile, modName) {
   const norm = normalizeRelPath(rawFile)
   if (!norm) return null
   const parts = norm.split('/')
-  const at = parts.findIndex((p, idx) => p === modName && idx < parts.length - 1 && (modName !== 'hooks' || parts[idx + 1] === 'hooks'))
+  const at = parts.findIndex((p, idx) => p === modName && idx < parts.length - 1 && (!CODE_DIRS.includes(modName) || CODE_DIRS.includes(parts[idx + 1])))
   if (at >= 0) {
     const rel = parts.slice(at + 1).join('/')
     return rel ? { file: rel, scoped: true } : null
   }
-  if (parts[0] === 'hooks') return { file: norm, scoped: false }
+  if (CODE_DIRS.includes(parts[0])) return { file: norm, scoped: false }
   return null
 }
 
@@ -560,12 +539,12 @@ export function lookFindings(mod, allow = [], { usedAllow = new Set(), checkUnsc
   const mappedAllow = allow
     .map((entry) => ({ entry, target: resolveAllowFile(entry.file, modName) }))
     .filter((m) => m.target !== null)
-  const hooks = path.join(mod, 'hooks')
+  const found = sourceFiles(mod)
   const rows = []
   const seen = new Set()
-  if (fs.existsSync(hooks)) {
+  if (found.length) {
     const pluginName = readPluginName(mod)
-    const files = sourceFiles(hooks).map((f) => ({
+    const files = found.map((f) => ({
       f,
       file: path.relative(mod, f).split(path.sep).join('/'),
       jsx: /\.(tsx|jsx)$/.test(f),
@@ -581,15 +560,17 @@ export function lookFindings(mod, allow = [], { usedAllow = new Set(), checkUnsc
         const dedup = `${file}\0${line}\0${check}\0${value}`
         if (seen.has(dedup)) return
         seen.add(dedup)
-        const [rule, message, fix] = LOOK[check]
+        const [rule, message, fix] = LOOK[check === 'next' && value === 'SessionMode' ? 'next-footer' : check]
         rows.push({ file, line, check: 'look', rule, value, message: `${check}: ${message}`, fix })
       }
       const pluginRe = pluginName ? new RegExp(`(?<![\\w-])${escRe(pluginName)}(?![\\w-])`, 'i') : null
       for (const { index, text: raw, kind } of uiStrings(src, jsx)) {
         const text = drawn(raw)
         if (/[▰▱█▓░]/.test(text)) flag(index, 'glyph', text)
-        const caps = [...text.matchAll(/(?<![\p{L}\d_])\p{Lu}{3,}(?![\p{L}\d_])/gu)].find((m) => !ACRONYMS.has(m[0]))
-        if (caps && !/\d/.test(text)) flag(index, 'caps', caps[0])
+        // Beside a number, three or four capitals are more often a name (ISO 8601, WCAG 2.2) than a label.
+        const least = /\d/.test(text) ? 5 : 3
+        const caps = [...text.matchAll(/(?<![\p{L}\d_])\p{Lu}{3,}(?![\p{L}\d_])/gu)].find((m) => m[0].length >= least && !ACRONYMS.has(m[0]))
+        if (caps) flag(index, 'caps', caps[0])
         const brand = /\b(Claude|Anthropic)\b/i.exec(text)
         if (brand) flag(index, 'brand', brand[0])
         if (text.includes('✻')) flag(index, 'brand', '✻')
@@ -707,7 +688,16 @@ export function resolveWindowsBin(name, directRel = null, { env = process.env, p
 }
 
 const resolveTsc = (opts) => resolveWindowsBin('tsc', ['node_modules', 'typescript', 'bin', 'tsc'], opts)
-export const resolveClaude = (opts) => resolveWindowsBin('claude', ['node_modules', '@anthropic-ai', 'claude-code', 'cli.js'], opts)
+/**
+ * `claude`: the one that runs this session, which it names in CLAUDE_CODE_EXECPATH (OBS, Claude Code 2.1.354), or else the
+ * one on PATH. Claude Desktop runs its own copy, outside PATH and of its own version (DOC): a person may have no other, and
+ * a mod is drawn with the engine it will load in.
+ */
+export function resolveClaude(opts) {
+  const own = (opts?.env ?? process.env).CLAUDE_CODE_EXECPATH
+  if (own && /^claude(\.exe)?$/i.test(path.basename(own)) && isFile(own)) return { cmd: own, prefix: [] }
+  return resolveWindowsBin('claude', ['node_modules', '@anthropic-ai', 'claude-code', 'cli.js'], opts)
+}
 
 export function claudeCheck(sub, mod, timeout, runner = run, resolver = resolveClaude) {
   const resolved = resolver()
@@ -718,9 +708,24 @@ export function claudeCheck(sub, mod, timeout, runner = run, resolver = resolveC
   if (r.error) return { status: 'error', reason: String(r.error.message), fix_hint: 'Raise --timeout' }
   const sig = killed(r)
   if (sig) return sig
-  if (r.status === 0) return { status: 'pass' }
-  const findings = sub === 'validate' ? validateFindings(r.out, mod) : []
+  // Since 2.1.354 validate prints the module's type errors as warnings and still exits 0.
+  const typed = sub === 'validate' ? validateTypeErrors(r.out, mod) : []
+  if (r.status === 0) return typed.length ? { status: 'fail', findings: typed } : { status: 'pass' }
+  const findings = sub === 'validate' ? [...validateFindings(r.out, mod), ...typed] : []
   return { status: 'fail', ...(findings.length && { findings }), output: tail(r.out) }
+}
+
+// The "  ❯ line 3, column 9: error TS2322: <message>" lines, each under the last "Validating hooks: <file>" line.
+function validateTypeErrors(out, mod) {
+  const rows = []
+  let file = ''
+  for (const l of out.split(/\r?\n/)) {
+    const at = /^Validating [\w ]+: (.+)$/.exec(l)
+    if (at) { file = path.relative(mod, path.resolve(at[1])).split(path.sep).join('/'); continue }
+    const m = /^\s+[❯>]\s*line (\d+), column \d+: error (TS\d+): (.*)$/.exec(l)
+    if (m) rows.push({ file, line: Number(m[1]), check: 'validate', rule: m[2], value: m[2], message: m[3], fix: 'Fix the type error' })
+  }
+  return rows
 }
 
 // `validate` prints its errors first ("✘ Found N error(s):", then "  ❯ <file or field>: [line N: ]<message>", each
@@ -777,28 +782,47 @@ export function colorsCheck(mod, opts) {
   }
 }
 
+// What the mod's own tsconfig.json covers and asks for, its paths made absolute, for a temporary config in another folder.
+// Null when it is not plain JSON or sets a path or package this cannot carry over: tsc then reads it and says what stops it.
+function ownConfig(mod, slash) {
+  let own
+  try { own = JSON.parse(fs.readFileSync(path.join(mod, 'tsconfig.json'), 'utf8')) } catch { return null }
+  const { rootDir, outDir, declarationDir, ...compilerOptions } = own.compilerOptions ?? {}
+  if (own.references || [own.extends].flat().length > 1 || compilerOptions.types?.length || ['baseUrl', 'paths', 'rootDirs', 'typeRoots', 'plugins'].some((k) => k in compilerOptions)) return null
+  const full = (list) => list?.map((f) => (path.isAbsolute(f) ? f : `${slash(mod)}/${f.replace(/^\.\//, '')}`))
+  return { compilerOptions, files: full(own.files), include: full(own.include) ?? (own.files ? [] : [slash(mod)]), exclude: full(own.exclude ?? ['node_modules']) }
+}
+
 // With no tsconfig.json of its own, a mod is checked through a temporary one: the engine-laid config when the mod has
-// one, or else --types / the bundled plugin-authoring types over hooks/, types/ and tests/, named in `types_from`.
+// one, or else --types / the bundled plugin-authoring types over hooks/, types/ and tests/, named in `types_from`. Either
+// one adds the modules hooks.json names, wherever they are.
+// So is a mod just written, whose tsconfig.json extends the engine's before any session has laid it.
 // Fails closed (status: error, exit 2) when TypeScript sources exist without a tsconfig or engine types.
 function typesCheck(mod, opts) {
-  if (fs.existsSync(path.join(mod, 'tsconfig.json'))) return tscCheck(mod, mod, opts.timeout)
+  const own = path.join(mod, 'tsconfig.json')
   const laid = path.join(mod, '.claude-plugin', 'types', 'tsconfig.json')
+  const text = fs.existsSync(own) ? stripComments(fs.readFileSync(own, 'utf8')) : ''
+  if (/"noCheck"\s*:\s*true/.test(text)) return { status: 'error', reason: 'tsconfig.json sets "noCheck": true, so tsc would check no types', fix_hint: 'Remove "noCheck" from tsconfig.json' }
+  const isWaiting = !fs.existsSync(laid) && /"extends"[^,}]*\.claude-plugin\/types\/tsconfig/.test(text)
+  if (fs.existsSync(own) && !isWaiting) return tscCheck(mod, mod, opts.timeout)
   if (!fs.existsSync(laid)) {
     if (!hasTypeScriptSources(mod)) return { status: 'skipped', reason: 'no TypeScript sources' }
     const typesFile = opts.types ?? opts.bundledTypes ?? bundledTypes()
     if (!typesFile) {
       return {
         status: 'error',
-        reason: 'no tsconfig.json and no engine types',
+        reason: isWaiting ? 'tsconfig.json extends .claude-plugin/types/tsconfig.json, which no session has laid yet, and no engine types' : 'no tsconfig.json and no engine types',
         fix_hint: 'Pass --types <claude-code.d.ts>, add tsconfig.json, or open a Claude Code session with the mod loaded once so the engine lays .claude-plugin/types/',
       }
     }
     const slash = (p) => path.resolve(p).split(path.sep).join('/')
-    const include = ['hooks', 'types', 'tests'].filter((d) => fs.existsSync(path.join(mod, d))).map((d) => `${slash(mod)}/${d}`)
+    const mine = isWaiting ? ownConfig(mod, slash) : { files: hookModules(mod).map(slash), include: ['hooks', 'types', 'tests'].filter((d) => fs.existsSync(path.join(mod, d))).map((d) => `${slash(mod)}/${d}`) }
+    if (!mine) return tscCheck(mod, mod, opts.timeout)
     const config = {
-      compilerOptions: { target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', strict: true, noUncheckedIndexedAccess: true, jsx: 'react', jsxFactory: 'h', jsxFragmentFactory: 'Fragment', types: [] },
-      files: [slash(typesFile)],
-      include,
+      compilerOptions: { target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', strict: true, noUncheckedIndexedAccess: true, jsx: 'react', jsxFactory: 'h', jsxFragmentFactory: 'Fragment', types: [], ...mine.compilerOptions },
+      files: [slash(typesFile), ...(mine.files ?? [])],
+      include: mine.include,
+      ...(mine.exclude && { exclude: mine.exclude }),
     }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-check-types-'))
     try {
@@ -809,15 +833,22 @@ function typesCheck(mod, opts) {
   const slash = (p) => path.resolve(p).split(path.sep).join('/')
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-check-types-'))
   try {
-    fs.writeFileSync(path.join(tmp, 'tsconfig.json'), JSON.stringify({ extends: slash(laid) }))
+    fs.writeFileSync(path.join(tmp, 'tsconfig.json'), JSON.stringify({ extends: slash(laid), ...(hookModules(mod).length && { files: hookModules(mod).map(slash) }) }))
     return tscCheck(tmp, mod, opts.timeout)
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 }
 
+// A mod's config can keep build information in a file of any name, so the run writes none; and it can leave files out, so
+// tsc names each file it read, and a hooks module it did not read is an error, not a pass.
+const TSC_FLAGS = ['--skipLibCheck', 'false', '--noEmit', '--incremental', 'false', '--composite', 'false', '--tsBuildInfoFile', 'null', '--listFiles', '--pretty', 'false']
+const READ_LINE = /^(?:[A-Za-z]:)?[\\/].*\.(?:[cm]?tsx?|json)\r?$/
+
 export function tscCheck(project, mod, timeout, runner = run, resolver = resolveTsc) {
   const resolved = resolver()
   if (!resolved) return { status: 'error', reason: '`tsc` is not on PATH', fix_hint: 'npm install -g typescript, or pass --skip types' }
-  const r = runner(resolved.cmd, [...resolved.prefix, '-p', project, '--skipLibCheck', 'false', '--noEmit', '--pretty', 'false'], { timeout, shell: false })
+  const ran = runner(resolved.cmd, [...resolved.prefix, '-p', project, ...TSC_FLAGS], { timeout, shell: false })
+  const lines = String(ran.out ?? '').split('\n')
+  const r = { ...ran, out: lines.filter((l) => !READ_LINE.test(l)).join('\n') }
   if (missing(r)) return { status: 'error', reason: '`tsc` is not on PATH', fix_hint: 'npm install -g typescript, or pass --skip types' }
   if (timedOut(r, timeout)) return timedOut(r, timeout)
   if (r.error) return { status: 'error', reason: String(r.error.message), fix_hint: 'Check your TypeScript installation or pass --skip types' }
@@ -829,12 +860,20 @@ export function tscCheck(project, mod, timeout, runner = run, resolver = resolve
   // Errors in the engine-laid .claude-plugin/types/ are not the mod's to fix.
   const own = errors.map(([, f, line, code, msg]) => ({ file: path.relative(mod, path.resolve(f)).split(path.sep).join('/'), line: Number(line), check: 'types', rule: code, value: code, message: msg, fix: 'Fix the type error' }))
     .filter((f) => !f.file.includes('.claude-plugin/types/') && !f.file.startsWith('../'))
+  if (r.status !== 0 && !errors.length) return { status: 'error', reason: `tsc stopped with exit ${r.status} and named no error, so the mod was not checked`, fix_hint: 'Read its output below; reinstall typescript, or pass --skip types', output: tail(r.out) }
   if (r.status !== 0 && own.length === 0) {
     const syntax = errors.some((e) => /^TS1\d{3}$/.test(e[3]))
     return { status: 'error', reason: syntax ? 'a syntax error in the engine types stopped tsc, so the mod was not checked' : 'the mod was checked and is clean, but the engine types are broken', fix_hint: 'Update Claude Code and reopen a session with the mod so it lays its types again', output: tail(r.out) }
   }
+  const real = (f) => { let p = path.resolve(f); try { p = fs.realpathSync.native(p) } catch {} return process.platform === 'win32' ? p.toLowerCase() : p }
+  const read = new Set(lines.filter((l) => READ_LINE.test(l)).map((l) => real(l.trim())))
+  const missed = hookModules(mod).filter((f) => !read.has(real(f))).map((f) => path.relative(mod, f).split(path.sep).join('/'))
+  if (missed.length) return { status: 'error', reason: `tsc did not read ${missed.join(', ')}, so its types were not checked`, fix_hint: 'Add it to "include" in tsconfig.json', findings: own }
   return { status: own.length ? 'fail' : 'pass', findings: own }
 }
+
+// Whether `claude plugin test` would find a test here. With none it exits 1, which says nothing about the mod.
+const hasTests = (dir) => fs.readdirSync(dir, { withFileTypes: true }).some((e) => (e.isDirectory() ? !/^(\.|node_modules$)/.test(e.name) && hasTests(path.join(dir, e.name)) : /\.test\.tsx?$/.test(e.name)))
 
 const CHECK_SEVERITY = { error: 0, fail: 1, pass: 2, skipped: 3 }
 const checkRank = (status) => CHECK_SEVERITY[status] ?? 2
@@ -946,11 +985,22 @@ function main(argv) {
       const t0 = performance.now()
       const res =
         check === 'validate' ? claudeCheck('validate', mod, opts.timeout)
-        : check === 'test' ? (fs.existsSync(path.join(mod, 'hooks', 'hooks.json')) ? claudeCheck('test', mod, opts.timeout) : { status: 'skipped', reason: 'no hooks/hooks.json' })
+        : check === 'test' ? (!fs.existsSync(path.join(mod, 'hooks', 'hooks.json')) ? { status: 'skipped', reason: 'no hooks/hooks.json' }
+          : !hasTests(mod) ? { status: 'skipped', reason: 'no *.test.ts or *.test.tsx, so nothing replayed its hooks. To write one, start from examples/pane.test.tsx of the plugin-authoring skill' }
+          : claudeCheck('test', mod, opts.timeout))
+        // A mod with no code passes neither: nothing was read.
+        : ['colors', 'look'].includes(check) && !sourceFiles(mod).length ? { status: 'skipped', reason: 'no source files' }
         : check === 'colors' ? colorsCheck(mod, opts)
         : check === 'look' ? ((f) => ({ status: f.length ? 'fail' : 'pass', findings: f }))(lookFindings(mod, allow, { usedAllow, checkUnscopedStale: !multiMod }))
         : typesCheck(mod, opts)
       checks.push({ check, ...res, ms: Math.round(performance.now() - t0) })
+    }
+    // A type error both validate and tsc name is listed once, under types.
+    const typed = new Set((checks.find((c) => c.check === 'types')?.findings ?? []).map((f) => `${f.file}:${f.line}:${f.rule}`))
+    const validated = checks.find((c) => c.check === 'validate')
+    if (typed.size && validated?.findings && !validated.output) {
+      validated.findings = validated.findings.filter((f) => !typed.has(`${f.file}:${f.line}:${f.rule}`))
+      if (!validated.findings.length) validated.status = 'pass'
     }
     const ok = checks.every((c) => c.status === 'pass' || c.status === 'skipped')
     report.ok &&= ok
@@ -962,7 +1012,7 @@ function main(argv) {
       if (usedAllow.has(entry)) continue
       const norm = normalizeRelPath(entry.file)
       const parts = norm.split('/')
-      if (parts[0] === 'hooks' && !parts.some((p, idx) => modNames.has(p) && idx < parts.length - 1)) {
+      if (CODE_DIRS.includes(parts[0]) && !parts.some((p, idx) => modNames.has(p) && idx < parts.length - 1)) {
         const owner = report.mods.find((m) => fs.existsSync(path.join(m.mod, norm))) ?? report.mods[0]
         const lookCheck = owner.checks.find((c) => c.check === 'look')
         lookCheck.findings.push(staleAllowFinding(norm, entry.value))

@@ -40,7 +40,7 @@ What Claude draws natively around a pane or band: code blocks, inline code, diff
 ## 2. Composer
 
 - **Placeholder.** Muted ink, fading in after half a second: "What's up next?", "Reply…" (es-419 "Responde…").
-- **Notices.** A banner above the composer: radius 12 px, padding 16 × 12 px, gap 6 px to the composer, at most 600 px of copy. An `Info` or `Warning` icon, a medium-weight title, a secondary body, `secondary` Buttons, and a ghost "Dismiss" (es-419 "Descartar"). Neutral is `surface-1` with a ring; warning and danger take the tinted `bg-warning` or `bg-danger` with ink and ring of the same family.
+- **Notices.** A banner above the composer: now radius 14 px, padding 12 × 14 px; gap 6 px to the composer, at most 600 px of copy. An `Info` or `Warning` icon, a medium-weight title, a secondary body, `secondary` Buttons, and a ghost "Dismiss" (es-419 "Descartar"). Neutral is `surface-1` with a ring; warning and danger take the tinted `bg-warning` or `bg-danger` with ink and ring of the same family.
 - **Queued messages.** Above the composer, in the message's own text size: "Queued" ("En cola"), "{n} queued", "Remove queued message" ("Quitar mensaje en cola").
 - **Attachment chips.** "Image", "File", "Pasted text" ("Texto pegado"), "Quote" ("Cita"), "{n} lines". Failures: "Upload failed", "No longer available", "Attach again from your device", "Can't be sent to this session".
 - **The `+` menu.** "Add files or photos", "Slash commands", "Connectors", "Manage connectors", "Add connectors", "Browse connectors", "Reconnect", "Connecting…", "Plugins", "Add plugins", "Manage plugins", "Browse plugins", "Search plugins", "No matches", "{n} skills", "Managed by your organization".

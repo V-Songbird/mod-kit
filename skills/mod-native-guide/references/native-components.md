@@ -74,7 +74,7 @@ Panel `surface-3`, radius 12, padding 24; widths 400 (sm) to 1152. Title 22 semi
 
 Toast: 360 px column, 16 px from the right and bottom, `surface-3`, radius 12, padding 16 × 8, 6 s default, neutral / warning / danger, leading 16 px icon, body text, title medium, a ghost X. Stacks with a 14 px offset and 4% shrink per older toast.
 
-Banner: radius 12, padding 16 × 12, `surface-1` (neutral), `bg-warning` + text-warning, `bg-danger` + text-danger; icon, text, then actions (ghost for dismiss).
+Banner: radius 12, padding 16 (19.56994.1), `surface-1` (neutral), `bg-warning` + text-warning, `bg-danger` + text-danger; icon, text, then actions (ghost for dismiss). In place of the icon it may hold a pixel drawing, as the "Archive session" card does: 40 px, 20 × 20 cells in secondary ink, 12 steps a second, played once, still under reduced motion (19.56994.1). A mod cannot ask for these by name: it draws its own as an `Svg`.
 
 ### Small pieces
 

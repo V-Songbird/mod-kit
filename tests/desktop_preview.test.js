@@ -1668,6 +1668,47 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
     await gone;
   });
 
+  // On a busy computer taskkill took 48 s, and the pictures waited for it although they were ready (OBS). The stand-in
+  // does nothing until the program is gone, so only the preview itself can have ended it. Then it ends another program,
+  // as a late taskkill would when Windows has given the number to that one.
+  test("a taskkill that hangs is not waited for, the program is ended all the same, and no other one is", { skip: process.platform !== "win32" && "only Windows stops a process with taskkill", timeout: 60000 }, async (t) => {
+    const { killTree } = await load("capture.mjs");
+    const [victim, other] = [0, 1].map(() => cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }));
+    t.after(() => { victim.kill(); other.kill(); });
+    const [gone, otherGone] = [victim, other].map((p) => new Promise((ok) => p.once("exit", ok)));
+    const alive = () => { try { return process.kill(victim.pid, 0); } catch { return false; } };
+    const bin = tmp(), { PATH, NODE_OPTIONS } = process.env;
+    fs.copyFileSync(process.execPath, path.join(bin, "taskkill.exe"));
+    const hang = `const wait = (ms) => new Promise((ok) => setTimeout(ok, ms)); for (;;) { try { process.kill(+process.argv.at(-1), 0) } catch { break } await wait(100) } await wait(1000); process.kill(${other.pid}); process.exit()`;
+    let wasLeft;
+    try {
+      Object.assign(process.env, { PATH: bin, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hang)}` });
+      killTree(victim);
+      wasLeft = alive();
+    } finally {
+      process.env.PATH = PATH;
+      if (NODE_OPTIONS === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = NODE_OPTIONS;
+    }
+    await gone;
+    const isKept = await Promise.race([otherGone.then(() => false), new Promise((ok) => setTimeout(ok, 3000, true))]);
+    assert.ok(wasLeft, "it went on at once: the program was still there, and was ended later");
+    assert.ok(isKept, "the other program goes on");
+  });
+
+  test("a taskkill that is not there, or that Windows cannot start, leaves no program running", { skip: process.platform !== "win32" && "only Windows stops a process with taskkill", timeout: 60000 }, async (t) => {
+    const { killTree } = await load("capture.mjs");
+    const { PATH } = process.env;
+    for (const isThere of [false, true]) {
+      const victim = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      t.after(() => victim.kill());
+      const gone = new Promise((ok) => victim.once("exit", ok));
+      const bin = tmp();
+      if (isThere) fs.writeFileSync(path.join(bin, "taskkill.exe"), "not a program");
+      try { process.env.PATH = bin; killTree(victim); } finally { process.env.PATH = PATH; }
+      await gone;
+    }
+  });
+
   test("stopping the browser deletes its profile once a process that outlived it lets go of the folder", async () => {
     const { stopBrowser } = await load("capture.mjs");
     const profile = tmp();

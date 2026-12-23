@@ -223,6 +223,7 @@ const writeLog = (lines) => { if (!s.noLog && lines) fs.appendFileSync(log, line
 const send = (o) => console.log(JSON.stringify(o));
 const asked = [];
 let buf = "", opened = false, busy = null, paneAsks = 0, themeAsks = 0;
+process.stdin.on("end", () => fs.writeFileSync(scenarioFile + ".ended", ""));
 // The process the mod waits for: it ends after \`busyAsks\` drawings, or with this stand-in.
 if (s.busyAsks) busy = require("node:child_process").spawn(process.execPath, ["-e", "process.stdin.resume().on('end', () => process.exit())"], { stdio: ["pipe", "ignore", "ignore"] });
 if (s.holdsOutput) holdOutput();
@@ -263,7 +264,7 @@ const look = async (scenario, options = {}) => {
   const file = path.join(tmp(), "scenario.json"), command = [process.execPath, STUB, file], pluginDir = modFolder();
   fs.writeFileSync(file, JSON.stringify(scenario));
   const res = await fetchPlugin({ pluginDir, command, settleMs: 0, everywhere: true, declared: readDeclared(pluginDir, { command }), ...options });
-  return { ...res, asked: fs.readFileSync(`${file}.asked`, "utf8").trim().split("\n") };
+  return { ...res, asked: fs.readFileSync(`${file}.asked`, "utf8").trim().split("\n"), isEnded: fs.existsSync(`${file}.ended`) };
 };
 const seen = (res) => res.look.places.map((p) => [p.site, p.id, p.state]);
 
@@ -279,6 +280,11 @@ describe("a plain --plugin session", () => {
     const res = await look({ validate: report(hook("AbovePrompt")), render: { AbovePrompt: { type: "engine", ref: 1 } }, startLog: ["t [DEBUG] ready"] });
     assert.deepStrictEqual(res.look.failures, []);
     assert.strictEqual(res.look.places[0].failure, undefined);
+  });
+
+  test("a session is stopped and not told to end, so what the mod does at its end does not run", async () => {
+    const res = await look({ validate: report(hook("AbovePrompt")), render: { AbovePrompt: box(text("fine")) } });
+    assert.deepStrictEqual([seen(res), res.isEnded], [[["band", null, "drawn"]], false]);
   });
 
   test("a failure belongs to the place that was asked, not to the ones that draw", async () => {

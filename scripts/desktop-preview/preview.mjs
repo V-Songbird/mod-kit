@@ -56,7 +56,7 @@ const PAGE = path.join(here, 'page')
 export const SITES = ['pane', 'rail', 'band', 'footer', 'beside', 'message', 'tool', 'theme', 'transcript']
 export class UsageError extends Error {}
 const cmpVer = (a, b) => { const p = (s) => s.split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d } return 0 }
-const waitExit = (p, ms = 500) => p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
+const waitExit = (p, ms = 500) => !p.pid || p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); p.once('exit', () => { clearTimeout(t); ok() }) })
 
 /** Fast Windows Store Appx lookup through HKCU AppModel Repository (~25 ms vs ~1 s for PowerShell Get-AppxPackage). */
 function findWindowsStoreAsar() {
@@ -567,9 +567,9 @@ async function withPluginSession({ pluginDir, flag = '--plugin', tempPrefix = 'm
     return await fn({ name, cli, work, copy, ask, askWithTimeout, failures, modLines, running })
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle)
-    p.stdin.end()
+    // Its input stays open until it is over: a session that sees it close runs what the mod does at its end.
     killTree(p)
-    await waitExit(p, 500)
+    await waitExit(p, 3500)
     letGo(p)
     await removeDir(work, 1000)
   }
@@ -1264,7 +1264,7 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   const onSignal = async (sig) => {
     if (stopping) return
     stopping = true
-    if (p) { killTree(p, true); await waitExit(p, 500) }
+    if (p) { killTree(p, true); await waitExit(p, 3500) }
     await removeDir(work, 5000)
     process.exit(128 + os.constants.signals[sig])
   }
@@ -1292,7 +1292,7 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     // Once a signal stops the run, its handler removes the copy and exits; returning here could let the caller go on first.
     if (stopping) await new Promise(() => {})
     for (const s of signals) process.off(s, onSignal)
-    if (p) { await waitExit(p, 500); letGo(p) }
+    if (p) { await waitExit(p, 3500); letGo(p) }
     // A process the run left behind can still hold the copy on Windows; the run's own result or error matters more.
     await removeDir(work, 1000)
   }

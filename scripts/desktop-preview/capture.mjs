@@ -1,6 +1,6 @@
 // Loads preview pages in a headless Chromium-family browser with a fresh profile, waits for each page to finish,
 // and saves a PNG of each. Loopback URLs only. The browser is closed and its profile deleted afterwards.
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -61,18 +61,25 @@ const waitExit = (proc, ms = 500) => !proc.pid || proc.exitCode !== null || proc
 const running = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code !== 'ESRCH' } }
 
 /**
- * Stops a child process with what it started. On Windows a plain kill stops only that process and leaves the processes
- * it started, so taskkill takes the whole tree. Elsewhere `group` kills the process group of a child spawned detached,
- * which holds what it started unless a process left the group; without it only the child is killed. A child that has
- * exited or is no longer running is left alone, as its PID may already name another process. taskkill itself waits for a
- * process Windows is slow to end, so it gets 3 s; when that is not enough, as on a busy computer (up to 5.4 s at 100 %
- * of CPU, OBS), the child alone is ended, and what it started may stay.
+ * Stops a child process with what it started, without waiting until it has ended. On Windows a plain kill stops only
+ * that process and leaves the processes it started, so taskkill takes the whole tree. Elsewhere `group` kills the process
+ * group of a child spawned detached, which holds what it started unless a process left the group; without it only the
+ * child is killed. A child that has exited or is no longer running is left alone, as its PID may already name another
+ * process; so taskkill, which ends the child last (OBS), is stopped once the child is over. On a busy computer it can
+ * take over a minute to end (OBS), so nothing waits for it; a child that is still there after 3 s, or when taskkill
+ * does not start, is ended alone, and what it started may stay.
  */
 export function killTree(proc, group = false) {
-  if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null || !running(proc.pid)) return
-  try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore', timeout: 3000 }) : group ? process.kill(-proc.pid, 'SIGKILL') : proc.kill('SIGKILL') } catch {
-    if (process.platform === 'win32') try { process.kill(proc.pid, 'SIGKILL') } catch {}
-  }
+  const isOver = () => !proc.pid || proc.exitCode !== null || proc.signalCode !== null
+  if (isOver() || !running(proc.pid)) return
+  if (process.platform !== 'win32') { try { group ? process.kill(-proc.pid, 'SIGKILL') : proc.kill('SIGKILL') } catch {} return }
+  const endAlone = () => { if (!isOver()) try { process.kill(proc.pid, 'SIGKILL') } catch {} }
+  try {
+    const killer = spawn('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore', windowsHide: true }).on('error', endAlone)
+    killer.unref()
+    proc.once('exit', () => killer.kill())
+  } catch { endAlone() }
+  setTimeout(endAlone, 3000).unref()
 }
 
 /** Lets this process end while `proc`, or a process it started, still runs and holds its pipes. */

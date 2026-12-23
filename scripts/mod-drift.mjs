@@ -21,6 +21,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { gitTreeOf, writeWhole } from './desktop-preview/asar.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const MOD_KIT_ROOT = process.env.MOD_KIT_ROOT ?? path.resolve(here, '..')
@@ -127,7 +128,8 @@ export function tokensOf(css) {
   const rows = cssDecls(css).filter((r) => r[2].startsWith('--cds-'))
   const pick = (pred) => { const m = new Map(); for (const [at, sel, name, val] of rows) if (pred(at, sel) && !m.has(name)) m.set(name, val); return m }
   const layer = (...preds) => { const m = new Map(); for (const p of preds) for (const [at, sel, name, val] of rows) if (p(at, sel)) m.set(name, val); return m }
-  const base = layer((at, sel) => at === '' && sel === ':root', (at, sel) => at === '' && sel.startsWith(':where(:root,:host),'), (at, sel) => at === '' && sel === '.cds-root')
+  // Desktop 19.39161 writes the base palette's list as `:where(:root),:where(:host),...`; earlier builds as one `:where(:root,:host),...`.
+  const base = layer((at, sel) => at === '' && sel === ':root', (at, sel) => at === '' && /^:where\(:root(,:host)?\),/.test(sel), (at, sel) => at === '' && sel === '.cds-root')
   const dark = pick((at, sel) => at === '@media screen' && sel.startsWith('[data-mode=dark] .cds-root:not([data-mode=light])'))
   const comfy = pick((at, sel) => at === '' && (sel === '.cds-root[data-density=comfortable]' || sel === '.cds-root.cds-root[data-density=comfortable]'))
   const fizzL = pick((at, sel) => at === '' && (sel.startsWith('[data-cds-fizzy-lake~=color]:not') || sel.startsWith('.cds-root:is([data-cds-fizzy-lake~=color]') || sel.startsWith(':root[data-cds-fizzy-lake~=color]')))
@@ -217,16 +219,14 @@ export async function docsOf(fetcher = fetch, { timeoutMs = DEFAULT_FETCH_TIMEOU
 }
 
 /** Refuses a folder inside a Git work tree, so nothing extracted can be committed by accident. */
-function assertOutsideGit(dir, timeoutMs = DEFAULT_TIMEOUT_MS) {
-  let probe = path.resolve(dir)
-  while (!fs.existsSync(probe)) probe = path.dirname(probe)
-  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] })
-  if (r.status === 0) throw new Error(`cache ${dir} is inside the Git work tree ${r.stdout.trim()}`)
+function assertOutsideGit(dir) {
+  const tree = gitTreeOf(dir)
+  if (tree) throw new Error(`cache ${dir} is inside the Git work tree ${tree}`)
 }
 
 /** Resolves asar.mjs and locate.mjs from a git ref, falling back to local disk when offline/outside git (unless a ref was pinned). */
 export function resolvePreviewTools(modKitRef = null, { root = MOD_KIT_ROOT, cache = path.join(os.tmpdir(), 'mod-drift-cache'), timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  assertOutsideGit(cache, timeoutMs)
+  assertOutsideGit(cache)
   const loadFromGit = (gitRef) => {
     const ref = execFileSync('git', ['-C', root, 'rev-parse', gitRef], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
     const tools = path.join(cache, 'tools', ref)
@@ -338,14 +338,14 @@ export function compare(a, b) {
   const push = (kind, key, o, n) => findings.push({ kind, key, old: o ?? null, new: n ?? null, reference_page: pageFor(kind, key), label: LABEL[kind] })
   const missing = []
   const map = (kind, x, y) => {
-    if (x == null || y == null) { if (x != null || y != null) missing.push(kind); return }
+    if (x == null || y == null) { missing.push(kind); return }
     for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
       const [o, n] = [x[k], y[k]]
       if (JSON.stringify(o) !== JSON.stringify(n)) push(kind, k, o, n)
     }
   }
   const list = (kind, x, y) => {
-    if (x == null || y == null) { if (x != null || y != null) missing.push(kind); return }
+    if (x == null || y == null) { missing.push(kind); return }
     const [sx, sy] = [new Set(x), new Set(y)]
     for (const k of x) if (!sy.has(k)) push(kind, k, 'present', null)
     for (const k of y) if (!sx.has(k)) push(kind, k, null, 'present')
@@ -353,7 +353,9 @@ export function compare(a, b) {
   const sd = [a.sources?.desktop, b.sources?.desktop], se = [a.sources_engine, b.sources_engine]
   if (sd[0]?.version !== sd[1]?.version) push('source', 'desktop.version', sd[0]?.version, sd[1]?.version)
   if (se[0]?.version !== se[1]?.version) push('source', 'engine.version', se[0]?.version, se[1]?.version)
-  if (a.tokens == null || b.tokens == null) { if (a.tokens != null || b.tokens != null) missing.push('token') } else {
+  const unread = new Set()
+  if (a.tokens == null || b.tokens == null) missing.push('token')
+  else {
     for (const k of new Set([...Object.keys(a.tokens), ...Object.keys(b.tokens)])) {
       const [o, n] = [a.tokens[k], b.tokens[k]]
       if (!o) { if (!k.endsWith('--mix')) push('token', k, null, n); continue }
@@ -362,6 +364,9 @@ export function compare(a, b) {
         if (o[i] === n[i]) return
         if (col === 'light' && o[2] && n[i] === o[2]) return
         if (col === 'comfortable' && o[2] && n[0] === o[2]) return
+        // A link one side could not follow is a value nobody read, not a change of color.
+        const links = [o[i], n[i]].map((v) => /var\((--[\w-]+)/.exec(v ?? '')?.[1])
+        if (Boolean(links[0]) !== Boolean(links[1])) { unread.add(links[0] ?? links[1]); return }
         push('token', `${k} ${col}`, o[i], n[i])
       })
     }
@@ -369,9 +374,12 @@ export function compare(a, b) {
   map('selector', a.selectors, b.selectors)
   map('anchor', a.anchors, b.anchors)
   for (const k of ['events', 'calls', 'components', 'types']) list(k === 'events' ? 'event' : k.slice(0, -1), a.api?.[k], b.api?.[k])
+  const unreadDocs = []
   if (a.docs && b.docs) {
     for (const p of new Set([...Object.keys(a.docs), ...Object.keys(b.docs)])) {
       const [o, n] = [a.docs[p], b.docs[p]]
+      // The new side's failure is listed below; a baseline that holds no copy cannot tell a change either.
+      if (o !== undefined && !isDocHash(o) && isDocHash(n)) unreadDocs.push([p, o])
       if (o !== undefined && n !== undefined && (!isDocHash(o) || !isDocHash(n))) continue
       if (o !== n) push('doc', p, o, n)
     }
@@ -379,6 +387,8 @@ export function compare(a, b) {
   for (const [k, v] of Object.entries(b.anchors ?? {})) if (v === 'broken' && !findings.some((f) => f.kind === 'anchor' && f.key === k)) push('anchor', k, null, 'broken')
   const sourceMissing = [...new Set(missing)].map((kind) => ({ kind: 'source-missing', key: kind, old: null, new: null, reference_page: PAGE[kind], label: 'UNVERIFIED' }))
   if (b.api == null) sourceMissing.push({ kind: 'source-missing', key: `engine.dts ${b.sources_engine?.version ?? ''}`.trim(), old: null, new: b.sources_engine?.error ?? 'no claude-code.d.ts written by this engine on this machine; a session that loads plugin-authoring writes one', reference_page: PAGE.event, label: 'UNVERIFIED' })
+  if (unread.size) sourceMissing.push({ kind: 'source-missing', key: 'token links', old: null, new: `${unread.size} links have no value, so the colors that use them were not compared: ${[...unread].sort().slice(0, 5).join(', ')}${unread.size > 5 ? ', ...' : ''}`, reference_page: PAGE.token, label: 'UNVERIFIED' })
+  for (const [p, o] of unreadDocs) sourceMissing.push({ kind: 'source-missing', key: `doc.${p}`, old: o, new: 'the baseline holds no copy of this page to compare with', reference_page: PAGE.doc, label: 'UNVERIFIED' })
   for (const [p, h] of Object.entries(b.docs ?? {})) if (!isDocHash(h)) sourceMissing.push({ kind: 'source-missing', key: `doc.${p}`, old: null, new: h, reference_page: PAGE.doc, label: 'UNVERIFIED' })
   const order = (f) => `${f.kind}\u0000${f.key}`
   findings.sort((x, y) => (order(x) < order(y) ? -1 : 1))
@@ -395,7 +405,9 @@ export function isGateUnchanged(old, gate, { noDocs = false } = {}) {
   if (gate.asar == null || gate.asar !== old.sources?.desktop?.asarSha256) return false
   if (gate.engine == null || gate.engine !== old.sources_engine?.version) return false
   if (gate.dts == null || gate.dts !== old.sources_engine?.dtsSha256 || old.sources_engine?.carried) return false
-  if (old.api == null || old.selectors == null || old.anchors == null) return false
+  if (old.tokens == null || old.api == null || old.selectors == null || old.anchors == null) return false
+  // The baseline itself found the preview broken, so nothing new is not good news: the full run names it again.
+  if (Object.values(old.anchors).includes('broken')) return false
   if (!noDocs) {
     if (!gate.docs || !old.docs) return false
     const vals = Object.values(gate.docs)
@@ -507,7 +519,7 @@ function readJsonUsage(f, label) {
   return parsed
 }
 
-const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s) }
+const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); writeWhole(f, s) }
 
 async function main() {
   const args = parse(process.argv.slice(2))

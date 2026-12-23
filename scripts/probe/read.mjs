@@ -66,17 +66,18 @@ export function shapesOf(parsed) {
   return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, shapeOf(value)]))
 }
 
-const FIND_LIMIT = 200
+const FIND_LIMIT = 200, FIND_BYTES = 8 * 1024 * 1024
 
 /**
  * The .json files under `dir`, 3 levels down at most and `limit` at most, each marked when it holds a probe record.
- * When a .json file past the limit was met, the list's `isCut` is true.
+ * When a .json file past the limit was met, the list's `isCut` is true; `unread` names the folders that did not open.
  */
 export function findFiles(dir, depth = 3, found = [], limit = FIND_LIMIT) {
   let entries
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true })
   } catch {
+    found.unread = [...(found.unread ?? []), dir]
     return found
   }
   for (const entry of entries) {
@@ -89,14 +90,15 @@ export function findFiles(dir, depth = 3, found = [], limit = FIND_LIMIT) {
         found.isCut = true
         break
       }
-      let isProbe = false
+      const row = { file: full, bytes: 0, isProbe: false }
       try {
-        const stat = fs.statSync(full)
-        if (stat.size <= 8 * 1024 * 1024) isProbe = Boolean(findRecord(JSON.parse(fs.readFileSync(full, 'utf8'))))
-        found.push({ file: full, bytes: stat.size, isProbe })
-      } catch {
-        found.push({ file: full, bytes: 0, isProbe: false })
+        row.bytes = fs.statSync(full).size
+        if (row.bytes > FIND_BYTES) row.unread = `over ${FIND_BYTES / 1024 / 1024} MiB; run summary on it`
+        else row.isProbe = Boolean(findRecord(JSON.parse(fs.readFileSync(full, 'utf8'))))
+      } catch (error) {
+        row.unread = error instanceof SyntaxError ? 'not whole JSON' : error.code ?? error.message
       }
+      found.push(row)
     }
   }
   return found
@@ -144,10 +146,12 @@ export function run(argv) {
   if (parsed.values.shapes && command !== 'dump') return { code: 2, text: `--shapes only applies to dump; ${usage}` }
   try {
     if (command === 'find') {
+      if (!fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) return { code: 1, text: `no folder ${target}` }
       const files = findFiles(target)
-      const lines = files.map(f => `${f.isProbe ? 'probe' : '     '}  ${String(f.bytes).padStart(9)}  ${f.file}`)
+      const lines = files.map(f => `${f.isProbe ? 'probe' : f.unread ? '?    ' : '     '}  ${String(f.bytes).padStart(9)}  ${f.file}${f.unread ? ` (not looked into: ${f.unread})` : ''}`)
       if (files.isCut) lines.push(`stopped after ${FIND_LIMIT} .json files under ${target}; run find on a deeper folder to see the rest`)
-      return { code: 0, text: lines.join('\n') || `no .json files under ${target}` }
+      const unread = (files.unread ?? []).map(d => `not read: ${d}`)
+      return { code: unread.length || files.some(f => f.unread) ? 1 : 0, text: [...(lines.length ? lines : [`no .json files under ${target}`]), ...unread].join('\n') }
     }
     const parsedJson = readJson(target)
     if (command === 'dump') return { code: 0, text: JSON.stringify(parsed.values.shapes ? shapesOf(parsedJson) : parsedJson, null, 2) }

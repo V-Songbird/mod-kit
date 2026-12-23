@@ -358,6 +358,34 @@ describe("reader", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  test("find says which files it could not look into, instead of listing them as holding no record", async () => {
+    const { run } = await load("read.mjs");
+    const dir = fresh();
+    const whole = JSON.stringify({ x: await sampleRecord() });
+    fs.writeFileSync(path.join(dir, "cut.json"), whole.slice(0, -5));
+    fs.writeFileSync(path.join(dir, "huge.json"), whole + " ".repeat(8 * 1024 * 1024));
+    fs.writeFileSync(path.join(dir, "whole.json"), whole);
+    const { code, text } = run(["find", dir]);
+    assert.strictEqual(code, 1);
+    const of = (name) => text.split("\n").find((line) => line.includes(name));
+    assert.match(of("cut.json"), /^\? .*\(not looked into: not whole JSON\)$/);
+    assert.match(of("huge.json"), new RegExp(`^\\? +${8 * 1024 * 1024 + Buffer.byteLength(whole)} .*\\(not looked into: over 8 MiB; run summary on it\\)$`));
+    assert.match(of("whole.json"), /^probe /);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("find names a folder that does not exist, and a file in its place, instead of listing no records", async () => {
+    const { run } = await load("read.mjs");
+    const dir = fresh();
+    const file = path.join(dir, "note.txt");
+    fs.writeFileSync(file, "x");
+    for (const target of [path.join(dir, "gone"), file]) assert.deepStrictEqual(run(["find", target]), { code: 1, text: `no folder ${target}` });
+    const empty = run(["find", dir]);
+    assert.strictEqual(empty.code, 0);
+    assert.match(empty.text, /^no \.json files under /);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   test("refuses an unknown flag with exit 2", async () => {
     const { run } = await load("read.mjs");
     const dir = fresh();

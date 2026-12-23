@@ -262,6 +262,12 @@ test("isGateUnchanged never treats null dts === null dts, carried types, or fail
   };
   assert.equal(drift.isGateUnchanged(old, gate), true);
 
+  // A baseline with no colors read nothing to compare, so it must NOT short-circuit either
+  assert.equal(drift.isGateUnchanged({ ...base(), tokens: null }, gate), false);
+
+  // Nor does a baseline that already found the preview broken: the same broken state twice is not good news
+  assert.equal(drift.isGateUnchanged({ ...base(), anchors: { ...old.anchors, locate: "broken" } }, gate), false);
+
   // Null dts on both sides must NOT short-circuit to unchanged (exit 0)
   const nullOld = { ...base(), sources_engine: { version: "2.1.1", dtsVersion: null, dtsSha256: null }, api: null };
   assert.equal(drift.isGateUnchanged(nullOld, { ...gate, dts: null }), false);
@@ -316,7 +322,7 @@ test("CLI parseArgs and exit codes: --help exits 0, unknown flag and missing inp
 test("every child process invocation in mod-drift.mjs passes closed stdin stdio", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "scripts", "mod-drift.mjs"), "utf8");
   const childCalls = src.split(/\r?\n/).filter((l) => /\b(spawnSync|execFileSync|spawn|execFile)\s*\(/.test(l));
-  assert.ok(childCalls.length >= 5, `expected >=5 child calls, found ${childCalls.length}`);
+  assert.ok(childCalls.length >= 4, `expected >=4 child calls, found ${childCalls.length}`);
   for (const line of childCalls) {
     assert.match(line, /stdio:\s*(?:'ignore'|"ignore"|\[\s*['"]ignore['"])/, `missing closed stdin stdio: ${line.trim()}`);
   }
@@ -325,7 +331,7 @@ test("every child process invocation in mod-drift.mjs passes closed stdin stdio"
 test("every child process invocation in mod-drift.mjs passes a timeout option", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "scripts", "mod-drift.mjs"), "utf8");
   const childCalls = src.split(/\r?\n/).filter((l) => /\b(spawnSync|execFileSync|spawn|execFile)\s*\(/.test(l));
-  assert.ok(childCalls.length >= 5, `expected >=5 child calls, found ${childCalls.length}`);
+  assert.ok(childCalls.length >= 4, `expected >=4 child calls, found ${childCalls.length}`);
   for (const line of childCalls) {
     assert.match(line, /\btimeout\b/, `missing timeout option: ${line.trim()}`);
   }
@@ -401,4 +407,39 @@ test("CLI validates --timeout-ms and accepts --offline in --help", () => {
     assert.equal(r.status, 2, bad);
     assert.match(r.stderr, /--timeout-ms/);
   }
+});
+
+test("the base palette is read whether its selector list opens with one :where or two", () => {
+  const split = CSS.replace(":where(:root,:host),:where([data-cds-unthemed])", ":where(:root),:where(:host),:where([data-cds-unthemed])");
+  assert.notEqual(split, CSS);
+  assert.deepEqual(drift.tokensOf(split), drift.tokensOf(CSS));
+});
+
+test("a color link only one side could follow is a missing source, never a color that changed", () => {
+  const n = base();
+  n.tokens["--cds-a"] = ["var(--cds-lost)", "#111", "", "", ""];
+  const r = drift.compare(base(), n);
+  assert.deepEqual(r.findings, []);
+  assert.deepEqual(r.sourceMissing.map((f) => f.key), ["token links"]);
+  assert.match(r.sourceMissing[0].new, /^1 links have no value.*--cds-lost/);
+  assert.equal(r.code, 3);
+  n.tokens["--cds-a"][1] = "#222";
+  assert.deepEqual(drift.compare(base(), n).findings.map((f) => f.key), ["--cds-a dark"], "the value both sides read is still compared");
+});
+
+test("a source neither snapshot holds is named as missing, exit 3, never no change", () => {
+  const without = () => ({ ...base(), tokens: null, anchors: null });
+  const r = drift.compare(without(), without());
+  assert.deepEqual(r.findings, []);
+  assert.deepEqual(r.sourceMissing.map((f) => f.key).sort(), ["anchor", "token"]);
+  assert.equal(r.code, 3);
+});
+
+test("a docs page the baseline never held is a missing source, not a page with no change", () => {
+  const a = base();
+  a.docs.api = "fetch-failed";
+  const r = drift.compare(a, base());
+  assert.deepEqual(r.findings, []);
+  assert.deepEqual(r.sourceMissing.map((f) => f.key), ["doc.api"]);
+  assert.equal(r.code, 3);
 });

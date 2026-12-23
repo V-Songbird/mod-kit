@@ -161,8 +161,9 @@ describe("rows direct classification without JSON re-serialization", () => {
 });
 
 describe("preview CLI flag validation and NaN bounds", () => {
+  // The limits here only tell a run that hangs from one that ends: a busy computer took over 10 s to start Node (OBS).
   const runCli = (...args) => {
-    const r = cp.spawnSync(process.execPath, [PREVIEW_SCRIPT, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000 });
+    const r = cp.spawnSync(process.execPath, [PREVIEW_SCRIPT, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 });
     assert.ifError(r.error);
     return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
   };
@@ -261,7 +262,7 @@ describe("preview CLI flag validation and NaN bounds", () => {
       let stdout = "", stderr = "";
       child.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
       child.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
-      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("validateCost hung on open parent stdin")); }, 5000);
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("validateCost hung on open parent stdin")); }, 60000);
       child.on("error", (e) => { clearTimeout(timer); reject(e); });
       child.on("close", (code) => {
         clearTimeout(timer);
@@ -382,7 +383,7 @@ describe("skill, CI, and catalog sync", () => {
 
 describe("task 017: shared Windows .cmd unwrapping, shader JSON guards, --preflight/--json, deduped session, Node checkWireTree, and mod-check severity ordering", () => {
   const runPreview = (...args) => {
-    const r = cp.spawnSync(process.execPath, [PREVIEW_SCRIPT, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000 });
+    const r = cp.spawnSync(process.execPath, [PREVIEW_SCRIPT, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 });
     assert.ifError(r.error);
     return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
   };
@@ -548,6 +549,27 @@ describe("task 017: shared Windows .cmd unwrapping, shader JSON guards, --prefli
     fs.writeFileSync(slowCli, 'setTimeout(() => console.log("2.1.355 (Claude Code)"), 5500);');
     const slow = runPreflight({ ...ready, command: [process.execPath, slowCli], resolveCommandFn: (c) => c, probeVersionFn: undefined }).checks.find((c) => c.check === "claude");
     assert.deepStrictEqual([slow.status, slow.version], ["pass", "2.1.355 (Claude Code)"], slow.reason);
+    // One that is slower still, up to 42 s there, is told apart from one that is not installed; so is ffmpeg.
+    const late = () => { throw Object.assign(new Error("spawnSync ffmpeg ETIMEDOUT"), { code: "ETIMEDOUT" }); };
+    const tooSlow = runPreflight({ ...ready, startMs: 500, needsVideo: true, command: [process.execPath, slowCli], resolveCommandFn: (c) => c, probeVersionFn: undefined, probeFfmpegFn: late }).checks;
+    for (const name of ["claude", "ffmpeg"]) {
+      const c = tooSlow.find((x) => x.check === name);
+      assert.deepStrictEqual([c.status, c.reason, c.fix_hint], ["error", "no answer within 0.5 s", "If this computer is busy, run this again in a moment"], name);
+    }
+    const gone = () => { throw Object.assign(new Error("spawnSync x ENOENT"), { code: "ENOENT" }); };
+    const absent = runPreflight({ ...ready, needsVideo: true, probeVersionFn: gone, probeFfmpegFn: gone }).checks;
+    assert.match(absent.find((x) => x.check === "claude").fix_hint, /^Install Claude Code/);
+    assert.deepStrictEqual((({ reason, fix_hint }) => [reason, fix_hint])(absent.find((x) => x.check === "ffmpeg")), ["ffmpeg is not on PATH", "Install ffmpeg to enable --video MP4 export"]);
+    // One that is there and fails, or may not be run, is not called missing either: its own words are the reason.
+    const failing = path.join(fakeDir, "failing-cli.js");
+    fs.writeFileSync(failing, 'console.error("bad license\\nask your admin"); process.exitCode = 3;');
+    const barred = () => { throw Object.assign(new Error("spawnSync ffmpeg EACCES"), { code: "EACCES", syscall: "spawnSync ffmpeg" }); };
+    const broken = runPreflight({ ...ready, needsVideo: true, command: [process.execPath, failing], resolveCommandFn: (c) => c, probeVersionFn: undefined, probeFfmpegFn: barred }).checks;
+    for (const [name, reason, ask] of [["claude", /^Command failed: .*failing-cli\.js --version bad license ask your admin$/, "claude --version"], ["ffmpeg", /^spawnSync ffmpeg EACCES$/, "ffmpeg -version"]]) {
+      const c = broken.find((x) => x.check === name);
+      assert.match(c.reason, reason);
+      assert.deepStrictEqual([c.status, c.fix_hint], ["error", `Run \`${ask}\` in a terminal to see why it fails`], name);
+    }
 
     const treeOnlyRes = runPreflight({ ...ready, needsClaude: false, resolveCommandFn: () => { throw new Error("claude missing"); }, probeFfmpegFn: () => true });
     assert.strictEqual(treeOnlyRes.ok, true);

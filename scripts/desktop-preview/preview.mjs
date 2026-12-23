@@ -1564,9 +1564,14 @@ export function processShaderModeReport({ out, mode, shaderSpec }) {
   return { ok: !failed, failed, mode, missing: false, error: null, lines, shader: s }
 }
 
+/** What a program prints when it is asked for its version. */
+const versionOf = (cmd, args, timeout) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout }).trim()
+
 /**
- * Fast readiness check for Desktop, cache path, headless browser, Claude CLI, and optional ffmpeg.
- * Never extracts the asar, launches a browser, or starts a Claude session.
+ * Readiness check for Desktop, its drawing code, the cache path, a headless browser, the Claude CLI and optional ffmpeg.
+ * The first time for a build it makes the copy that the first drawing would make. It never launches a browser or starts
+ * a Claude session. A program that does not answer within `startMs` is called slow, not missing: a busy computer took
+ * 42 s to start one that was there all along (OBS).
  */
 export function runPreflight({
   asar = undefined,
@@ -1579,12 +1584,17 @@ export function runPreflight({
   assertOutsideGitFn = assertOutsideGit,
   prepareBundleFn = prepareBundle,
   resolveCommandFn = resolveCommand,
-  probeVersionFn = (cmd, pre) => execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim(),
-  probeFfmpegFn = () => spawnSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 30000 }).status === 0,
+  startMs = 30000,
+  probeVersionFn = (cmd, pre) => versionOf(cmd, [...pre, '--version'], startMs),
+  probeFfmpegFn = () => versionOf('ffmpeg', ['-version'], startMs),
   existsFn = fs.existsSync,
 } = {}) {
   const t0 = performance.now()
   const checks = []
+  // What to say of a program that gave no version; null when it is not there.
+  const fault = (e, ask) => e?.code === 'ETIMEDOUT' ? { reason: `no answer within ${startMs / 1000} s`, fix_hint: 'If this computer is busy, run this again in a moment' }
+    : e?.status || e?.signal || e?.syscall && e.code !== 'ENOENT' ? { reason: e.message.trim().replace(/\s+/g, ' '), fix_hint: `Run \`${ask}\` in a terminal to see why it fails` }
+      : null
   let desktop = null
   try {
     desktop = findAsarFn(asar)
@@ -1639,14 +1649,17 @@ export function runPreflight({
   } catch (e) {
     checks.push({
       check: 'claude', status: needsClaude ? 'error' : 'warn', required: needsClaude,
-      reason: e instanceof Error ? e.message : String(e),
-      fix_hint: 'Install Claude Code and ensure `claude` is on PATH (needed for --plugin, --shader, and --test)',
+      ...(fault(e, 'claude --version') ?? {
+        reason: e instanceof Error ? e.message : String(e),
+        fix_hint: 'Install Claude Code and ensure `claude` is on PATH (needed for --plugin, --shader, and --test)',
+      }),
     })
   }
-  const hasFfmpeg = Boolean(probeFfmpegFn())
-  checks.push(hasFfmpeg
+  let ffmpeg = null, broken = null
+  try { ffmpeg = probeFfmpegFn() } catch (e) { broken = fault(e, 'ffmpeg -version') }
+  checks.push(ffmpeg
     ? { check: 'ffmpeg', status: 'pass', required: needsVideo }
-    : { check: 'ffmpeg', status: needsVideo ? 'error' : 'skipped', required: needsVideo, reason: 'ffmpeg is not on PATH', fix_hint: 'Install ffmpeg to enable --video MP4 export' })
+    : { check: 'ffmpeg', status: needsVideo ? 'error' : 'skipped', required: needsVideo, ...(broken ?? { reason: 'ffmpeg is not on PATH', fix_hint: 'Install ffmpeg to enable --video MP4 export' }) })
   const passed = checks.filter((c) => c.status === 'pass').length
   const failed = checks.filter((c) => c.status === 'error').length
   const skipped = checks.filter((c) => c.status === 'skipped' || c.status === 'warn').length

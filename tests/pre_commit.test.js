@@ -31,6 +31,9 @@ const CRASH_MARKER = "PRE_COMMIT_TEST_KILL_RUNNER";
 // The reporter must print the first fixture test's line before the runner dies.
 const CRASH_DELAY_MS = 2000;
 
+// Windows can hold a folder for a moment after the program that used it ended.
+const GONE = { recursive: true, force: true, maxRetries: 50, retryDelay: 100 };
+
 // A temporary Git repository with an empty tests/, and a function that runs
 // the hook there.
 function fixture() {
@@ -47,7 +50,7 @@ function fixture() {
     cp.execFileSync("git", ["init", "-q"], { cwd: root, env, stdio: "pipe" });
     fs.mkdirSync(tests);
   } catch (error) {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, GONE);
     throw error;
   }
   return { root, env, tests, run };
@@ -75,7 +78,7 @@ test("prints the summary, and the failing tests only when one fails", () => {
     assert.match(good.stdout, /^ℹ tests 1\n[\s\S]*ℹ pass 1\n[\s\S]*ℹ fail 0\n/);
     assert.deepEqual(good.stdout.split("\n").filter((line) => line && !line.startsWith("ℹ ")), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, GONE);
   }
 });
 
@@ -138,7 +141,7 @@ test("blocks a commit when a staged deletion breaks an asset link even with pass
     assert.equal(blocked.status, 1);
     assert.match(blocked.stderr, /"assets\/diagram\.svg" points at a file or asset that does not exist/);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, GONE);
   }
 });
 

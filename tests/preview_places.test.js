@@ -404,7 +404,7 @@ const isAlive = () => { try { return process.kill(cli, 0); } catch { return fals
 for (let i = 0; i < 100 && isAlive(); i++) await new Promise((ok) => setTimeout(ok, 50));
 console.log(said + ", the CLI is " + (isAlive() ? "alive" : "ended"));
 `);
-    const run = cp.spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 30000 });
+    const run = cp.spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 120000 });
     try {
       assert.deepStrictEqual([run.error?.code, run.status, run.stdout.trim()], [undefined, 0, `${said}, the CLI is ended`], run.stderr);
     } finally {

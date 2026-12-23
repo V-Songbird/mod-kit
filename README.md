@@ -1,144 +1,129 @@
 <div align="center">
-  <img src="assets/banner-light.png#gh-light-mode-only" alt="Mod Kit" width="900" />
-  <img src="assets/banner-dark.png#gh-dark-mode-only" alt="Mod Kit" width="900" />
-  <p><strong>Ask Claude for a custom panel, bar or theme. Get one that belongs in the app.</strong></p>
-  <p>Claude Code only · <a href="#install"><strong>Install</strong></a> · <a href="#what-to-say">What to say</a> · <a href="#see-it-on-real-mods">See it on real mods</a> · <a href="#why-not-just-ask-claude">Why not just ask Claude?</a> · <a href="#does-it-work">Does it work?</a> · <a href="#learn-more">Learn more</a></p>
+  <img src="assets/banner-light.png#gh-light-mode-only" alt="Mod Kit: stop being Claude's eyes. Claude sees the mod it made, light and dark, and fixes it before you open it." width="900" />
+  <img src="assets/banner-dark.png#gh-dark-mode-only" alt="Mod Kit: stop being Claude's eyes. Claude sees the mod it made, light and dark, and fixes it before you open it." width="900" />
+  <p>Claude Code only · <a href="#install"><strong>Install</strong></a> · <a href="#what-to-say">What to say</a> · <a href="#what-happens-when-you-ask">What happens when you ask</a> · <a href="#does-it-work">Does it work?</a> · <a href="#good-to-know">Good to know</a> · <a href="#learn-more">Learn more</a></p>
 </div>
 
-## What does it do?
+Claude Code lets you add your own panels, bars and themes to its screen. They are called **mods**, and you can ask Claude for one.
 
-Claude Code lets you build your own panels, status bars and themes, called **mods**. Ask Claude to write one on its own and it has to guess how the app draws: buttons sit shoulder to shoulder with no gap, raw hex colors vanish in dark mode, and panels overflow their host frame.
+But Claude writes the mod without seeing it, and asks you to look. So you open the app and check it yourself, in light and dark. If something is off, you describe it and wait for the next try.
 
-Mod Kit gives Claude the real measurements and local checks to stop guessing:
+**Mod Kit lets Claude look.** It draws the mod with the Claude Desktop already on your computer, in light and dark. Claude looks at the picture, fixes what is wrong and shows it to you. By the time you open your mod, Claude has already seen it.
 
-- **Claude's actual colors, spacing and controls**, measured from Claude Desktop and the terminal, so your mod fits in light and dark mode.
-- **A local Desktop preview** that renders your mod on your own computer in light and dark mode—using zero model tokens—before you load it.
-- **One command that checks everything** (`validate`, `test`, theme colors, layout rules and `tsc`) and reports every fix in plain words.
+For example, we put two mistakes in a small mod on purpose. One was a fixed text color. In light the bar looks fine, but in dark its words are gone:
 
-<p align="center"><img src="assets/preview-usage-ribbon.png" alt="Mod Kit preview of the usage-ribbon mod with sample data, light and dark: usage meters for the 7-day and 5-hour windows, a cache timer and an effort control." width="900"></p>
-<p align="center"><img src="assets/preview-agents-pane.png" alt="Mod Kit preview of the agents-pane side panel with sample data: Overview tab in light mode showing a pixel-art crew, progress bar and workflow group, and Graph tab in dark mode showing an interactive agent message graph and replay controls." width="900"></p>
+<p align="center"><img src="assets/preview-before.png" alt="Before. A bar with two buttons, light and dark. In light it reads: Build passed on main, 2 warnings. In dark those words cannot be seen, and only the buttons are left." width="900"></p>
 
-*Two active mods built with Mod Kit—the `usage-ribbon` above-prompt band (top) and the `agents-pane` side panel (bottom)—rendered with sample data by Mod Kit's local Desktop preview in light and dark mode.*
+We gave the mod to Claude with Mod Kit and said: *"my-mod looks wrong. Look at it, fix it and show me."* Claude drew it, saw that the words were missing and fixed them:
+
+<p align="center"><img src="assets/preview-after.png" alt="After. The same bar, light and dark. The words Build passed on main, 2 warnings can be read in both." width="900"></p>
+
+The other mistake broke the mod's side panel, so in the app you would have opened an empty one. Claude found that too. This is the panel after the fix:
+
+<p align="center"><img src="assets/preview-after-panel.png" alt="The mod's side panel after the fix, light and dark. Its title is Build steps and it lists Install, 12 s; Compile, 41 s; and Test, no time." width="900"></p>
+
+This is [one example](docs/knowledge/examples.md#the-mod-in-the-readme), with mistakes we chose. What was measured is under [Does it work?](#does-it-work)
 
 ## Install
 
-You need Claude Code 2.1.323 or later. For the source checks and the optional preview, you also need [Node.js](https://nodejs.org) 22.4 or later. The preview renders with the Claude Desktop app installed on your machine (auto-discovered on Windows Microsoft Store installs and macOS `/Applications/Claude.app`; pass `--asar <path>` for other installs or Linux) plus Microsoft Edge, Chrome or Chromium.
+You need [Claude Code](https://code.claude.com) 2.1.323 or later, the Claude Desktop app, [Node.js](https://nodejs.org) 22.4 or later, and Microsoft Edge, Chrome or Chromium.
 
-1. Open Claude Code.
-2. Run these two commands, one at a time:
+1. Open a terminal (on Windows, PowerShell) and run:
 
    ```text
-   /plugin marketplace add V-Songbird/mod-kit
-   /plugin install mod-kit@mod-kit
+   claude plugin install mod-kit --marketplace V-Songbird/mod-kit
    ```
 
-3. Start a new session.
+2. Start a new session, in the app or in the terminal.
 
-Run `claude plugin list` in a terminal to confirm `mod-kit` is installed. To update later or check optional tools like `tsc`, see [Install and update](docs/knowledge/install.md).
+On Windows, Mod Kit finds the Microsoft Store version of Claude Desktop by itself. For macOS, Linux and other installs, or if your terminal does not know `claude`, see [Install and update](docs/knowledge/install.md).
 
 ## What to say
 
-Just ask Claude in your own words. Mod Kit steps in automatically—it adds no hooks and has no settings.
+Ask in your own words. You don't need to name Mod Kit.
 
-- **"Make a status bar that shows my open pull requests."** Claude builds the mod from the app's measured colors and spacing.
-- **"Make `my-mod` match Claude in light and dark mode."** Claude restyles an existing panel, bar or theme.
-- **"Show me what `my-mod` looks like."** Claude renders light and dark pictures locally; the render itself spends no tokens.
-- **"Why do my mod's buttons touch?"** Claude finds the layout rule and fixes it.
+- **"Make a side panel with my open pull requests."**
+- **"Make `my-mod` look like part of the app, in light and dark."**
+- **"Show me what `my-mod` looks like."**
+- **"Why do my mod's buttons touch?"**
 
-Or run the checks and preview yourself:
+Two commands do one step each, on a mod you already have. They change nothing in it until you say yes:
 
 ```text
-/mod-kit:check my-mod
 /mod-kit:preview my-mod
+/mod-kit:check my-mod
 ```
 
-`/mod-kit:check` runs five source checks in one call (`scripts/mod-check.mjs`) and explains each finding in plain words:
+## What happens when you ask
+
+1. **Claude draws it.** Each place it can draw, light beside dark, with your own copy of the app. No model runs to draw it.
+2. **Claude looks.** It opens the picture and reads what Mod Kit measured on it: buttons that touch, text too faint to read, content that runs past the edge.
+3. **Claude fixes it.** Mod Kit's notes say how the app really draws its colors, spaces and controls, and how each fact is known: seen on screen, measured, or only read. Then Claude looks again.
+4. **You get the picture,** and a list of the parts of your mod that it did not draw.
+
+One rule holds it together: **a picture or a reason, never "ok" for something it did not see.** A place that failed to draw says so, and why:
 
 ```text
-my-mod	FAIL
-  validate	pass	652 ms
-  test	pass	243 ms
-  colors	pass	56 ms
-  look	fail (1)	6 ms
-    hooks/register.tsx:10	rule 3	gap key="actions"	gap: Buttons side by side with no gap touch on Desktop	fix: Give the row Box columnGap="xs"
-  types	pass	2500 ms
+FAILED pane steps: its hook threw TypeError: undefined is not an object (evaluating 'step.seconds.toFixed'). The app shows this place as if the mod were not there
 ```
 
-`/mod-kit:preview` draws a mod folder—or a `*.test.tsx` file for multi-turn states—in Claude Desktop's light and dark modes on your machine and explains any layout or contrast diagnostic.
+That is the broken side panel of the example above. In plain words: it broke while it was drawing itself, and in the app you would have found an empty place.
+
+Mod Kit runs nothing in the background and has nothing to set up. It works only when you or Claude ask for it. The details are in [How Mod Kit works](docs/knowledge/how-it-works.md).
+
+## Does it work?
+
+**Claude already makes simple mods well.** We asked for two of them, a bar above the prompt and a side panel, six times each and without Mod Kit. All 12 worked, and when we drew them none had a visible defect.
+
+**But it cannot tell.** All 12 times, Claude finished by saying that it had not seen the mod on screen. 9 times it asked the person to look at it in light and dark.
+
+**With Mod Kit it looks for itself.** In an older comparison, with six requests built 3 or 4 times each, Claude looked at the mod it made in 18 of 18 sessions with Mod Kit and in 0 of 24 without it. 3 of 16 mods made without it had a likely defect that you could see, an orange number on a bar, and 0 of 12 made with it.
+
+The first two results are from Claude Code 2.1.354 with Opus 5.6. The comparison used Mod Kit 0.7.0 on Claude Code 2.1.341 with Opus 5.5. It has not been repeated, so whether a mod looks better with today's Mod Kit is not known. The numbers, with their losses, are in [Mod Kit benchmarks](docs/knowledge/benchmarks.md).
+
+## Good to know
+
+- **It draws a mod as Claude Desktop does,** never as the terminal, VS Code or the phone app do. Mod Kit has measured notes for the terminal, but only a screenshot settles how a mod looks there. It also leaves out the app's outer window, sound and display scaling.
+- **It was tested on Windows.** On a Mac it looks for the app in its usual place, and nobody has confirmed it there yet.
+- **It follows your app, and its notes follow a build.** The picture comes from the Claude Desktop you have. The written colors and sizes were last measured on Claude Desktop 19.39161.7, and a newer app can change them.
+- **It never presses your mod's buttons by itself,** because a press does whatever you wired to it. It names the buttons and lets you or Claude decide.
+- **Drawing is free, but looking is not.** Reading the picture and fixing the mod use some of your Claude plan. How much that adds on today's versions is not known.
+- **While Claude builds a mod, it checks and draws it without asking you each time.** Both run your mod's code on your computer, and the first picture copies about 150 MB of the app to a temporary folder. [SECURITY.md](SECURITY.md) lists everything that runs.
+- **Claude Code comes with its own guide for writing mods.** Mod Kit does not repeat it. It adds the part that guide leaves to you: looking.
+
+Every limit is in [Mod Kit limits](docs/knowledge/limits.md).
 
 ## See it on real mods
 
-Five active mods in the [mod-works](https://github.com/V-Songbird/mod-works) catalog were built and checked with Mod Kit. Try any of them:
+Five mods in [mod-works](https://github.com/V-Songbird/mod-works) were built and checked with Mod Kit. Here is one of them, `usage-ribbon`, as the preview draws it with sample data:
+
+<p align="center"><img src="assets/preview-usage-ribbon.png" alt="The usage-ribbon mod drawn by Mod Kit's preview, light and dark: how much of the 7-day and 5-hour usage is left, a cache timer and an effort control." width="816"></p>
+
+To try one, put its name in this line:
 
 ```text
-/plugin marketplace add V-Songbird/mod-works
-/plugin install git-pane@mod-works
+claude plugin install git-pane --marketplace V-Songbird/mod-works
 ```
 
 | Mod | What you get |
 | --- | --- |
-| [`usage-ribbon`](https://github.com/V-Songbird/mod-works/tree/main/usage-ribbon) | A slim bar above the prompt: how much usage you have left, when it resets, whether the cache is warm, and an effort control. |
-| [`git-pane`](https://github.com/V-Songbird/mod-works/tree/main/git-pane) | A side panel with your branch, staged and unstaged changes, conflict guidance and the commit graph. |
-| [`agents-pane`](https://github.com/V-Songbird/mod-works/tree/main/agents-pane) | A side panel showing each helper agent, workflow or child session, with a pixel-art crew and message replay. |
-| [`loom`](https://github.com/V-Songbird/mod-works/tree/main/loom) | A theme that weaves a cloth behind the conversation as Claude works, with optional soft sound. |
-| [`fossil-dig`](https://github.com/V-Songbird/mod-works/tree/main/fossil-dig) | A pixel-art night dune behind the conversation where typing uncovers prehistoric fossils, with a `/fossils` collection pane. |
+| [`usage-ribbon`](https://github.com/V-Songbird/mod-works/tree/main/usage-ribbon) | A slim bar above the prompt: how much usage you have left, when it resets, and an effort control. |
+| [`git-pane`](https://github.com/V-Songbird/mod-works/tree/main/git-pane) | A side panel with your branch, your changes, help with conflicts and the commit graph. |
+| [`agents-pane`](https://github.com/V-Songbird/mod-works/tree/main/agents-pane) | A side panel that shows each helper agent as a small pixel creature, with its messages. |
+| [`loom`](https://github.com/V-Songbird/mod-works/tree/main/loom) | A theme that weaves a cloth behind the conversation while Claude works. |
+| [`fossil-dig`](https://github.com/V-Songbird/mod-works/tree/main/fossil-dig) | A night dune behind the conversation where typing uncovers fossils. |
 
-How these mods—plus retired and archived ones that uncovered key app quirks—were built: [Built with Mod Kit](docs/knowledge/examples.md).
-
-## Why not just ask Claude?
-
-Claude Code ships a short guide to the mod API, so Claude can write a working mod without Mod Kit. Mod Kit fills in how the app actually draws:
-
-| | Claude alone | With Mod Kit |
-| --- | --- | --- |
-| Colors and spacing | Picked from general knowledge | Measured from Claude Desktop and terminal, light and dark |
-| Known app quirks | Found one by one, on screen | 22 review rules and a list of traps, each with its evidence |
-| See the result | Load the mod in the app and look | Local preview in light and dark; rendering spends no tokens |
-| Check the result | Run each CLI tool by hand | One command, one report with file, line and fix |
-| Review | Ask for an ad-hoc pass | A read-only 10-point audit agent (`mod-auditor`) |
-
-<p align="center"><img src="assets/comparison.png" alt="Real Claude Desktop light and dark preview renders of a git-branch band: without Mod Kit on top with raw hex colors, nested border, touching buttons (0 px gap), low dark-mode contrast (1.48:1) and orange changed-files text (2.53:1) triggering 4 preview diagnostics; with Mod Kit on the bottom using ThemeKeys, native host row and 8 px button spacing with 0 diagnostics." width="860"></p>
-
-*Real renders from Mod Kit's Desktop preview (light and dark) on the benchmark's git-branch band request: guessed raw colors, orange count and touching buttons (top) vs. Mod Kit's band recipe using `ThemeKey` tokens and measured spacing (bottom).*
-
-**Already have a theme pack or status-line plugin?** Those are finished mods. Mod Kit is the toolkit for building and checking your own.
-
-## Does it work?
-
-We asked Claude for the same six mods with and without Mod Kit, from plain requests that never named Mod Kit. Latest controlled benchmark: **Mod Kit 0.7.0**, Claude Code 2.1.341, Opus 5.5, 2026-12-10 to 2026-12-11 (not re-run since 0.8.0–0.9.0's check, preview and reference updates):
-
-| Metric (Mod Kit 0.7.0) | Without Mod Kit | With Mod Kit |
-| --- | --- | --- |
-| Ran `mod-check` and inspected its light & dark preview | 0 of 24 | 18 of 18 |
-| Blind native-look score (1 to 5, 4 scored surfaces) | 2.9 (band 2.5 · panes 3.1 · theme 3.0) | 4.4 (band 5.0 · panes 4.3 · theme 4.0\*) |
-| Likely visible defects (fixed 6-question checklist) | 3 of 16 | 0 of 12 |
-| Session cost (3 sessions per request in each arm) | $14.67 (4 core) · $12.19 (chip + reply) | $11.40 (−22%) · $7.85 (−36%) |
-
-\* Themes did not settle across runs (higher in 3 of 4 runs, lower in 1). The "With Mod Kit" arm ran 3 sessions per request (18 total; 12 across the 4 visual surfaces scored), while "Without Mod Kit" pools 3 baseline sessions from 2026-12-10 plus 1 fresh drift-check session per request from 2026-12-11 (24 total; 16 scored); cost rows compare 3 against 3. The 3 likely defects were an orange count on bands. It is a small sample, and the pictures come from Mod Kit's preview (live app screenshots for 4 mods matched it). Full methodology, blind rubric and losses live in [Mod Kit benchmarks](docs/knowledge/benchmarks.md).
-
-## Good to know
-
-- **Measured on specific app builds.** A newer Claude Desktop release can shift colors or spacing.
-- **Real screenshots are the final word.** Check Desktop light, Desktop dark and the terminal yourself before shipping.
-- **The preview covers Desktop panels, bars, themes and transcript rows.** It does not draw the terminal, outer app window, sound or display scaling.
-- **The checks read source code.** Passing `mod-check` catches code and schema bugs, not how a mod looks.
-
-Every limit in full: [Mod Kit limits](docs/knowledge/limits.md).
-
-## Pair it with Foundry
-
-Building more than mods? [Foundry](https://github.com/V-Songbird/foundry) is a free Claude Code plugin that keeps the agent honest while it codes: it blocks skipped tests and unapproved packages, trims noisy output, and checks the tests itself before a task counts as done.
-
-```text
-/plugin marketplace add V-Songbird/foundry
-/plugin install foundry@foundry
-```
+What each one taught Mod Kit is in [Built with Mod Kit](docs/knowledge/examples.md).
 
 ## Learn more
 
-[How Mod Kit works](docs/knowledge/how-it-works.md) · [Built with Mod Kit](docs/knowledge/examples.md) · [Install and update](docs/knowledge/install.md) · [Mod Kit limits](docs/knowledge/limits.md) · [Mod Kit benchmarks](docs/knowledge/benchmarks.md)
+- [What Mod Kit is for](docs/knowledge/purpose.md): why it exists, and what does and does not belong in it.
+- [How Mod Kit works](docs/knowledge/how-it-works.md): what each part does.
+- [Mod Kit benchmarks](docs/knowledge/benchmarks.md): the results, with their losses.
+- [Mod Kit limits](docs/knowledge/limits.md) and [Install and update](docs/knowledge/install.md).
+- [Foundry](https://github.com/V-Songbird/foundry), a separate plugin from the same author, for code that is not a mod: it checks the tests itself before a task counts as done.
 
-Release notes are on the [Mod Kit releases page](https://github.com/V-Songbird/mod-kit/releases). Report a bug on [Mod Kit's issue tracker](https://github.com/V-Songbird/mod-kit/issues), or a security issue as [SECURITY.md](SECURITY.md) explains. To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
+Every version is on the [releases page](https://github.com/V-Songbird/mod-kit/releases). Report a bug on the [issue tracker](https://github.com/V-Songbird/mod-kit/issues), or a security issue as [SECURITY.md](SECURITY.md) explains. To help, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -1,6 +1,6 @@
 ---
 type: knowledge
-summary: "How to install Mod Kit in Claude Code, check that it worked and update it to a new release."
+summary: "How to install Mod Kit in Claude Code, check that it can draw on your computer, update it and remove it."
 related_files:
   - README.md
   - .claude-plugin/plugin.json
@@ -9,52 +9,61 @@ related_files:
 
 # Install and update Mod Kit
 
-This page says how to install Mod Kit, how to tell it worked and how to move to a new release. The short form is in the README, under [Install](../../README.md#install).
+The short form is in the README, under [Install](../../README.md#install). Mod Kit works in Claude Code only.
 
-Mod Kit works in Claude Code only.
+## What you need
 
-## Claude Code
+| | What for |
+| --- | --- |
+| [Claude Code](https://code.claude.com) 2.1.323 or later | Everything. The **Code** tab of Claude Desktop has its own copy, and a session there draws with that copy |
+| The `claude` command in a terminal | The install line below. The app's own copy does not add it |
+| The Claude Desktop app | The picture: Mod Kit draws with your own copy of it |
+| Microsoft Edge, Chrome or Chromium | The picture. To pick another one, set `PREVIEW_BROWSER` to its path |
+| [Node.js](https://nodejs.org) 22.4 or later | The picture and the checks |
+| TypeScript (`tsc`) on your `PATH`, optional | The type check in `/mod-kit:check`. Without it that check says it could not run |
+| `ffmpeg` on your `PATH`, optional | A video of an animation |
 
-You need Claude Code 2.1.323 or later. To run the source checks (`/mod-kit:check`) and the optional Desktop preview (`/mod-kit:preview`), you also need Node.js 22.4 or later.
+Without Claude Desktop or a browser, Claude still has the written notes and the checks, but no picture.
 
-Desktop preview (`/mod-kit:preview` and `scripts/desktop-preview/preview.mjs`) extracts the renderer bundle from the Claude Desktop app installed on your machine into a temporary cache outside Git:
+## Install
 
-- **Windows (verified):** Microsoft Store installs of Claude Desktop are detected automatically. For a non-Store install, pass `--asar <path to ion-dist.asar>`.
-- **macOS (auto-detected, unverified):** checks `/Applications/Claude.app/Contents/Resources/ion-dist.asar`; pass `--asar <path>` if installed elsewhere.
-- **Linux or custom installs:** pass `--asar <path to ion-dist.asar>`.
-
-Optional tools on `PATH`:
-
-- **Microsoft Edge, Chrome or Chromium** for the Desktop preview (`/mod-kit:preview`; set `PREVIEW_BROWSER` to pick another Chromium binary).
-- **TypeScript (`tsc`)** for the `types` check inside `/mod-kit:check`.
-- **`ffmpeg`** if you export animation videos from `preview.mjs --video`.
-
-Run `node "<plugin root>/scripts/desktop-preview/preview.mjs" --preflight` to verify Claude Desktop, cache, browser, Claude CLI and `ffmpeg` readiness in one command.
-
-Inside Claude Code, run:
+Open a terminal (on Windows, PowerShell) and run:
 
 ```text
-/plugin marketplace add V-Songbird/mod-kit
-/plugin install mod-kit@mod-kit
+claude plugin install mod-kit --marketplace V-Songbird/mod-kit
 ```
 
-Then start a new session.
+Then start a new session, in the app or in the terminal. To see that it worked, run `claude plugin list`: the list names `mod-kit@mod-kit`.
 
-To check that it worked, run `claude plugin list` in a terminal. The list names `mod-kit`.
+If the terminal does not know `claude`, [install it](https://code.claude.com/docs/en/setup) first. The app also has an **Add marketplace** button in its plugin browser. Nobody has confirmed that way with Mod Kit yet.
+
+To see whether your computer can draw, ask Claude: **"Can Mod Kit draw on this computer?"** It runs the preview with `--preflight`, which looks for the app, the browser and the rest, and says what is missing.
+
+## Where it finds Claude Desktop
+
+- **Windows:** the Microsoft Store version is found by itself. For another install, give the path with `--asar <path to ion-dist.asar>`.
+- **macOS:** it looks in `/Applications/Claude.app/Contents/Resources/ion-dist.asar`. Nobody has confirmed the preview on a Mac yet. For another place, use `--asar`.
+- **Linux and custom installs:** use `--asar`.
+
+You don't have to type the flag: tell Claude where the app is.
+
+## What it leaves on your computer
+
+The preview copies the part of the app that draws, about 150 MB, to `mod-kit-desktop-preview` in your system's temporary folder, one copy for each version of the app. It never changes the app itself. You can delete that folder at any time: the next picture makes it again. The pictures go to the folder that you or Claude name. A new run there replaces the pictures of the last one.
 
 ## Update
 
-In Claude Code, run these. Then start a new session:
+Run these in a terminal, one at a time, then start a new session:
 
 ```text
-/plugin marketplace update mod-kit
-/plugin update mod-kit@mod-kit
+claude plugin marketplace update mod-kit
+claude plugin update mod-kit@mod-kit
 ```
 
-If you installed Mod Kit from the 1.x Foundry marketplace (`mod-kit@foundry`), remove that copy first and install from `V-Songbird/mod-kit`:
+If your copy came from the older Foundry marketplace (`mod-kit@foundry`), remove it first with `claude plugin uninstall mod-kit@foundry`, and install again as above.
+
+## Remove
 
 ```text
-/plugin uninstall mod-kit@foundry
-/plugin marketplace add V-Songbird/mod-kit
-/plugin install mod-kit@mod-kit
+claude plugin uninstall mod-kit@mod-kit
 ```

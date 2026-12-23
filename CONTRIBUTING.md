@@ -2,7 +2,13 @@
 
 Mod Kit is a standalone Claude Code plugin with a single maintainer. Contributions are welcome as bug reports, suggestions and pull requests.
 
-One package serves Claude Code, because mods are a Claude Code feature.
+---
+
+## What belongs in Mod Kit
+
+Mod Kit is Claude's eyes for mods: Claude draws the mod with the person's own Claude Desktop, looks at it, fixes it and shows the picture. A change belongs when it helps Claude see a mod or fix what it saw, and Claude Code does not already do it. [What Mod Kit is for](docs/knowledge/purpose.md) has the full scope and what stays out.
+
+One rule decides most reviews: **a picture or a reason, never "ok" for something it did not see.** If your change meets something it cannot draw or check, it says so and gives the next step.
 
 ---
 
@@ -29,14 +35,14 @@ skills/
 ├── check/
 │   └── SKILL.md        # /mod-kit:check, user-only: runs mod-check.mjs and explains the report
 ├── mod-native-guide/
-│   ├── SKILL.md        # compact router index, one-call check and preview, workflow and reference map
-│   └── references/     # 27 detail pages the skill opens on demand, five of them start pages per site
+│   ├── SKILL.md        # the five steps: read one page, check, look, fix, hand over
+│   └── references/     # 28 pages the skill opens on demand; index.md says which answers what
 └── preview/
     └── SKILL.md        # /mod-kit:preview, user-only: runs preview.mjs and explains the picture and diagnostics
 scripts/
 ├── check-mod-colors.js # checks that mod JSX modules paint with ThemeKeys rather than raw colors
 ├── mod-check.mjs       # every source check of a mod in one call: validate, test, colors, look, types; --json
-├── desktop-preview/    # the Desktop preview the skill runs on request
+├── desktop-preview/    # the preview: preview.mjs runs it, places.mjs says what was seen and what was not
 ├── git-hooks/          # the commit gates
 ├── mod-drift.mjs       # detects Claude Desktop, engine types and docs drift against baselines
 ├── probe/              # mod-kit-probe, a separate mod that records payload shapes, with read.mjs
@@ -45,10 +51,10 @@ tests/                  # node:test suite for the commit gates, preview, probe, 
 CONTRIBUTING.md         # this file
 SECURITY.md             # how to report a vulnerability
 LICENSE                 # MIT
-assets/                 # README banners, plugin icon, edition badge, before/after comparison and preview renders
+assets/                 # README banners, plugin icon and pictures the preview drew
 docs/
-└── knowledge/          # how-it-works.md, examples.md, install.md, limits.md and benchmarks.md
-README.md               # the front page: what Mod Kit does, install, limits and the evidence
+└── knowledge/          # purpose.md, how-it-works.md, limits.md, benchmarks.md, examples.md and install.md
+README.md               # the front page: why Mod Kit, install, what happens, results and limits
 ```
 
 The README is the front page. The pages under `docs/knowledge/` hold the detail it links, and a fact lives in one place: the README states the short form and links the page.
@@ -57,13 +63,13 @@ The README is the front page. The pages under `docs/knowledge/` hold the detail 
 
 ## What to keep in mind
 
-**Every claim carries an evidence label and a build.** A value seen on screen is `OBS`; one read in the build is `CODE`; one only stated by a page, the bundled skill or its engine types is `DOC`. A change keeps the label honest and names the build it was checked on. A look is proven only by a screenshot: the desktop app in light and dark, and the terminal.
+**Every measurement carries an evidence label and a build.** A value seen on screen is `OBS`; one read in the build is `CODE`; one only stated by a page, the bundled skill or its engine types is `DOC`. A change keeps the label honest and names the build it was checked on. A look is proven only by a screenshot: the desktop app in light and dark, and the terminal.
 
-**The reference pages are edited here.** Each page under `skills/mod-native-guide/references/` is edited in this repository, and each correction names its source, the build it was read or seen on, and its evidence label. A correction is welcome as an issue or a pull request.
+**A page earns its length.** The pages under `skills/mod-native-guide/references/` are read while someone waits. A correction replaces the old line and names the build it was read or seen on. What the app no longer does is deleted, not kept as history.
 
-**The package has no hooks.** Mod Kit ships text the assistant reads, and scripts run on request: `scripts/mod-check.mjs` and `scripts/desktop-preview/preview.mjs` (both pre-authorized through `allowed-tools` on `mod-native-guide`, and also invoked by `/mod-kit:check` and `/mod-kit:preview`), `scripts/mod-drift.mjs`, `scripts/transcript-rows.mjs`, and `scripts/probe/`, a mod of its own whose hooks module loads only when someone adds its folder. Keep the package itself free of hooks unless an issue agrees otherwise.
+**The package has no hooks.** Mod Kit ships text Claude reads, and scripts run on request: `scripts/mod-check.mjs` and `scripts/desktop-preview/preview.mjs` (both pre-authorized through `allowed-tools` on `mod-native-guide`, and also invoked by `/mod-kit:check` and `/mod-kit:preview`), `scripts/mod-drift.mjs`, `scripts/transcript-rows.mjs`, and `scripts/probe/`, a mod of its own whose hooks module loads only when someone adds its folder. Keep the package itself free of hooks unless an issue agrees otherwise.
 
-**The preview never ships the app.** It reads the user's installed Claude Desktop on every run, into a cache outside any Git work tree. No file from that cache goes into this repository, a test fixture or an issue. Its settings reader keeps a fixed list of keys, and its server answers only `127.0.0.1`. Test fixtures are written by hand.
+**The preview never ships the app.** It reads the user's installed Claude Desktop on every run, into a cache outside any Git work tree. No file from that cache goes into this repository, a test fixture or an issue. Its settings reader keeps a fixed list of keys, and its server answers only `127.0.0.1` and saves pictures only for its own page. Test fixtures are written by hand.
 
 **Published figures follow one rule.** Every result about Mod Kit names its host, model, date and sample size. Losses and limits stay, a host with no results shows `Not measured`, and a result from one host never stands for another. The skill's values about Claude Desktop and the terminal are build measurements, not benchmark figures.
 
@@ -71,7 +77,7 @@ The README is the front page. The pages under `docs/knowledge/` hold the detail 
 
 ## Tests
 
-Run the suite with Node.js 22.4 or later and Git on your PATH; the `mod-check` types tests also need `tsc`:
+Run the suite with Node.js 22.4 or later and Git on your PATH; the `mod-check` types tests also need `tsc`. A script must start on 22.4 too, which does not guess that a `.js` file is a module:
 
 ```bash
 node --test tests/*.test.js
@@ -82,7 +88,7 @@ A pull request that changes behavior without updating its tests is not merged.
 
 Some preview tests start a headless Edge, Chrome or Chromium on a page of their own, and skip when none is installed. The shader playback tests also use the Claude Desktop app and the `claude` CLI installed on your computer, and skip when either is missing; a Desktop build the preview cannot read fails them.
 
-CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It checks that `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` parse, agree on `version` (including `plugins[0].version`) and point `icon` at an existing file inside the repository, installs Claude Code 2.1.346 and runs `claude plugin validate --profile directory .`, runs the README nav check, installs TypeScript 6.0.2 for the `mod-check` types tests and runs `node --test tests/*.test.js`. Its `private-details` job scans every push to `main` and every pull request for private details. The `test` job passes only when both succeed.
+CI runs `.github/workflows/test.yml` on pushes and pull requests to `main`. Its `suite` job runs on Linux and Windows with Node 22. It checks that `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` parse, agree on `version` (including `plugins[0].version`) and point `icon` at an existing file inside the repository, installs Claude Code 2.1.346 and runs `claude plugin validate --profile directory .`, runs the README nav check, installs TypeScript 6.0.2 for the `mod-check` types tests and runs `node --test tests/*.test.js`. Its `private-details` job runs on every push to `main` and every pull request. It scans against a private list, which a pull request from a fork does not get: there the job says that nothing was scanned. The `test` job passes only when both succeed.
 
 Validate the package for Claude Code with `claude plugin validate --profile directory .`. `claude plugin test .` does not apply to the package root, because it needs a hooks module and the root has none. The probe validates with `claude plugin validate scripts/probe`; its `gating hook without .catch: *` line is expected (`references/verification-and-probe.md`, Probe mod), and `tests/probe.test.js` covers the probe's recorder and hooks, not that validator line.
 
@@ -106,7 +112,7 @@ Keep credentials and personal session data out of commits.
 
 Release notes live on the [releases page](https://github.com/V-Songbird/mod-kit/releases). Describe every user-visible change in your pull request, so it can go into the next release's notes.
 
-The release commit bumps the version in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` together.
+The release commit bumps the version in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and each `SKILL.md` together. `tests/manifest.test.js` fails when they differ.
 
 A pull request never changes a contributor's installed plugins or personal configuration.
 
@@ -114,4 +120,4 @@ A pull request never changes a contributor's installed plugins or personal confi
 
 ## Code of conduct
 
-This project follows the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). To report behavior that goes against it, contact the maintainer privately through the address in [SECURITY.md](SECURITY.md).
+This project follows the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). To report behavior that goes against it, use the private form in [SECURITY.md](SECURITY.md) and say that it is about conduct. Only the maintainer reads it.

@@ -1,38 +1,61 @@
 ---
 type: knowledge
-summary: "Every current limit of Mod Kit and what it means for you: Claude Code only, build-pinned measurements, unverified labels, what only screenshots prove, why the terminal look has no preview, what the Desktop preview omits, and what the source-only checks and audit cannot judge."
+summary: "What Mod Kit cannot draw, see or check, and what to do about each: the terminal and other parts of the app, states that need a click or a test, values that belong to a build, and code checks that never judge a look."
 related_files:
   - README.md
+  - docs/knowledge/how-it-works.md
   - skills/mod-native-guide/SKILL.md
+  - skills/mod-native-guide/references/desktop-preview.md
   - agents/mod-auditor.md
+  - scripts/desktop-preview/preview.mjs
+  - scripts/mod-check.mjs
+  - scripts/check-mod-colors.js
 ---
 
 # Mod Kit limits
 
-This page lists every current limit of Mod Kit and what it means for you. The README names the four that matter most, under [Good to know](../../README.md#good-to-know).
+This page says what Mod Kit cannot do, and what to do about it. The README names the ones that matter most, under [Good to know](../../README.md#good-to-know).
 
-## Overview
+## What it never draws
 
-| Limit | What it means for you |
+| Not drawn | What to do |
 | --- | --- |
-| Claude Code only | Mod Kit ships one package, for Claude Code, because mods are a Claude Code feature. |
-| Measurements belong to a named build | Every pixel, color and behavior holds for the Claude Desktop and Claude Code build its label names ([evidence labels](how-it-works.md#evidence-labels)). On a newer build, treat a value as likely rather than certain until re-checked. |
-| Unverified rules rest on inference or an unseen claim | A rule labelled `UNVERIFIED` is inferred, or stated and never seen where a look rests on it. Do not ship a look that depends on it without a screenshot. |
-| Screenshots settle how a mod looks | Check the desktop app in light and dark, and the terminal, with real screenshots before shipping. |
-| The terminal look has no preview | No script draws a mod in the terminal. The test kit returns the tree a mod built, with its step names as written, and never the cells the terminal paints (`DOC` and `OBS`, engine 2.1.332). A headless terminal capture would need a native pseudo-terminal and a signed-in session (`INF`). Check terminal spacing—such as the rows between messages and the cells between tabs—in a terminal screenshot, and read step names against the [spacing steps table](../../skills/mod-native-guide/references/builds-and-rules.md#spacing-steps-harness-for-desktop-code-for-the-terminal). |
-| The audit reads source files only | `mod-auditor` never runs or renders a mod, so it lists visual checks for screenshots rather than judging how the mod looks. |
+| **The terminal** | Take a screenshot. No script here draws a mod in a terminal, and `claude plugin test` gives back the tree a mod built, never the characters the terminal paints. The skill's [terminal page](../../skills/mod-native-guide/references/terminal.md) holds what was measured on real screens. |
+| **VS Code and the phone app** | They draw a mod in their own way. Open it there and look. |
+| **The app around the mod:** its window, sidebar, sound and display scaling above 100% | Open the mod in the app, look and listen. |
+| **A cell beside the prompt** (`BesidePrompt`) and `Client` modules | The preview names them and says it did not draw them. Open the mod in the app. |
+| **Formatted code and Markdown** | They appear as plain source text, and the run reports `LEAF_NOT_DRAWN`. Check their format in the app. |
+| **Desktop's own rows of a conversation** | They are plain stand-ins, so their height differs from the app's. |
 
-## Desktop preview (`preview.mjs` and `/mod-kit:preview`)
+The run names a place that only the terminal shows, a cell beside the prompt, a `Client` module, code, Markdown and a theme's sounds when your mod has them, and says that it did not draw or play them. It says nothing about the rest.
 
-- **Desktop only, not the full app.** Requires Node.js 22.4 or later and an installed Chromium browser, plus `ffmpeg` when exporting video ([how it works](how-it-works.md#what-mod-kit-ships)).
-- **Omitted surfaces and features.** Skips the outer window, `Client` frames, sound and display scaling. A cell beside the prompt (`BesidePrompt`) is named, with its `Client` modules, and not drawn. `Code` and `Markdown` leaves are shown as source text and reported as `LEAF_NOT_DRAWN`.
-- **Test-trigger limits (`--test`).** A mod test can raise compactions, turns, tool calls, agent starts and session starts and ends, but not a pointer click on a theme's backdrop. A `/clear` is two calls the test makes. What the real app does with `/clear`, a turn's streamed steps, a session's end or classic compaction hooks was not traced. The test writes every message and summary, since the preview ships none. Its pictures omit a theme's scene and the agent row, draw the app's compaction line as a plain stand-in, and show a chat row the mod passed on the same way as one whose text it rewrote. Real screenshots still settle how each effect looks.
+## What it sees only when you ask
 
-## Static source checks (`mod-check.mjs` and `/mod-kit:check`)
+- **A pane that opens from a button.** The preview draws it as it is before anything opens it, and names the buttons that may open it. It does not know which one does, and it never presses one by itself.
+- **A state that takes turns or time,** such as ten agents running. Write a test that reaches it and draw the test (`--test`). A test can raise turns, tool calls, agents, compactions and the start and end of a session. It cannot click a theme's backdrop.
+- **Data that takes long to load.** The run waits until the mod stops changing, up to 3 seconds, or 12 on a busy computer. It also waits while a command the mod started still runs, or while the drawing says something like "Loading…". When the time runs out it says so, and prints the flag that waits longer (`--settle`, up to 60 seconds). A mod that looks finished and changes later is drawn too early, and the run cannot know it.
+- **What you reach by scrolling.** Each place is drawn as tall as the app draws it. When a drawing goes on below, the run says by how much. When a taller window shows more, it also prints that size.
+- **A mod that changes the rows of a chat.** Give it a saved session (`--from-jsonl`). The pictures then hold that conversation's text, so look at them before you share them.
+- **What only happens in the app.** The preview starts a session of its own that says it is not interactive. A mod that opens its pane only in an interactive session stays closed there.
 
-Requires Node.js 22.4 or later; a clean report never proves how a mod looks.
+## What a picture does not prove
 
-- **Pattern-based look checks.** The look check matches source patterns, so it can miss a shape written another way. It covers rules 2, 3, 4, 6, 9, 14, 15, 16 (for brand and plugin-name text), 17, the site table, and 13 deterministic theme lints.
-- **Theme-color checks (`check-mod-colors.js`).** Resolves painting props passed as literals or via local constants, object lookups, ternary or logical expressions, and local relative imports, plus raw color literals anywhere. It does not trace values computed at runtime or returned by function calls. It reads `ThemeKey` from the engine types in `.claude-plugin/types/` (laid when Claude Code first loads a mod), a file passed with `--types`, or the bundled `plugin-authoring` skill's types.
-- **Type checks (`tsc`).** Requires `tsc` on `PATH`. A mod with no `tsconfig.json` is checked through a temporary one using engine-laid, `--types`, or bundled types. It skips only when the mod has no TypeScript sources; if TypeScript sources exist and neither a `tsconfig.json` nor engine or bundled types are found, it fails closed with exit 2 and a `fix_hint`.
-- **Validate and test checks.** Both require `claude` on `PATH`, and `claude plugin test` runs the mod's own code and tests. The validate check reports each error `claude plugin validate` prints as a finding, with the file or field and line it names; warnings alone do not fail it.
+- **It is your app's drawing code on a test page, not the app.** Where the two were compared, on Claude Desktop 6.28899.6, the sizes of buttons, inputs, bands and the reading column were the same. A small difference can still exist, so open the mod once before you share it.
+- **The written measurements belong to a build.** The colors and sizes in the skill's pages name the Claude Desktop or Claude Code build they were checked on ([evidence labels](how-it-works.md#evidence-labels)). On a newer build, take a value as likely until it is checked again. The picture always comes from the app you have.
+- **A line marked `UNVERIFIED` was never seen.** Do not ship a look that rests on one without a screenshot.
+
+## What the code checks do not catch
+
+`/mod-kit:check` reads your mod's code and runs its tests. A clean report means it found no mistake it knows. It never means the mod looks right. A check marked `skipped` or `error` proved nothing.
+
+- **The look check** matches patterns in the source, so the same mistake written another way can pass. It covers part of the [22 rules](../../skills/mod-native-guide/references/builds-and-rules.md): 2, 3, 4, 6, 9, 14, 15, 16 and 17, and common mistakes in themes.
+- **The color check** follows a color through constants, objects, conditions and imports. It does not follow one computed while the mod runs or returned by a function.
+- **The test check** runs the tests your mod has. With none it says `skipped`, and why. It does not write them.
+- **The type check** needs `tsc` on your `PATH`. Without it, or without the engine's types, it says it could not run. A mod with its own `tsconfig.json` is checked by the rules in that file.
+- **The audit** reads files and runs nothing. It lists what to look at instead of judging the look.
+
+## Where it runs
+
+- **Claude Code only,** because mods exist only there.
+- **Windows is where it was tested.** On macOS it looks for the app in its usual place, and nobody has confirmed the preview there. On Linux, or for an install in another folder, give it the path with `--asar`. [Install and update](install.md) has the details.
+- **A new Claude Desktop can move the code the preview uses.** It then stops and names the piece it could not find. It does not draw an old copy.

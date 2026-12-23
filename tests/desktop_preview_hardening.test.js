@@ -496,22 +496,31 @@ describe("task 017: shared Windows .cmd unwrapping, shader JSON guards, --prefli
     fs.writeFileSync(fakeAsar, "");
     fs.writeFileSync(fakeBrowser, "");
 
-    const okRes = runPreflight({
+    const ready = {
       asar: fakeAsar,
       cache: fakeDir,
       findAsarFn: () => ({ asar: fakeAsar, version: "19.0.0" }),
       findBrowserFn: () => fakeBrowser,
       assertOutsideGitFn: () => {},
+      prepareBundleFn: () => ({ found: { engineFile: "engine.js" } }),
       resolveCommandFn: () => [process.execPath, "cli.js"],
       probeVersionFn: () => "2.1.346 (Claude Code)",
       probeFfmpegFn: () => false,
-    });
+    };
+    const okRes = runPreflight(ready);
     assert.strictEqual(okRes.ok, true);
     assert.strictEqual(okRes.preflight, true);
-    assert.strictEqual(okRes.meter.passed, 4);
+    assert.strictEqual(okRes.meter.passed, 5);
     assert.strictEqual(okRes.meter.failed, 0);
     assert.strictEqual(okRes.meter.skipped, 1);
     assert.match(formatPreflightText(okRes), /^preflight\tok\t\d+ ms/);
+
+    // Everything is installed, but this build's drawing code is not where the preview reads it: it cannot draw.
+    const newBuild = runPreflight({ ...ready, prepareBundleFn: () => { throw new Error('anchor "siteClass" not found in engine.js'); } });
+    assert.strictEqual(newBuild.ok, false);
+    const renderer = newBuild.checks.find((c) => c.check === "renderer");
+    assert.deepStrictEqual([renderer.status, renderer.reason], ["error", 'anchor "siteClass" not found in engine.js']);
+    assert.match(renderer.fix_hint, /Update Mod Kit/);
 
     // Missing browser + missing claude (when required) + missing ffmpeg (when --video) all fail with fix_hint.
     const failRes = runPreflight({
@@ -528,21 +537,19 @@ describe("task 017: shared Windows .cmd unwrapping, shader JSON guards, --prefli
     assert.strictEqual(failRes.ok, false);
     assert.strictEqual(failRes.meter.failed, 5);
     for (const c of failRes.checks) {
-      assert.strictEqual(c.status, "error", c.check);
+      // What it could not look at is not checked, and it says so.
+      assert.strictEqual(c.status, c.check === "renderer" ? "skipped" : "error", c.check);
       assert.ok(c.reason && c.fix_hint, JSON.stringify(c));
     }
 
     // With needsClaude: false (e.g., --tree), missing claude warns instead of failing preflight.
-    const treeOnlyRes = runPreflight({
-      asar: fakeAsar,
-      cache: fakeDir,
-      needsClaude: false,
-      findAsarFn: () => ({ asar: fakeAsar, version: "19.0.0" }),
-      findBrowserFn: () => fakeBrowser,
-      assertOutsideGitFn: () => {},
-      resolveCommandFn: () => { throw new Error("claude missing"); },
-      probeFfmpegFn: () => true,
-    });
+    // A busy computer took up to 17 s to start a CLI that was there all along (OBS).
+    const slowCli = path.join(fakeDir, "slow-cli.js");
+    fs.writeFileSync(slowCli, 'setTimeout(() => console.log("2.1.355 (Claude Code)"), 5500);');
+    const slow = runPreflight({ ...ready, command: [process.execPath, slowCli], resolveCommandFn: (c) => c, probeVersionFn: undefined }).checks.find((c) => c.check === "claude");
+    assert.deepStrictEqual([slow.status, slow.version], ["pass", "2.1.355 (Claude Code)"], slow.reason);
+
+    const treeOnlyRes = runPreflight({ ...ready, needsClaude: false, resolveCommandFn: () => { throw new Error("claude missing"); }, probeFfmpegFn: () => true });
     assert.strictEqual(treeOnlyRes.ok, true);
     assert.strictEqual(treeOnlyRes.checks.find((c) => c.check === "claude").status, "warn");
 

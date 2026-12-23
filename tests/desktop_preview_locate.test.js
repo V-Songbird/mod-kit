@@ -1,8 +1,9 @@
 "use strict";
 
 // The Desktop preview locator on the Desktop 19.9903 layout: the sites chunk no longer holds ENGINE_MOUNTS, the
-// ThemeGround parser stays in another chunk, and the footer and ground anchors declare with var. Every fixture is
-// synthetic; no app code is used.
+// ThemeGround parser stays in another chunk, and the footer and ground anchors declare with var; and on 19.56994, which
+// writes the class of the element that holds a drawing in the element itself. Every fixture is synthetic; no app code
+// is used.
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
@@ -30,7 +31,7 @@ const engine = [
   '"data-engine-row";liftsHoverCards;',
   "Ld(e.host,e.surfaceCss);",
   "Vd(e.host,t,{handlers:h});",
-  'var Df=["pointer-events-auto isolate"];',
+  'var Df=["pointer-events-auto isolate"];jsS("div",{"data-engine-site-drawn":d,className:Df});',
   'Hm={display:"block",minWidth:0};',
   '({"data-plugin-drawn":a,...b,className:"host-cls"});',
   "let{shapeTree:p,x}=e,q=p===void 0?Yf:p;",
@@ -57,6 +58,24 @@ test("reads the Desktop 19.9903 layout: a sites chunk without ENGINE_MOUNTS, the
   assert.deepStrictEqual([r.extra.footerSite, r.extra.footerCss, r.extra.footerShaper, r.extra.stillGround], ["UB", "yf", "vo", undefined]);
   assert.deepStrictEqual(r.ground, { groundFile: "mounts.js", patched: "/assets/v1/__preview-ground.js", stillGround: "yw" });
   assert.match(fs.readFileSync(path.join(root, "assets", "v1", "__preview-ground.js"), "utf8"), /\nexport\{yw as __stillGround\};\n$/);
+});
+
+test("reads the class of the element that holds a drawing from a list of pieces and, as Desktop 19.56994 writes it, from the element", async () => {
+  const { locate } = await load();
+  const list = 'var Df=["pointer-events-auto isolate"];jsS("div",{"data-engine-site-drawn":d,className:Df});';
+  const siteClass = (text) => locate(bundle({ "engine.js": engine.replace(list, () => text), "sites.js": sites(yw), "theme.js": theme })).names.siteClass.value;
+  const inPlace = (cls) => `(jsS("div",{ref:b,role:"group","data-engine-site":n,"data-engine-site-instance":r,"data-engine-site-drawn":_e,className:${cls},children:c}));`;
+  assert.strictEqual(siteClass(`var c$=["pointer-events-auto isolate -mx-1","px-1 outline-none","[contain:paint]"].join(" ");${inPlace("c$")}`), "pointer-events-auto isolate -mx-1 px-1 outline-none [contain:paint]");
+  assert.strictEqual(siteClass(inPlace('"pointer-events-auto isolate px-1 [contain:paint]"')), "pointer-events-auto isolate px-1 [contain:paint]");
+  assert.strictEqual(siteClass(`var a=["pointer-events-auto isolate of another"].join(" ");${inPlace('"pointer-events-auto isolate"')}`), "pointer-events-auto isolate", "the element says which class is its own");
+  // A class it cannot read whole is a reason, never a drawing with part of it.
+  for (const [form, why] of [
+    [inPlace("c$"), "a name with no list"],
+    [`var c$=["a"].join(" "),b=["c"];function f(){var c$=["b"]}${inPlace("c$")}`, "a name with two lists"],
+    [inPlace('"pointer-events-auto isolate "+x'), "the start of a longer text"],
+    [inPlace('x?"pointer-events-auto isolate":"b"'), "one of two"],
+    [`var c$=["pointer-events-auto isolate",x].join(" ");${inPlace("c$")}`, "a list with a piece that is no text"],
+  ]) assert.throws(() => siteClass(form), /anchor "siteClass" not found in engine\.js/, why);
 });
 
 test("a ground parser in the sites chunk needs no ground copy", async () => {

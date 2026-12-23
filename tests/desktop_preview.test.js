@@ -106,7 +106,7 @@ function fakeBundle({ drop, shader, layout } = {}) {
     '"data-engine-row";liftsHoverCards;',
     "Ld(e.host,e.surfaceCss);",
     "Vd(e.host,t,{handlers:h});",
-    'var Df=["pointer-events-auto isolate"];',
+    'var Df=["pointer-events-auto isolate"];jsS("div",{"data-engine-site-drawn":d,className:Df});',
     'Hm={display:"block",minWidth:0};',
     '({"data-plugin-drawn":a,...b,className:"host-cls"});',
     "let{shapeTree:p,x}=e,q=p===void 0?Yf:p;",
@@ -142,10 +142,11 @@ describe("locator", () => {
     const bundle = fakeBundle();
     const r = locate(bundle);
     const value = (k) => r.names[k].value;
-    assert.deepStrictEqual(["attach", "build", "siteClass", "defaultShaper", "bandShaper", "bandClass", "bandCss", "glass", "backdropSite", "backdropLayer", "backdropMark", "backdropOn", "applyTheme"].map(value),
-      ["Ld", "Vd", "Df", "Yf", "fh", "Sm", "xm", "Ea", "so", "lo", "uo", "Ji", "t"]);
+    assert.deepStrictEqual(["attach", "build", "defaultShaper", "bandShaper", "bandClass", "bandCss", "glass", "backdropSite", "backdropLayer", "backdropMark", "backdropOn", "applyTheme"].map(value),
+      ["Ld", "Vd", "Yf", "fh", "Sm", "xm", "Ea", "so", "lo", "uo", "Ji", "t"]);
     assert.strictEqual(value("hostClass"), "host-cls");
     assert.strictEqual(value("paneClass"), "pane-cls");
+    assert.strictEqual(value("siteClass"), "pointer-events-auto isolate");
     assert.deepStrictEqual(r.sheets, ["/assets/v1/main.css", "/assets/v1/glass.css"]);
     assert.match(fs.readFileSync(path.join(bundle, "assets", "v1", "__preview-engine.js"), "utf8"), /export\{Ld as __Ld,Vd as __Vd,/);
     assert.ok(fs.existsSync(path.join(bundle, "__preview-names.json")));
@@ -552,6 +553,11 @@ describe("preview cache and server", () => {
     }
     prepare();
     assert.strictEqual(copies, 3, "and the new copy is reused");
+    // A cleaner of temporary files can take part of a copy: what is left draws nothing, so it is no copy.
+    const chunk = path.join(cache, "bundle", "assets", "v1", first.found.themeFile);
+    fs.rmSync(chunk);
+    prepare();
+    assert.deepStrictEqual([copies, fs.existsSync(chunk)], [4, true], "a copy with a file missing is made again");
   });
 
   test("leaves a bundle folder that is not its own copy as it was", async () => {
@@ -2236,6 +2242,66 @@ describe("frame capture", () => {
       ]);
       assert.deepStrictEqual([late.value?.[0].status, requests > 1], ["ok", true], late.reason?.message);
       assert.match(endless.reason?.message ?? "", /^b: the page did not finish drawing within 1 s$/);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test("a page whose script starts late has the whole time of any other, and one that never starts is opened once more", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    // A busy computer runs a page's script after the wait for that page began. Here the page tells when the wait sets its
+    // first timer, and gets its script only once all the time a drawing may take has passed since then.
+    const done = 3000;
+    let isWaited, opened = 0;
+    const waited = new Promise((ok) => { isWaited = ok; });
+    const server = http.createServer(async (q, r) => {
+      if (q.url === "/waited") isWaited();
+      if (q.url === "/late.js") await waited.then(() => new Promise((ok) => setTimeout(ok, done)));
+      if (q.url === "/never") opened++;
+      r.writeHead(200, { "content-type": q.url === "/late.js" ? "text/javascript" : "text/html" }).end({
+        "/late": '<!doctype html><script>const real=setInterval;window.setInterval=(...a)=>{fetch("/waited");return real(...a)}</script><script type="module" src="/late.js"></script>',
+        "/late.js": "window.__donePromise=Promise.resolve('ok')",
+      }[q.url] ?? "<!doctype html>");
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+    try {
+      const [late, never] = await Promise.allSettled([
+        capture([{ url: `${url}late`, name: "a" }], tmp(), 320, 200, { browserArgs, limits: { done } }),
+        capture([{ url: `${url}never`, name: "b" }], tmp(), 320, 200, { browserArgs, limits: { start: 500 } }),
+      ]);
+      assert.deepStrictEqual([late.value?.[0].status, never.value?.[0].status, opened], ["ok", "timeout", 2], late.reason?.message ?? never.reason?.message);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test("a picture that joins others is no pass when one of them did not load", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    const { pairPage, sheetPage, contactSheet } = await load("preview.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    const dot = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const files = ["here.png", "gone.png"];
+    const pages = {
+      "/whole": pairPage(["here.png", "here.png"]),
+      "/pair": pairPage(files),
+      "/sheet": sheetPage([{ label: "band", files }]),
+      "/contact": contactSheet({ test: "a.test.ts", desktop: "1.0", cli: "2.0", modes: ["light", "dark"], items: [{ n: 0, site: "band", component: "AbovePrompt", files: { light: files[0], dark: files[1] } }], skipped: [] }),
+    };
+    const server = http.createServer((q, r) => {
+      if (q.url === "/here.png") return r.writeHead(200, { "content-type": "image/png" }).end(dot);
+      r.writeHead(pages[q.url] ? 200 : 404, { "content-type": "text/html" }).end(pages[q.url] ?? "");
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+    try {
+      const shots = Object.keys(pages).map((p) => ({ url: `http://127.0.0.1:${server.address().port}${p}`, name: p.slice(1) }));
+      const r = await capture(shots, tmp(), 320, 200, { browserArgs });
+      assert.deepStrictEqual(r.map((x) => x.status), ["ok", ...Array(3).fill("gone.png did not load")]);
     } finally {
       server.closeAllConnections();
       server.close();

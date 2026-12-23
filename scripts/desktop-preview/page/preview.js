@@ -791,7 +791,7 @@ try {
     const region = document.createElement('div'); region.className = `min-h-0 min-w-0 text-body text-primary ${regionCls}`
     if (isRail) region.style.maxHeight = 'calc(var(--engine-rail-rows, 12) * 1lh + var(--spacing, 4px) * 2)'
     if (isRow) for (const [k, v] of Object.entries({ flex: 'none', ...(FRAME_70VH.has(compName) ? CODE_TAB_FRAME : ROW_FRAME) })) region.style.setProperty(k, v)
-    const scroll = document.createElement('div'); scroll.setAttribute('data-engine-site', compName); scroll.setAttribute('data-engine-site-drawn', 'true'); scroll.className = E('siteClass')
+    const scroll = document.createElement('div'); scroll.setAttribute('data-engine-site', compName); scroll.setAttribute('data-engine-site-drawn', 'true'); scroll.className = N.siteClass
     const mid = document.createElement('div'); Object.assign(mid.style, E('holderStyle'))
     const host = document.createElement('div'); host.setAttribute('data-plugin-drawn', compName); host.className = N.hostClass
     mid.appendChild(host); scroll.appendChild(mid); region.appendChild(scroll)

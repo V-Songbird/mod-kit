@@ -14,7 +14,7 @@
   - **Linux / custom installs:** pass `--asar <path to ion-dist.asar>`.
 - **Claude Code:** `--plugin` and `--test` use the copy that runs the session (`CLAUDE_CODE_EXECPATH`, OBS 2.1.354), so they work in the app with no `claude` on `PATH`; anywhere else, the one on `PATH`.
 - **Optional:** `ffmpeg` on `PATH` for `--video`.
-- **Preflight check:** run `node "<plugin root>/scripts/desktop-preview/preview.mjs" --preflight` (add `--json` for structured output; exits `0` ready, `1` blocked) to verify Desktop archive, cache, browser, Claude CLI, and `ffmpeg`.
+- **Preflight check:** run `node "<plugin root>/scripts/desktop-preview/preview.mjs" --preflight` (add `--json` for structured output; exits `0` ready, `1` blocked) to verify Desktop archive, cache, that this build's drawing code can be read (`renderer`; the first time it copies it, as the first picture would), browser, Claude CLI, and `ffmpeg`.
 
 ### Common commands
 
@@ -80,7 +80,7 @@ Dock panes drawn under `--plugin` include a plain stand-in header (title from `$
 - **Outputs:** cleans prior `tree-*`, `contact-sheet*`, and `trees.json` in `--shots`; writes `tree-<n>-<mode>.png/.json`, `trees.json` (metadata, diagnostics, steps, unrendered mounts), `contact-sheet.html` + `contact-sheet.png` (banded at <= 4,096 px height), and—with `--pair`—side-by-side `tree-<n>-pair.png` per multi-mode non-transcript item.
 - **Mounts:** each mount is captured at its final state (at unmount or test end; unmount before a trigger if you want the pre-trigger state captured separately). `Pane` maps to `pane` or `rail` (`placement: 'rail'`, or `widget` with `anchoredEdges: []`); `AbovePrompt` -> `band`, `SessionMode` -> `footer`, `AssistantMessage` -> `message`, `ToolUse` -> `tool`. Non-desktop or unsupported mounts (`BesidePrompt`, etc.) are listed as not drawn.
 - **Steps (triggers):** wraps `$.session.{compact,start,end,measure}`, `$.turn.{start,step,complete}`, `$.tool.call`, `$.agent.spawn`, `$.classic.*`, and `$.ui.render`, plus `$.theme.set`/`clear` calls (`OBS` 2.1.333). Each step captures changed mounted trees, theme specimens (scene noted, not drawn), and cumulative transcript columns (un-cropped). Note: the test kit returns ref `1` for both passed-through rows and unhooked components (`OBS` 2.1.341), so unhooked rows render as pass-through rather than `native` (noted in step output).
-- **Timeouts & cleanup:** tests hitting `timeoutMs` (5,000 ms default) snapshot open mounts 500 ms before expiry. Failed tests still save captured trees and exit `1`. Runs past 300 s or interrupted by `SIGINT`/`SIGTERM`/`SIGHUP`/`SIGQUIT` terminate the child tree (`taskkill` on Windows, process group on POSIX; `SIGKILL` skips cleanup). Test trees come from the test kit (which drops `Svg`/`Text` keys).
+- **Timeouts & cleanup:** tests hitting `timeoutMs` (5,000 ms default) snapshot open mounts 500 ms before expiry. Failed tests still save captured trees and exit `1`. Runs past 300 s or interrupted by `SIGINT`/`SIGTERM`/`SIGHUP`/`SIGQUIT` terminate the child tree (`taskkill` on Windows, or only the child when that takes over 3 s; process group on POSIX; `SIGKILL` skips cleanup). Test trees come from the test kit (which drops `Svg`/`Text` keys).
 - **Allowed companion flags:** `--pair`, `--theme`, `--settings`, `--modes`, `--size`, `--crop`, `--hover`, `--reduced-motion`, `--json` (incompatible with `--plugin`, `--tree`, `--site`, `--timeline`, `--times`, `--shader`, `--rows`, `--from-jsonl`, `--last`, and action flags).
 
 ### Transcript sequence mode (`--site transcript`)

@@ -18,7 +18,8 @@
 //                         [--shader <plugin dir> [--frames <n,n,...> | --click <x,y,tMs[,holdMs[,upX,upY]]> | --measure <ms>]]
 //                         [--test <test file> [--pair] --shots <dir>]
 //                         [--preflight] [--json]
-// With --preflight it checks Desktop, cache, browser, Claude CLI and ffmpeg readiness and exits 0 (ok) or 1 (blocked).
+// With --preflight it checks Desktop, cache, that it can read this build's drawing code, browser, Claude CLI and ffmpeg
+// readiness and exits 0 (ok) or 1 (blocked).
 // With --json it emits one structured JSON report on stdout (or { ok: false, error: { code, message, fix_hint } } on errors).
 // With --shots it captures each mode and exits; without it, it serves until stopped.
 // With --test it runs `claude plugin test` on a temporary copy of the mod with that one test file, rewritten to print each
@@ -42,7 +43,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { asarMark, extractAsar, extractWhole, gitTreeOf } from './asar.mjs'
-import { capture, findBrowser, killTree, removeDir, tempDir } from './capture.mjs'
+import { capture, findBrowser, killTree, letGo, removeDir, tempDir } from './capture.mjs'
 import { LOCATOR_HASH, locate } from './locate.mjs'
 import { settleRows } from './page/answers.mjs'
 import { THEME, controlKeys, declaredPlaces, engineFailures, groupRows, isBlank, loadingWords, modLog, modProcesses, nextSteps, outcome, placeFile, placeLine, placeName, placeState, uniqueFailures, unseenPlaces } from './places.mjs'
@@ -106,23 +107,27 @@ export function assertOutsideGit(dir) {
   if (tree) throw new UsageError(`cache ${dir} is inside the Git work tree ${tree}; pick a --cache outside any repository`)
 }
 
+/** How many of the app's files a copy holds where the page reads them, without the preview's own. */
+const filesIn = (bundle) => ['assets', 'assets/v1'].reduce((n, d) => { try { return n + fs.readdirSync(path.join(bundle, d)).filter((f) => !f.startsWith('__preview-')).length } catch { return n } }, 0)
+
 /**
  * Extracts the renderer once per archive and reuses the locator output while its hash and patched files match. The copy
  * keeps the mark of the archive it came from (asarMark), since an update can keep the path, and a --cache folder its
- * name: a copy of another archive is made again. Only a copy this preview made is ever replaced: one it marked, or one in its
- * own folder of the temp folder, where a stopped run can leave a copy with no mark.
+ * name: a copy of another archive is made again, and so is one that lost a file, as to a cleaner of temporary files. Only
+ * a copy this preview made is ever replaced: one it marked, or one in its own folder of the temp folder, where a stopped
+ * run can leave a copy with no mark.
  */
 export function prepareBundle({ asar, version, cache, extract = extractAsar }) {
   const isNamed = cache !== undefined && cache !== null
   cache = path.resolve(cache ?? path.join(os.tmpdir(), 'mod-kit-desktop-preview', version))
   assertOutsideGit(cache)
   const bundle = path.join(cache, 'bundle'), markFile = '__preview-source.txt'
-  const mark = asarMark(asar)
-  const isWhole = (dir) => fs.existsSync(path.join(dir, 'index.html')) && fs.existsSync(path.join(dir, markFile)) && fs.readFileSync(path.join(dir, markFile), 'utf8') === mark
+  const source = asarMark(asar), mark = (dir) => `${source}, ${filesIn(dir)} files`
+  const isWhole = (dir) => fs.existsSync(path.join(dir, 'index.html')) && fs.existsSync(path.join(dir, markFile)) && fs.readFileSync(path.join(dir, markFile), 'utf8') === mark(dir)
   if (!isWhole(bundle)) {
     const isOurs = !isNamed || [markFile, '__preview-names.json'].some((f) => fs.existsSync(path.join(bundle, f)))
     if (fs.existsSync(bundle) && !isOurs && fs.readdirSync(bundle).length) throw new UsageError(`${bundle} is not a copy this preview made, so it stays as it is; pick another --cache folder`)
-    extractWhole(asar, bundle, isWhole, (archive, out) => { extract(archive, out); fs.writeFileSync(path.join(out, markFile), mark) })
+    extractWhole(asar, bundle, isWhole, (archive, out) => { extract(archive, out); fs.writeFileSync(path.join(out, markFile), mark(out)) })
   }
   const namesFile = path.join(bundle, '__preview-names.json')
   if (fs.existsSync(namesFile)) {
@@ -565,6 +570,7 @@ async function withPluginSession({ pluginDir, flag = '--plugin', tempPrefix = 'm
     p.stdin.end()
     killTree(p)
     await waitExit(p, 500)
+    letGo(p)
     await removeDir(work, 1000)
   }
 }
@@ -866,7 +872,7 @@ export function readDeclared(pluginDir, { command = ['claude'], timeoutMs = 2000
     const [cmd, ...pre] = resolveCommand(command)
     const p = spawn(cmd, [...pre, 'plugin', 'validate', '--json', pluginDir], { stdio: ['ignore', 'pipe', 'ignore'] })
     let out = ''
-    const timer = setTimeout(() => { killTree(p); done(null) }, timeoutMs)
+    const timer = setTimeout(() => { killTree(p); letGo(p); done(null) }, timeoutMs)
     p.stdout.setEncoding('utf8').on('data', (d) => { out += d })
     p.on('error', () => { clearTimeout(timer); done(null) })
     p.on('close', () => { clearTimeout(timer); try { done(declaredPlaces(JSON.parse(out))) } catch { done(null) } })
@@ -1286,7 +1292,7 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
     // Once a signal stops the run, its handler removes the copy and exits; returning here could let the caller go on first.
     if (stopping) await new Promise(() => {})
     for (const s of signals) process.off(s, onSignal)
-    if (p) await waitExit(p, 500)
+    if (p) { await waitExit(p, 500); letGo(p) }
     // A process the run left behind can still hold the copy on Windows; the run's own result or error matters more.
     await removeDir(work, 1000)
   }
@@ -1321,6 +1327,13 @@ export function diagnosticsLine(mode, diagnostics) {
   return `diagnostics ${mode}: ${diagnostics?.length ? diagnostics.map((d) => `${d.code} (${d.message})`).join('; ') : 'none'}`
 }
 
+// A page that joins pictures is done once each has loaded, and names one that did not: a gap must never pass for a picture.
+const SAY_DONE = `addEventListener('load', () => {
+  const gone = [...document.images].filter((i) => !i.naturalWidth).map((i) => i.src.split('/').pop())
+  if (gone.length) window.__report = { failed: gone.join(', ') + ' did not load' }
+  window.__done = true
+})`
+
 // The mode PNGs side by side on a gray ground, cropped to the pictures. Each keeps its own size in a window as wide as
 // `joinedWidth`, and is scaled down in a narrower one.
 export function pairPage(files) {
@@ -1328,7 +1341,7 @@ export function pairPage(files) {
   const imgs = files.map((f) => `<img src="${encodeURIComponent(f)}" alt="${escapeHtml(f)}">`).join('')
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#808080}body{display:inline-flex;gap:${gap}px;align-items:flex-start}img{display:block;max-width:calc((100vw - ${gap * (n - 1)}px) / ${n});max-height:100vh}</style></head><body>${imgs}<script>
 window.__cropClip = () => { const b = document.body.getBoundingClientRect(); return { x: 0, y: 0, width: Math.ceil(b.width), height: Math.ceil(b.height) } }
-addEventListener('load', () => { window.__done = true })</script></body></html>`
+${SAY_DONE}</script></body></html>`
 }
 
 /** Several places on one picture: a row each, its name over its mode PNGs, on the same gray ground. */
@@ -1338,7 +1351,7 @@ export function sheetPage(rows) {
   const n = Math.max(...rows.map((r) => r.files.length))
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#808080}body{display:inline-flex;flex-direction:column;align-items:flex-start}h2{margin:0;padding:6px 8px;font:600 14px/${LABEL_PX - 12}px system-ui,sans-serif;color:#fff}section div{display:flex;gap:${gap}px;align-items:flex-start}img{display:block;max-width:calc((100vw - ${gap * (n - 1)}px) / ${n})}</style></head><body>${rows.map(row).join('')}<script>
 window.__cropClip = () => { const b = document.body.getBoundingClientRect(); return { x: 0, y: 0, width: Math.ceil(b.width), height: Math.ceil(b.height) } }
-addEventListener('load', () => { window.__done = true })</script></body></html>`
+${SAY_DONE}</script></body></html>`
 }
 const LABEL_PX = 32
 // A picture past this height is read scaled down, so the next place goes on a picture of its own.
@@ -1431,7 +1444,7 @@ figure{margin:0}figcaption{color:#5f5f5b;margin:0 0 4px}img{display:block;max-wi
 ${rows.join('\n')}
 ${skip}
 ${stepPart}
-<script>addEventListener('load', () => { window.__done = true })</script></body></html>
+<script>${SAY_DONE}</script></body></html>
 `
 }
 
@@ -1564,18 +1577,18 @@ export function runPreflight({
   findAsarFn = findAsar,
   findBrowserFn = findBrowser,
   assertOutsideGitFn = assertOutsideGit,
+  prepareBundleFn = prepareBundle,
   resolveCommandFn = resolveCommand,
-  probeVersionFn = (cmd, pre) => execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 }).trim(),
-  probeFfmpegFn = () => spawnSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 3000 }).status === 0,
+  probeVersionFn = (cmd, pre) => execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim(),
+  probeFfmpegFn = () => spawnSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 30000 }).status === 0,
   existsFn = fs.existsSync,
 } = {}) {
   const t0 = performance.now()
   const checks = []
-  let desktopVersion = null
+  let desktop = null
   try {
-    const found = findAsarFn(asar)
-    desktopVersion = found.version
-    checks.push({ check: 'desktop', status: 'pass', required: true, version: found.version, path: found.asar })
+    desktop = findAsarFn(asar)
+    checks.push({ check: 'desktop', status: 'pass', required: true, version: desktop.version, path: desktop.asar })
   } catch (e) {
     checks.push({
       check: 'desktop', status: 'error', required: true,
@@ -1583,7 +1596,7 @@ export function runPreflight({
       fix_hint: 'Install Claude Desktop or pass --asar <path to ion-dist.asar>',
     })
   }
-  const cacheDir = cache ?? path.join(os.tmpdir(), 'mod-kit-desktop-preview', desktopVersion ?? 'preflight')
+  const cacheDir = cache ?? path.join(os.tmpdir(), 'mod-kit-desktop-preview', desktop?.version ?? 'preflight')
   try {
     assertOutsideGitFn(cacheDir)
     checks.push({ check: 'cache', status: 'pass', required: true, path: path.resolve(cacheDir) })
@@ -1593,6 +1606,20 @@ export function runPreflight({
       reason: e instanceof Error ? e.message : String(e),
       fix_hint: 'Pick a --cache directory outside any Git repository',
     })
+  }
+  // An update of the app can move the code the preview reads, with everything else in place. The first drawing uses this copy.
+  if (checks.some((c) => c.status === 'error')) {
+    checks.push({ check: 'renderer', status: 'skipped', required: true, reason: 'not checked: it needs the app and a cache folder', fix_hint: 'Fix the checks above and run this again' })
+  } else {
+    try {
+      checks.push({ check: 'renderer', status: 'pass', required: true, path: prepareBundleFn({ ...desktop, cache }).found.engineFile })
+    } catch (e) {
+      checks.push({
+        check: 'renderer', status: 'error', required: true,
+        reason: e instanceof Error ? e.message : String(e),
+        fix_hint: 'Update Mod Kit; if it is the newest version already, report this build with the line above',
+      })
+    }
   }
   try {
     const browserPath = findBrowserFn()
@@ -1896,12 +1923,13 @@ async function main(argv) {
     })
   }
   try {
-    const every = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop, retryTimeouts: Boolean(input.items), next: sheetShots })
+    const every = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop, next: sheetShots })
     const results = every.slice(0, list.length)
     for (let i = 0; i < results.length; i++) {
       const r = results[i]
       const of = input.places?.length > 1 ? `\t(${placeName(input.places[i % input.places.length])})` : ''
       for (const s of r.slices ?? [r]) say(`${s.file}\t${r.status}\t${s.sha256}${of}`)
+      if (r.status === 'timeout') warn(`FAILED ${list[i].name}: the page had not started to draw after 30 s, twice, so this picture may be empty; run it again when this computer is less busy`)
       shotEntries.push({ name: list[i].name, mode: r.mode, file: r.file, status: r.status, sha256: r.sha256, ...(r.slices && { slices: r.slices }) })
       failed ||= r.status !== 'ok'
     }

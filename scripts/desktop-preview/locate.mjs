@@ -11,10 +11,12 @@ const ID = '[\\w$]+'
 const read = (f) => fs.readFileSync(f, 'utf8')
 export const LOCATOR_HASH = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 16)
 
+const missing = (key, file) => new Error(`anchor "${key}" not found in ${file}; this Desktop build changed the code the preview reads`)
+
 /** One anchor: a regex whose groups are the wanted names, and where it matched (chunk and offset, for a CODE label). */
 function find(file, src, key, re, groups) {
   const m = new RegExp(re, 's').exec(src)
-  if (!m) throw new Error(`anchor "${key}" not found in ${file}; this Desktop build changed the code the preview reads`)
+  if (!m) throw missing(key, file)
   return Object.fromEntries(groups.map((g, i) => [g, { value: m[i + 1], file, offset: m.index }]))
 }
 
@@ -27,7 +29,19 @@ function findPaneClass(file, src) {
     const side = /!==\s*["']full["']/.test(tpl[3]) ? tpl[4] : tpl[5]
     return { paneClass: { value: `${tpl[2]}${side}${tpl[6]}`.replace(/\s+/g, ' ').trim(), file, offset: tpl.index } }
   }
-  throw new Error(`anchor "paneClass" not found in ${file}; this Desktop build changed the code the preview reads`)
+  throw missing('paneClass', file)
+}
+
+/**
+ * The class of the element that holds a mod's drawing: one string in the element from 19.56994, and through 19.39161 the
+ * name of a list of pieces. Any other form is refused, as part of a class would draw a mod wrong without a word.
+ */
+function findSiteClass(file, src) {
+  const at = new RegExp(`"data-engine-site-drawn":${ID},className:(?:("[^"]+")|(${ID}))(?=[,}])`).exec(src)
+  const lists = at?.[2] ? [...src.matchAll(new RegExp(`(?<![\\w$.])${at[2].replaceAll('$', '\\$')}=\\[("[^"]*"(?:,"[^"]*")*)\\](?:\\.join\\(" "\\))?(?=[,;}])`, 'g'))] : []
+  const pieces = at?.[1] ?? (lists.length === 1 ? lists[0][1] : null)
+  if (!pieces) throw missing('siteClass', file)
+  return { siteClass: { value: JSON.parse(`[${pieces}]`).join(' '), file, offset: at.index } }
 }
 
 /** Optional anchor: present on verified Desktop builds, omitted on minimal synthetic test bundles. */
@@ -119,7 +133,7 @@ export function locate(bundle) {
   const n = {
     ...find(engineFile, E, 'attach', `(${ID})\\(e\\.host,e\\.surfaceCss\\)`, ['attach']),
     ...find(engineFile, E, 'build', `(${ID})\\(e\\.host,${ID},\\{handlers:`, ['build']),
-    ...find(engineFile, E, 'siteClass', `var (${ID})=\\["pointer-events-auto isolate`, ['siteClass']),
+    ...findSiteClass(engineFile, E),
     ...find(engineFile, E, 'holderStyle', `(${ID})=\\{display:"block",minWidth:0\\}`, ['holderStyle']),
     ...find(engineFile, E, 'hostClass', `"data-plugin-drawn":${ID},\\.\\.\\.${ID},className:"([^"]+)"`, ['hostClass']),
     ...find(engineFile, E, 'defaultShaper', `shapeTree:(${ID}),[^}]*\\}=e,${ID}=\\1===void 0\\?(${ID}):\\1`, ['_p', 'defaultShaper']),
@@ -136,7 +150,7 @@ export function locate(bundle) {
   const local = n.applyThemeLocal.value.replace(/\$/g, '\\$')
   // `export{ie as Qe}`, or from 18.57950 the bare local name, `export{ie,rP}`.
   const alias = new RegExp(`export\\{(?:[^}]*,)?${local}(?: as (${ID}))?(?=[,}])`).exec(T)
-  if (!alias) throw new Error(`anchor "applyTheme export" not found in ${themeFile}; this Desktop build changed the code the preview reads`)
+  if (!alias) throw missing('applyTheme export', themeFile)
   n.applyTheme = { value: alias[1] ?? n.applyThemeLocal.value, file: themeFile, offset: alias.index }
   const extraE = {
     ...opt(engineFile, E, `,\\s*(${ID})=\\{surfaceCss:(${ID}),shapeTree:(${ID})\\};function ${ID}\\([^)]*\\)\\{(?:let|var) [^;]*scrollWidth>[^;]*clientWidth.{0,300}?component:"SessionMode"`, ['footerSite', 'footerCss', 'footerShaper']),
@@ -150,7 +164,7 @@ export function locate(bundle) {
   const ground = extraS.stillGround ? null : groundCopy(v1, jsFiles, readJs)
   // The engine and sites chunks get an appended export line; the class names stay as data.
   const patch = (src, names) => `${src}\nexport{${[...new Set(names)].map((x) => `${x} as __${x}`).join(',')}};\n`
-  writeWhole(path.join(v1, '__preview-engine.js'), patch(E, [...['attach', 'build', 'siteClass', 'holderStyle', 'defaultShaper', 'bandShaper', 'bandClass', 'bandCss'].map((k) => n[k].value), ...Object.values(extraE).map((x) => x.value)]))
+  writeWhole(path.join(v1, '__preview-engine.js'), patch(E, [...['attach', 'build', 'holderStyle', 'defaultShaper', 'bandShaper', 'bandClass', 'bandCss'].map((k) => n[k].value), ...Object.values(extraE).map((x) => x.value)]))
   writeWhole(path.join(v1, '__preview-sites.js'), patch(S, [...['glass', 'backdropSite', 'backdropLayer', 'backdropMark', 'backdropOn'].map((k) => n[k].value), ...Object.values(extraS).map((x) => x.value)]))
   // Stylesheets: those index.html loads, then each other one that styles the engine, the glass or ThemeStyle.
   const index = read(path.join(bundle, 'index.html'))

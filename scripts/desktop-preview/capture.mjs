@@ -38,7 +38,14 @@ const SEEK = (ms) => `(() => {
   return out
 })()`
 const SETTLE = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))'
-const WAIT_DONE = 'window.__done ? (window.__report?.failed ?? "ok") : (window.__donePromise ?? new Promise(r => { const t = setInterval(() => { if (window.__done) { clearInterval(t); r(window.__report?.failed ?? "ok") } }, 25); setTimeout(() => { clearInterval(t); r("timeout") }, 30000) }))'
+/** Waits until a page is done or has given the promise that tells when it is: a busy computer can run its script late. */
+const hasStarted = (ms) => `new Promise((ok) => {
+  const late = setTimeout(() => { clearInterval(again); ok(false) }, ${ms})
+  const look = () => { if (window.__done || window.__donePromise) { clearInterval(again); clearTimeout(late); ok(true) } }
+  const again = setInterval(look, 25)
+  look()
+})`
+const DONE = 'window.__done ? window.__report?.failed ?? "ok" : window.__donePromise'
 /**
  * The bands a whole-document shot is taken in, top to bottom, each at most `max` px tall. A single capture taller than
  * the GPU's largest texture (16,384 px on many) repeats the top of the page, so a tall document is taken in bands.
@@ -58,11 +65,20 @@ const running = (pid) => { try { process.kill(pid, 0); return true } catch (e) {
  * it started, so taskkill takes the whole tree. Elsewhere `group` kills the process group of a child spawned detached,
  * which holds what it started unless a process left the group; without it only the child is killed. A child that has
  * exited or is no longer running is left alone, as its PID may already name another process. taskkill itself waits for a
- * process Windows is slow to end, so it gets 3 s.
+ * process Windows is slow to end, so it gets 3 s; when that is not enough, as on a busy computer (up to 5.4 s at 100 %
+ * of CPU, OBS), the child alone is ended, and what it started may stay.
  */
 export function killTree(proc, group = false) {
   if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null || !running(proc.pid)) return
-  try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore', timeout: 3000 }) : group ? process.kill(-proc.pid, 'SIGKILL') : proc.kill('SIGKILL') } catch {}
+  try { process.platform === 'win32' ? execFileSync('taskkill', ['/T', '/F', '/PID', String(proc.pid)], { stdio: 'ignore', timeout: 3000 }) : group ? process.kill(-proc.pid, 'SIGKILL') : proc.kill('SIGKILL') } catch {
+    if (process.platform === 'win32') try { process.kill(proc.pid, 'SIGKILL') } catch {}
+  }
+}
+
+/** Lets this process end while `proc`, or a process it started, still runs and holds its pipes. */
+export function letGo(proc) {
+  for (const pipe of proc.stdio ?? []) pipe?.destroy()
+  proc.unref()
 }
 
 let tempRoot = null
@@ -136,14 +152,15 @@ export function launchBrowser(profile, width, height, browserArgs = []) {
  * `<name>-1.png`, `<name>-2.png`, … listed in the result's `slices` (its `file` and `sha256` are the first band's). prefers-reduced-motion is set explicitly, `reduce` with `reducedMotion`. A shot with `svgTime` has every
  * animation of the page and of each frame it holds paused at that time; the shot fails when a clock reads back another
  * time. Independent shots run up to `concurrency` pages in parallel unless `serial` is true (real-clock GPU `--measure`).
- * With `retryTimeouts` a shot that reports `timeout` is taken once more, as a cold first page can be: that is a page
- * that sets no `__donePromise` and is not done within 30 s. A page that sets one has `limits.done` ms to finish. The
+ * A page that sets no `__donePromise` and is not done within `limits.start` ms, as a cold first one can be, is taken
+ * once more and then reports `timeout`. A page that sets one has `limits.done` ms to finish from then on. The
  * browser has `limits.answer[0]` ms for any other call; when one gets no answer, as when Edge opens a page that never
  * starts, the shot is taken again on a new page with the next, longer limit, and after the last one the run fails.
  * `next` gets the results and gives the shots to take after them in the same browser, such as a page that shows them;
  * theirs follow in the list returned.
  */
-export async function capture(shots, outDir, width, height, { reducedMotion = false, browserArgs = [], serial = false, concurrency = 4, hover = null, crop = null, retryTimeouts = false, next = null, limits = { answer: [10000, 30000, 60000], done: 300000 } } = {}) {
+export async function capture(shots, outDir, width, height, { reducedMotion = false, browserArgs = [], serial = false, concurrency = 4, hover = null, crop = null, next = null, limits = {} } = {}) {
+  limits = { answer: [10000, 30000, 60000], start: 30000, done: 300000, ...limits }
   const loopbackOnly = (list) => { for (const { url } of list) if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error(`loopback only: ${url}`) }
   loopbackOnly(shots)
   fs.mkdirSync(outDir, { recursive: true })
@@ -204,11 +221,12 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
         await ask('Emulation.setEmulatedMedia', motion, sessionId)
         await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)
         await ask('Page.navigate', { url }, sessionId)
-        const done = await send('Runtime.evaluate', { expression: WAIT_DONE, awaitPromise: true, returnByValue: true }, sessionId, limits.done).catch((e) => {
+        const wait = async (expression, most) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId, most)).result.value
+        let status = 'timeout'
+        if (await wait(hasStarted(limits.start), limits.start + ms)) status = await wait(DONE, limits.done).catch((e) => {
           throw e.isStuck ? new Error(`${name}: the page did not finish drawing within ${limits.done / 1000} s`) : e
         })
         await ask('Runtime.evaluate', { expression: 'document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))', awaitPromise: true }, sessionId)
-        let status = done.result.value
         let hovered
         if (hoverAsk) {
           await ask('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId).catch(() => {})
@@ -301,7 +319,7 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
         while (cursor < list.length) {
           const i = cursor++
           await take(list[i], first + i, first > 0)
-          if (retryTimeouts && results[first + i].status === 'timeout') await take(list[i], first + i, first > 0)
+          if (results[first + i].status === 'timeout') await take(list[i], first + i, first > 0)
         }
       }))
     }

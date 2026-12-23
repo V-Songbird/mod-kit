@@ -58,4 +58,4 @@ The run names a place that only the terminal shows, a cell beside the prompt, a 
 
 - **Claude Code only,** because mods exist only there.
 - **Windows is where it was tested.** On macOS it looks for the app in its usual place, and nobody has confirmed the preview there. On Linux, or for an install in another folder, give it the path with `--asar`. [Install and update](install.md) has the details.
-- **A new Claude Desktop can move the code the preview uses.** It then stops and names the piece it could not find. It does not draw an old copy.
+- **A new Claude Desktop can move the code the preview uses.** It then draws nothing and names the piece it could not find, instead of showing an old copy. [Update Mod Kit](install.md#update); if that does not help, [open an issue](https://github.com/V-Songbird/mod-kit/issues) with that line.

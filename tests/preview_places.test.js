@@ -214,6 +214,9 @@ const fs = require("node:fs");
 const [scenarioFile, ...args] = process.argv.slice(2);
 const s = JSON.parse(fs.readFileSync(scenarioFile, "utf8"));
 if (args.includes("--version")) { console.log("2.1.354 (stub)"); process.exit(0); }
+// Leaves a process that outlives this one and holds its output open: detached, as Windows ends the others with it.
+const holdOutput = () => fs.writeFileSync(scenarioFile + ".pids", JSON.stringify([process.pid, require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "ignore"], detached: true }).pid]));
+if (args[0] === "plugin" && s.validate === "NEVER") { holdOutput(); return void setInterval(() => {}, 1000); }
 if (args[0] === "plugin") { process.stdout.write(typeof s.validate === "string" ? s.validate : JSON.stringify(s.validate ?? null)); process.exit(s.validateExit ?? 0); }
 const log = args[args.indexOf("--debug-file") + 1];
 const writeLog = (lines) => { if (!s.noLog && lines) fs.appendFileSync(log, lines.join("\\n") + "\\n"); };
@@ -222,6 +225,7 @@ const asked = [];
 let buf = "", opened = false, busy = null, paneAsks = 0, themeAsks = 0;
 // The process the mod waits for: it ends after \`busyAsks\` drawings, or with this stand-in.
 if (s.busyAsks) busy = require("node:child_process").spawn(process.execPath, ["-e", "process.stdin.resume().on('end', () => process.exit())"], { stdio: ["pipe", "ignore", "ignore"] });
+if (s.holdsOutput) holdOutput();
 process.stdin.on("data", (d) => {
   buf += d;
   for (let i; (i = buf.indexOf("\\n")) >= 0;) {
@@ -379,6 +383,33 @@ describe("a plain --plugin session", () => {
     const scenario = { validate: report(hook("SessionMode")), render: { SessionMode: box(text("x")) } };
     assert.deepStrictEqual(seen(await look(scenario, { everywhere: false, site: "band" })), [["band", null, "not hooked"]]);
     assert.deepStrictEqual(seen(await look(scenario, { everywhere: false, site: "theme" })), [["theme", null, "passed"]]);
+  });
+
+  // At 100 % of CPU taskkill took up to 5.4 s and gets 3 (OBS): the CLI stayed alive, and this file never ended. Without
+  // a PATH it cannot start, which leaves the run in the same place every time.
+  for (const [name, scenario, call, said] of [
+    ["a run", { holdsOutput: true, render: { AbovePrompt: box(text("fine")) } }, "(await fetchPlugin({ pluginDir, command, settleMs: 0, everywhere: true })).look.places.map((p) => p.site)", "band"],
+    ["a check of the places a mod draws that gets no answer", { validate: "NEVER" }, "await readDeclared(pluginDir, { command, timeoutMs: 4000 })", "null"],
+  ]) test(`${name} ends its CLI and then ends itself, though taskkill does not work and a process the CLI started holds its output`, { skip: process.platform !== "win32" && "only Windows stops a process with taskkill" }, () => {
+    const file = path.join(tmp(), "scenario.json"), script = path.join(tmp(), "run.mjs");
+    fs.writeFileSync(file, JSON.stringify(scenario));
+    fs.writeFileSync(script, `
+import fs from "node:fs";
+import { fetchPlugin, readDeclared } from ${JSON.stringify(pathToFileURL(path.join(scripts, "preview.mjs")).href)};
+process.env.PATH = "";
+const pluginDir = ${JSON.stringify(modFolder())}, command = ${JSON.stringify([process.execPath, STUB, file])};
+const said = ${call};
+const [cli] = JSON.parse(fs.readFileSync(${JSON.stringify(`${file}.pids`)}, "utf8"));
+const isAlive = () => { try { return process.kill(cli, 0); } catch { return false; } };
+for (let i = 0; i < 100 && isAlive(); i++) await new Promise((ok) => setTimeout(ok, 50));
+console.log(said + ", the CLI is " + (isAlive() ? "alive" : "ended"));
+`);
+    const run = cp.spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 30000 });
+    try {
+      assert.deepStrictEqual([run.error?.code, run.status, run.stdout.trim()], [undefined, 0, `${said}, the CLI is ended`], run.stderr);
+    } finally {
+      for (const pid of JSON.parse(fs.readFileSync(`${file}.pids`, "utf8"))) try { process.kill(pid); } catch {}
+    }
   });
 });
 
@@ -590,7 +621,7 @@ describe("the real app", () => {
     const out = tmp();
     const [a, b] = await Promise.all([run(["--plugin", threw, "--crop", "--shots", path.join(out, "a")]), run(["--plugin", broken, "--json", "--shots", path.join(out, "b")])]);
     assert.strictEqual(a.code, 1, a.stdout + a.stderr);
-    assert.match(a.stdout, /^FAILED band: its hook threw Error: boom\./m);
+    assert.match(a.stdout, /^FAILED band: its hook threw Error: boom\./m, a.stdout + a.stderr);
     assert.match(a.stdout, /^NOTHING TO LOOK AT, so no picture was saved: threw failed before it drew anything$/m);
     const json = JSON.parse(b.stdout);
     assert.deepStrictEqual([b.code, json.ok, json.shots, json.failures.map((f) => f.event)], [1, false, [], ["load"]]);

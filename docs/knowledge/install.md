@@ -37,7 +37,7 @@ Then start a new session, in the app or in the terminal. To see that it worked, 
 
 If the terminal does not know `claude`, [install it](https://code.claude.com/docs/en/setup) first. The app also has an **Add marketplace** button in its plugin browser. Nobody has confirmed that way with Mod Kit yet.
 
-To see whether your computer can draw, ask Claude: **"Can Mod Kit draw on this computer?"** It runs the preview with `--preflight`, which looks for the app, the browser and the rest, and says what is missing.
+To see whether your computer can draw, ask Claude: **"Can Mod Kit draw on this computer?"** It runs the preview with `--preflight`, which looks for the app and the browser, tries to read the drawing code of the version you have, and says what is missing.
 
 ## Where it finds Claude Desktop
 

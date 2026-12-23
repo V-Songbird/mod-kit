@@ -2381,10 +2381,11 @@ window.__donePromise = meet("open").then(() => new Promise(requestAnimationFrame
     }
   });
 
-  test("a page behind another keeps its priority, so a busy computer does not stop it", { skip: process.platform !== "win32" && "it was seen on Windows", timeout: 120000 }, async (t) => {
+  /** The preview's browser with these pages open, each named by its title. Gives its answer to a DevTools call. */
+  async function openPages(t, pages) {
     const { findBrowser, launchBrowser, stopBrowser, tempDir } = await load("capture.mjs");
     try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
-    const profile = tempDir("mod-kit-preview-browser-"), { proc } = launchBrowser(profile, 320, 200);
+    const profile = tempDir("mod-kit-preview-browser-"), { proc } = launchBrowser(profile, 320, 200, process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : []);
     let ws, id = 0;
     const ask = (method, params = {}) => new Promise((ok) => {
       const mine = ++id;
@@ -2401,11 +2402,49 @@ window.__donePromise = meet("open").then(() => new Promise(requestAnimationFrame
     for (const file = path.join(profile, "DevToolsActivePort"); !at && !t.signal.aborted; await new Promise((ok) => setTimeout(ok, 50))) at = fs.existsSync(file) && /^(\d+)\n(\S+)/.exec(fs.readFileSync(file, "utf8"));
     ws = new WebSocket(`ws://127.0.0.1:${at[1]}${at[2]}`);
     await new Promise((ok, no) => { ws.addEventListener("open", ok); ws.addEventListener("error", no); });
-    for (const name of ["a", "b", "c"]) await ask("Target.createTarget", { url: `data:text/html,${name}` });
+    for (const [title, body] of Object.entries(pages)) await ask("Target.createTarget", { url: `data:text/html,<title>${title}</title>${body}` });
+    for (let open = []; !Object.keys(pages).every((title) => open.includes(title)) && !t.signal.aborted; await new Promise((ok) => setTimeout(ok, 50))) open = (await ask("Target.getTargets")).targetInfos.map((x) => x.title);
     await new Promise((ok) => setTimeout(ok, 1500));
+    return ask;
+  }
+
+  test("a page behind another keeps its priority, so a busy computer does not stop it", { skip: process.platform !== "win32" && "it was seen on Windows", timeout: 120000 }, async (t) => {
+    const ask = await openPages(t, { a: "", b: "", c: "" });
+    if (!ask) return;
     const pages = (await ask("SystemInfo.getProcessInfo")).processInfo.filter((p) => p.type === "renderer");
     assert.ok(pages.length >= 3, `${pages.length} pages`);
     assert.deepStrictEqual(pages.filter((p) => os.getPriority(p.id) > os.constants.priority.PRIORITY_NORMAL), []);
+  });
+
+  test("a sandboxed frame is kept in the process of its page, so both are painted together", { timeout: 120000 }, async (t) => {
+    // One in a process of its own is a target of its own.
+    const ask = await openPages(t, { a: "<iframe sandbox srcdoc=b></iframe><iframe sandbox src=data:image/svg%2Bxml,c></iframe>" });
+    if (ask) assert.deepStrictEqual((await ask("Target.getTargets")).targetInfos.filter((x) => x.type === "iframe"), []);
+  });
+
+  test("a picture shows every frame of its page at the time asked for", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    // Pages with 48 bars that move, at half their time, against one whose bars stand at that place. With each frame in a
+    // process of its own, 9 of 20 such pictures showed bars at a moment that was over.
+    const bar = (x, style = "") => `<iframe sandbox style="border:0;display:block;width:300px;height:10px" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 10">${style}<rect x="${x}" width="50" height="10" fill="red"/></svg>`)}"></iframe>`;
+    const frames = { "/still": bar(100), "/moving": bar(0, "<style>rect{animation:m 1s linear forwards}@keyframes m{to{transform:translateX(200px)}}</style>") };
+    const server = http.createServer((q, r) => r.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><body style="margin:0">${(frames[q.url] ?? "").repeat(48)}<script>
+window.__report = { iframes: 48 };
+window.__donePromise = new Promise((ok) => addEventListener("load", () => ok("ok")));
+</script>`));
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const shot = (page, svgTime, n) => ({ url: `http://127.0.0.1:${server.address().port}/${page}`, name: `${page}-${svgTime}-${n}`, svgTime });
+      const shots = [shot("still", 500, 0), shot("moving", 0, 0), ...Array.from({ length: 12 }, (_, n) => shot("moving", 500, n))];
+      const results = await capture(shots, tmp(), 320, 500, { browserArgs: process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [] }), [still, start, ...half] = results;
+      assert.deepStrictEqual(results.filter((r) => r.status !== "ok"), []);
+      assert.notStrictEqual(start.sha256, still.sha256, "the bars show");
+      assert.deepStrictEqual(half.filter((r) => r.sha256 !== still.sha256).map((r) => path.basename(r.file)), []);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   test("a page that lost its frame, whenever that was, is opened again, and one that never shows it says so", async (t) => {

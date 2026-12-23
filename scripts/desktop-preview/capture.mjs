@@ -144,13 +144,15 @@ export async function removeDir(dir, ms) {
  * Starts the headless browser on `profile`, with its stderr written to `errLog`, a file in that profile. Never a pipe:
  * on Windows a process the browser starts can inherit the pipe, and this process then sometimes never exits after the
  * browser is gone. The browser writes its DevTools port to the profile's DevToolsActivePort. Left alone, it gives a page
- * behind another the lowest priority Windows has, and on a busy computer such a page stopped for minutes (OBS).
+ * behind another the lowest priority Windows has, and on a busy computer such a page stopped for minutes (OBS). It also
+ * keeps a sandboxed frame in a process of its own, and the picture then showed a moment that the frame had left (OBS): it
+ * asks only the page to paint anew. In one process they are painted together.
  */
 export function launchBrowser(profile, width, height, browserArgs = []) {
   const errLog = path.join(profile, 'browser-stderr.log')
   const fd = fs.openSync(errLog, 'w')
   try {
-    const proc = spawn(findBrowser(), ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--force-device-scale-factor=1', `--window-size=${width},${height}`, '--disable-renderer-backgrounding', '--hide-scrollbars', ...browserArgs, 'about:blank'], { stdio: ['ignore', 'ignore', fd] })
+    const proc = spawn(findBrowser(), ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--force-device-scale-factor=1', `--window-size=${width},${height}`, '--disable-renderer-backgrounding', '--disable-features=IsolateSandboxedIframes', '--hide-scrollbars', ...browserArgs, 'about:blank'], { stdio: ['ignore', 'ignore', fd] })
     return { proc, errLog }
   } finally {
     fs.closeSync(fd)
@@ -197,7 +199,7 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
     await new Promise((ok, no) => { ws.addEventListener('open', ok); ws.addEventListener('error', no) })
     let id = 0
     const pending = new Map()
-    const children = new Map() // page session -> the sessions of its out-of-process frames now, such as sandboxed iframes
+    const children = new Map() // page session -> the sessions of its frames that the browser keeps in another process now
     ws.addEventListener('message', (m) => {
       const j = JSON.parse(m.data)
       if (j.id && pending.has(j.id)) { pending.get(j.id)(j); pending.delete(j.id) }
@@ -268,8 +270,9 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
           }
         }
         let seek
-        // Every iframe the page drew is a document of its own: it must be attached before its clock can be set, and it
-        // paints on its own, so a picture taken without waiting for it can hold an empty place instead.
+        // Every iframe the page drew is a document of its own. One in a process of its own must be attached before its clock
+        // can be set, and one that was out of sight paints later than the page, so a picture taken without waiting for it
+        // can hold an empty place instead.
         const frames = (await ask('Runtime.evaluate', { expression: 'window.__report?.iframes ?? 0', returnByValue: true }, sessionId)).result.value
         let docs = []
         if (frames || svgTime !== undefined) {

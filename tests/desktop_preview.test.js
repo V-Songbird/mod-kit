@@ -2451,10 +2451,12 @@ window.__donePromise = new Promise((ok) => addEventListener("load", () => ok("ok
     const { capture, findBrowser } = await load("capture.mjs");
     try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
     // What a page does with its frame each time it is opened. It loses it before the frames are counted, after that, while
-    // the picture waits for it to paint, or once it has painted; it draws it hidden, so it never paints; or it draws none.
+    // the picture waits for it to paint, or once it has painted; it draws it hidden, so it never paints; it draws none; or
+    // it draws it and gives no answer when it is asked for the frames in sight.
     const pages = {
       changed: ["keep"], counted: ["counted", "keep"], asked: ["asked", "keep"], painting: ["painting", "keep"], painted: ["painted", "keep"],
-      hidden: Array(3).fill("hidden"), absent: Array(3).fill("absent"), mixed: ["counted", "painted", "painted"], inside: ["asked", "keep"],
+      hidden: Array(3).fill("hidden"), absent: Array(3).fill("absent"), mixed: ["counted", "painted", "painted"], own: ["asked", "keep"],
+      silent: ["asked", "silent", "silent"],
     };
     const opened = Object.fromEntries(Object.keys(pages).map((name) => [name, 0]));
     const server = http.createServer((q, r) => {
@@ -2473,6 +2475,7 @@ window.__donePromise = new Promise((ok) => addEventListener("load", ok)).then(as
 window.__framesInSight = () => {
   if (step === "asked") f.remove();
   if (step === "painting") setTimeout(() => f.remove(), 1000);
+  if (step === "silent") return new Promise(() => {});
   return 1;
 };
 window.__cropClip = () => { if (step === "painted") f.remove(); return null; };
@@ -2490,9 +2493,37 @@ window.__cropClip = () => { if (step === "painted") f.remove(); return null; };
       // Late once and then lost twice: it is opened as often as there are limits, and no more.
       await assert.rejects(take(["mixed"], [10000, 60000, 60000]), /an interactive picture (went away while it was taken|in it)$/);
       assert.strictEqual(opened.mixed, 3);
-      // A browser that keeps the frame in the page's own process says in another way that it is gone.
-      const [inside] = await take(["inside"], [10000, 60000, 60000], ["--disable-features=IsolateSandboxedIframes"]);
-      assert.deepStrictEqual([inside.status, opened.inside], ["ok", 2]);
+      await assert.rejects(take(["silent"], [60000, 3000, 3000]), /: the browser gave no answer within 3 s\..* Before that, .*: No frame for given id found$/);
+      // A browser that keeps the frame in a process of its own says in another way that it is gone. The last switch counts.
+      const [own] = await take(["own"], [10000, 60000, 60000], ["--disable-features=None"]);
+      assert.deepStrictEqual([own.status, opened.own], ["ok", 2]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test("a page that the browser could not load whole is opened once more, and then says what is missing", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    // The server hangs up on what is not here. The preview's own page misses what it asks for first, or what comes after it.
+    const point = (measure) => `<script>window.__done = true; window.__hoverTarget = () => ({ found: true, x: 5, y: 5 }); window.__remeasure = () => ${measure};</script>`;
+    const letters = (...files) => `${files.map((file, n) => `<style>@font-face{font-family:a${n};src:url(${file})}</style><p style="font-family:a${n}">x</p>`).join("")}<script>document.body.offsetWidth; window.__donePromise = document.fonts.ready.then(() => "ok");</script>`;
+    const pages = { "/pointed": point('fetch("/none")'), "/thrown": point("{ throw new Error('no box'); }"), "/letters": letters("/none1", "/none2", "/none3", "/none4", "/none5"), "/once": letters("/data") };
+    const opened = {};
+    const server = http.createServer((q, r) => {
+      const { pathname, search } = new URL(q.url, "http://127.0.0.1"), file = path.join(DIR, "page", pathname), type = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript" }[path.extname(file)] ?? "text/html";
+      opened[pathname] = (opened[pathname] ?? 0) + 1;
+      const body = pages[pathname] ?? (fs.existsSync(file) ? fs.readFileSync(file) : pathname === "/__input.json" && search !== "?item=0" ? "{}" : pathname === "/data" && opened["/once"] > 1 ? "" : null);
+      if (body === null) q.socket.destroy(); else r.writeHead(200, { "content-type": type }).end(body);
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const shots = ["preview.html?item=0", "preview.html?item=1", "pointed", "thrown", "letters", "once", "gone"].map((page, n) => ({ url: `http://127.0.0.1:${server.address().port}/${page}`, name: `${n}`, hover: /pointed|thrown/.test(page) ? "it" : undefined }));
+      const results = await capture(shots, tmp(), 320, 200, { browserArgs: process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [], limits: { done: 20000 } });
+      const missing = (file, rest = "") => new RegExp(`^the browser could not load (?:${file} \\(net::ERR_\\w+\\)(?:, )?)+${rest}\\. If this computer is busy, run it again in a moment$`);
+      for (const [n, said] of [missing("/__input\\.json"), missing("/\\S+"), missing("/none"), /^the drawing under the pointer was not measured: Error: no box$/, missing("/none\\d", " and 2 more"), /^ok$/, missing("/gone")].entries()) assert.match(results[n].status, said, shots[n].url);
+      assert.deepStrictEqual(["/pointed", "/thrown", "/letters", "/once"].map((page) => opened[page]), [2, 1, 2, 2]);
     } finally {
       server.closeAllConnections();
       server.close();

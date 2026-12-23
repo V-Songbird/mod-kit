@@ -15,7 +15,8 @@ if (IS_BROWSER) {
   window.__donePromise = new Promise((ok) => { resolveDone = ok })
   q = new URLSearchParams(location.search)
   frameNo = q.get('frame'); itemNo = q.get('item'); placeNo = q.get('place')
-  input = await (await fetch(frameNo !== null ? `/__input.json?frame=${frameNo}` : itemNo !== null ? `/__input.json?item=${itemNo}` : placeNo !== null ? `/__input.json?place=${placeNo}` : '/__input.json')).json()
+  // A request to this computer itself can fail when it is busy (OBS). The page is done then too, and says what failed.
+  input = await fetch(frameNo !== null ? `/__input.json?frame=${frameNo}` : itemNo !== null ? `/__input.json?item=${itemNo}` : placeNo !== null ? `/__input.json?place=${placeNo}` : '/__input.json').then((r) => r.json()).catch((e) => { resolveDone(`the page could not read what to draw: ${e}`); throw e })
   user = input.settings
   root = document.documentElement
   mode = q.get('mode') ?? user?.mode ?? 'light'
@@ -1017,7 +1018,7 @@ window.__cropClip = (pad = 24) => {
 
 document.getElementById('out').textContent = JSON.stringify(report, null, 1)
 window.__report = report
-await fetch(`/__save?name=${saveName()}`, { method: 'POST', body: JSON.stringify(report, null, 1) })
+await fetch(`/__save?name=${saveName()}`, { method: 'POST', body: JSON.stringify(report, null, 1) }).catch((e) => { report.failed ??= `the report was not saved: ${e}` })
 window.__done = true
 resolveDone(report.failed ?? 'ok')
 }

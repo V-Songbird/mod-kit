@@ -170,8 +170,8 @@ export function launchBrowser(profile, width, height, browserArgs = []) {
  * browser has `limits.answer[0]` ms for any other call. When one gets no answer, as when Edge opens a page that never
  * starts, or an error, as when the page or a frame in it is gone, the shot is taken again on a new page with the next,
  * longer limit; so it is when a frame is gone once the picture is taken. A frame has as long to come and to paint; a page
- * that lacks one is opened once more, and then its status says so. After the last limit the run fails, so no shot is
- * opened more often than there are limits.
+ * that lacks one, or something that the browser could not load, is opened once more, and then its status says so. After
+ * the last limit the run fails, so no shot is opened more often than there are limits.
  * `next` gets the results and gives the shots to take after them in the same browser, such as a page that shows them;
  * theirs follow in the list returned.
  */
@@ -200,11 +200,17 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
     let id = 0
     const pending = new Map()
     const children = new Map() // page session -> the sessions of its frames that the browser keeps in another process now
+    const lost = new Map() // page session -> what the browser could not load, with its error: a request to this computer itself can fail (OBS)
     ws.addEventListener('message', (m) => {
       const j = JSON.parse(m.data)
       if (j.id && pending.has(j.id)) { pending.get(j.id)(j); pending.delete(j.id) }
       if (j.method === 'Target.attachedToTarget') children.get(j.sessionId)?.add(j.params.sessionId)
       if (j.method === 'Target.detachedFromTarget') children.get(j.sessionId)?.delete(j.params.sessionId)
+      if (j.method === 'Log.entryAdded') {
+        const { source, text, url = '' } = j.params.entry, error = source === 'network' && /net::ERR_\w+/.exec(text)
+        // The browser also asks for an icon on its own, which is no part of the page.
+        if (error && url.startsWith('http://127.0.0.1:') && !url.endsWith('/favicon.ico')) lost.get(j.sessionId)?.push(`${new URL(url).pathname} (${error[0]})`)
+      }
     })
     // A browser that dies mid-run closes the connection: every call still waiting, and every later one, fails, so the
     // run reaches its cleanup instead of waiting forever and being killed with its profile left behind.
@@ -243,17 +249,25 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
       const { targetId } = await ask('Target.createTarget', { url: 'about:blank' })
       const { sessionId } = await ask('Target.attachToTarget', { targetId, flatten: true })
       children.set(sessionId, new Set())
+      lost.set(sessionId, [])
       try {
         await ask('Emulation.setDeviceMetricsOverride', { width: wide, height, deviceScaleFactor: 1, mobile: false }, sessionId)
         // Several pages are taken at once, and one behind another would get no frames and a clock that hardly moves.
         await ask('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
         await ask('Emulation.setEmulatedMedia', motion, sessionId)
         await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)
-        await ask('Page.navigate', { url }, sessionId)
+        await ask('Log.enable', {}, sessionId)
+        const { errorText } = await ask('Page.navigate', { url }, sessionId)
+        if (errorText) lost.get(sessionId).push(`${new URL(url).pathname} (${errorText})`)
         const wait = async (expression, most) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId, most)).result.value
         let status
-        const cameLate = (what) => { if (!isFinal) throw Object.assign(new Error(what), { isLate: true }); status = what }
-        if (await wait(hasStarted(limits.start), limits.start + ms)) status = await wait(DONE, limits.done).catch((e) => {
+        const cameLate = (what) => {
+          const files = lost.get(sessionId), more = files.length - 3
+          if (files.length) what = `the browser could not load ${files.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}. ${TRY_AGAIN}`
+          if (!isFinal) throw Object.assign(new Error(what), { isLate: true })
+          status = what
+        }
+        if (!errorText && await wait(hasStarted(limits.start), limits.start + ms)) status = await wait(DONE, limits.done).catch((e) => {
           throw e.isStuck ? new Error(`${name}: the page did not finish drawing within ${limits.done / 1000} s`) : e
         })
         else cameLate('timeout')
@@ -266,9 +280,12 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
             await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hit.x, y: hit.y, button: 'none' }, sessionId)
             // --cds-dur-fast is 60 ms; 80 ms plus two frames settles button hover fills and lifted popovers.
             await ask('Runtime.evaluate', { expression: 'new Promise(r=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(r)),reducedMotion?10:80))'.replace('reducedMotion', String(reducedMotion)), awaitPromise: true }, sessionId)
-            hovered = (await ask('Runtime.evaluate', { expression: 'window.__remeasure?.() ?? null', awaitPromise: true, returnByValue: true }, sessionId)).result.value ?? hit
+            const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression: 'window.__remeasure?.() ?? null', awaitPromise: true, returnByValue: true }, sessionId)
+            if (exceptionDetails && status === 'ok') status = `the drawing under the pointer was not measured: ${(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0]}`
+            hovered = exceptionDetails ? hit : result.value ?? hit
           }
         }
+        if (lost.get(sessionId).length) cameLate()
         let seek
         // Every iframe the page drew is a document of its own. One in a process of its own must be attached before its clock
         // can be set, and one that was out of sight paints later than the page, so a picture taken without waiting for it
@@ -338,15 +355,17 @@ export async function capture(shots, outDir, width, height, { reducedMotion = fa
       } finally {
         await send('Target.closeTarget', { targetId }, undefined, 2000).catch(() => {})
         children.delete(sessionId)
+        lost.delete(sessionId)
       }
     }
     const take = async (spec, idx, isNext) => {
-      let wasLate = false
+      let wasLate = false, before = ''
       for (const [k, ms] of limits.answer.entries()) {
         const isLast = k === limits.answer.length - 1
         try { return await takeOne(spec, idx, isNext, ms, isLast || wasLate) } catch (e) {
-          if (isLast || !(e.isStuck || e.isBroken || e.isLate)) throw e
+          if (isLast || !(e.isStuck || e.isBroken || e.isLate)) { if (e.isStuck) e.message += before; throw e }
           wasLate ||= e.isLate
+          if (e.isBroken) before = `. Before that, ${e.message}`
         }
       }
     }

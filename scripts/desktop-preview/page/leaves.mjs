@@ -33,6 +33,14 @@ export function undrawnLeaves(leaves) {
   }
 }
 
+/** The diagnostics for the pictures that Desktop or the browser refuses, one for each reason: `missed` has { type, alt, why }. */
+export function undrawnPictures(missed) {
+  return [...new Set(missed.map((m) => m.why))].map((why) => {
+    const pictures = missed.filter((m) => m.why === why).map(({ type, alt }) => ({ type, alt }))
+    return { code: 'PICTURE_NOT_DRAWN', severity: 'error', message: `Not drawn: ${pictures.map(({ type, alt }) => (alt ? `${type} "${alt.slice(0, 40)}"` : `${type} without alt`)).join(', ')}. Only the alt text is in its place, in Desktop too. ${why}`, pictures }
+  })
+}
+
 /**
  * Whether a node paints by its own props, as Desktop 18.19841's `Qs` (chunk c2719cf1b): a Box with a string fill or a
  * non-empty border style, a Text with a string fill or inverse, or another node whose `style` keeps something once

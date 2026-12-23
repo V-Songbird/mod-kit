@@ -608,6 +608,22 @@ function countColor(file, want) {
   return { n, last, height: rows.length };
 }
 
+/** A PNG of one color in base64, with no chunk but the header, the pixels and the end, as Claude Code writes it. */
+function png(width, height, color) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]), out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length);
+    body.copy(out, 4);
+    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13), row = Buffer.concat([Buffer.alloc(1), Buffer.alloc(width * 3, Buffer.from(color))]);
+  head.writeUInt32BE(width);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 2], 8);
+  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(Buffer.concat(Array(height).fill(row)))), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+}
+
 describe("the real app", () => {
   const REGISTER = (body) => `import type { Register } from 'claude-code'\nexport const register: Register = (on) => {\n${body}\n}\n`;
   const realMod = (name, source) => {
@@ -747,10 +763,11 @@ describe("the real app", () => {
       const out = tmp(), tree = path.join(out, "tree.json");
       fs.writeFileSync(tree, JSON.stringify({ ...box(...Object.entries(sources).map(([alt, source]) => ({ type: "Svg", props: { source, alt, width: 240, height: 40 } }))), props: { flexDirection: "column" } }));
       const draws = await Promise.all([["still", []], ["frame", ["--times", "0,500"]]].map(([name, more]) => run(["--tree", tree, "--site", "pane", "--size", "500x700", "--shots", path.join(out, name), ...more])));
-      for (const r of draws) assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+      for (const r of draws) assert.strictEqual(r.code, 1, r.stdout + r.stderr);
       for (const mode of ["light", "dark"]) {
         const [still, first, later] = ["still/preview", "frame/frame-0000", "frame/frame-0001"].map((f) => pixels(path.join(out, `${f}-${mode}.png`)));
-        const { svgs } = JSON.parse(fs.readFileSync(path.join(out, `still/preview-${mode}.json`), "utf8"));
+        const { svgs, diagnostics } = JSON.parse(fs.readFileSync(path.join(out, `still/preview-${mode}.json`), "utf8"));
+        assert.deepStrictEqual(diagnostics.map((d) => [d.code, d.pictures?.map((p) => p.alt)]), [["PICTURE_NOT_DRAWN", ["no xmlns, so the app shows a broken image"]]]);
         const part = ({ rows, size }, { x, y, w, h }) => rows.slice(y, y + h).map((row) => row.toString("hex", x * size, (x + w) * size)).join("\n");
         const isPlain = (hex) => new Set(hex.match(new RegExp(`.{${still.size * 2}}`, "g"))).size < 2;
         assert.deepStrictEqual(svgs.map((s) => [s.alt, s.tag, s.w, s.h]), Object.keys(sources).map((alt) => [alt, "img", 240, 40]));
@@ -906,17 +923,56 @@ describe("the real app", () => {
     assert.strictEqual(fs.readFileSync(path.join(out, "preview.html"), "utf8"), "mine");
   });
 
-  test("an interactive picture is drawn even far below the window, where the app loads it only once it is scrolled to", async (t) => {
+  test("a picture that shows its alt text alone is named with the reason, still and in a frame of an animation", async (t) => {
+    const skip = await missing();
+    if (skip) return t.skip(skip);
+    const xmlns = 'xmlns="http://www.w3.org/2000/svg"', red = '<rect width="10" height="10" fill="red"/>', good = `<svg ${xmlns} viewBox="0 0 10 10">${red}</svg>`;
+    const svg = (alt, source, more) => ({ type: "Svg", props: { source, alt, width: 60, height: 20, ...more } });
+    const image = (alt, data) => ({ type: "Image", props: { source: { png: data }, columns: 8, rows: 1, alt } });
+    const tree = { type: "Box", props: { flexDirection: "column" }, children: [
+      svg("fine", good), svg("fine too", good, { isInteractive: true }), svg("of no size", `<svg ${xmlns} width="0" height="0">${red}</svg>`), image("a dot", png(1, 1, [255, 0, 0])),
+      svg("a tag left open", `<svg ${xmlns}><g></svg>`), svg("another", `<svg ${xmlns}><g></svg>`), svg("", `<svg ${xmlns}>&nbsp;</svg>`),
+      svg("a font", good.replace(red, `<style>@font-face{font-family:a;src:url(data:font/woff2;base64,AAAA)}</style>${red}`)), svg("two roots", good + good, { isInteractive: true }),
+      svg("no xmlns", `<svg viewBox="0 0 10 10">${red}</svg>`), image("no PNG", "AAAA")] };
+    const file = path.join(tmp(), "tree.json");
+    fs.writeFileSync(file, JSON.stringify(tree));
+    for (const [picture, more] of [["preview-light", []], ["frame-0000-light", ["--times", "0"]]]) {
+      const out = path.join(tmp(), "shots"), r = await run(["--tree", file, "--site", "pane", "--modes", "light", "--size", "500x700", "--shots", out, ...more]);
+      assert.strictEqual(r.code, 1, r.stdout + r.stderr);
+      const told = JSON.parse(fs.readFileSync(path.join(out, `${picture}.json`), "utf8")).diagnostics;
+      assert.deepStrictEqual(told.map((d) => [d.code, d.pictures?.map((p) => `${p.type} ${p.alt}`)]), [["Svg a tag left open", "Svg another"], ["Svg "], ["Svg a font", "Svg two roots"], ["Svg no xmlns"], ["Image no PNG"]].map((p) => ["PICTURE_NOT_DRAWN", p]), r.stdout);
+      const whys = [/ Its XML is broken: error on line 1 at column \d+: Opening and ending tag mismatch: g line 1 and svg$/, / Its XML is broken: .*Entity 'nbsp' not defined$/, / Use one well-formed <svg> element of at most 128 KiB\. Without isInteractive, it also can't embed a font /, / Its root is not <svg xmlns="http:\/\/www\.w3\.org\/2000\/svg">$/, / draw the mod itself, with --plugin$/];
+      for (const [i, why] of whys.entries()) assert.match(told[i].message, why);
+    }
+  });
+
+  test("a large picture is in every picture of the page, though the browser takes longer to decode it than to paint the page", async (t) => {
+    const skip = await missing();
+    if (skip) return t.skip(skip);
+    const file = path.join(tmp(), "tree.json"), large = png(4096, 4096, [200, 0, 0]);
+    fs.writeFileSync(file, JSON.stringify({ type: "Box", props: { flexDirection: "column" }, children: Array.from({ length: 6 }, (_, i) => ({ type: "Image", props: { source: { png: large }, columns: 20, rows: 4, alt: `large ${i}` } })) }));
+    const outs = await Promise.all([[], ["--times", "0,1000,2000,3000"]].map(async (more) => {
+      const out = path.join(tmp(), "shots"), r = await run(["--tree", file, "--site", "pane", "--modes", "light", "--size", "500x700", "--shots", out, ...more]);
+      assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+      return out;
+    }));
+    const seen = outs.flatMap((out) => fs.readdirSync(out).filter((f) => f.endsWith(".png")).map((f) => countColor(path.join(out, f), [200, 0, 0]).n));
+    assert.deepStrictEqual(seen, Array(5).fill(6 * 80 * 80));
+  });
+
+  test("a picture is drawn even far below the window, where the app loads it only once it is scrolled to, and one it refuses is named with its row", async (t) => {
     const skip = await missing();
     if (skip) return t.skip(skip);
     const bar = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 40'><rect width='200' height='40' fill='#d9480f'/></svg>";
-    const dir = realMod("bars", REGISTER(`  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => { const { Box, Svg } = $.ui.resolve(e); return <Box flexDirection="column" gap="xl">{await next(e)}<Svg source={${JSON.stringify(bar)}} alt="bar" width={200} height={40} isInteractive /></Box> })`));
+    const dir = realMod("bars", REGISTER(`  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => { const { Box, Image, Svg } = $.ui.resolve(e); return <Box flexDirection="column" gap="xl">{await next(e)}<Image source={{ png: '${png(1, 1, [0, 0x7a, 0x33])}' }} columns={10} rows={2} alt="dot" />{e.requestId === 'm39' && <Svg source="<svg>" alt="broken" />}<Svg source={${JSON.stringify(bar)}} alt="bar" width={200} height={40} isInteractive /></Box> })`));
     const rows = path.join(tmp(), "rows.json"), out = path.join(tmp(), "shots"), count = 40;
     fs.writeFileSync(rows, JSON.stringify(Array.from({ length: count }, (_, i) => ({ component: "AssistantMessage", requestId: `m${i}`, props: { text: "One line." } }))));
     const r = await run(["--plugin", dir, "--site", "transcript", "--rows", rows, "--modes", "light", "--size", "800x600", "--shots", out]);
-    assert.strictEqual(r.code, 0, r.stdout + r.stderr);
-    const pictures = fs.readdirSync(out).filter((f) => f.endsWith(".png"));
-    assert.strictEqual(pictures.reduce((n, f) => n + countColor(path.join(out, f), [0xd9, 0x48, 0x0f]).n, 0), count * 200 * 40, "every bar is whole");
+    assert.strictEqual(r.code, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /^diagnostics light: PICTURE_NOT_DRAWN \(row 39: Not drawn: Svg "broken"\. Only the alt text is in its place, in Desktop too\. Its XML is broken: [^;]+\)$/m);
+    const pictures = fs.readdirSync(out).filter((f) => f.endsWith(".png")), all = (color) => pictures.reduce((n, f) => n + countColor(path.join(out, f), color).n, 0);
+    assert.strictEqual(all([0xd9, 0x48, 0x0f]), count * 200 * 40, "every bar is whole");
+    assert.strictEqual(all([0, 0x7a, 0x33]), count * 48 * 48, "and every dot, two lines tall, too");
   });
 
   test("a drawing taller than its place is held to it, and the run says how much is below and the window that shows it all", async (t) => {

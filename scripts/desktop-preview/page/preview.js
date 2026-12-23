@@ -7,7 +7,7 @@
 //   style       -> the ThemeStyle chunk's validator and 3:1 contrast/variable builder on the transcript region
 // Then it measures what was drawn, runs layout/contrast/wire checks, and saves the report.
 import { settleRows, unanswered } from './answers.mjs'
-import { clientsIn, styleInk, svgsIn, undrawnClients, undrawnLeaves } from './leaves.mjs'
+import { clientsIn, styleInk, svgsIn, undrawnClients, undrawnLeaves, undrawnPictures } from './leaves.mjs'
 
 const IS_BROWSER = typeof window !== 'undefined' && typeof document !== 'undefined'
 let resolveDone, q = null, frameNo = null, itemNo = null, placeNo = null, input = null, user = null, root = null, mode = 'light'
@@ -554,6 +554,27 @@ try {
     host.shadowRoot.addEventListener('load', (e) => loadedFrames.add(e.target), true)
     drawings.push(host)
   }
+  // The pictures of a drawing that show their alt text alone: Desktop's builder makes no image where it refuses the source,
+  // and the browser refuses what it cannot decode.
+  const broken = new Set()
+  const refusedPictures = (tree, sr) => {
+    const image = 'img[src^="data:image/svg+xml"], iframe[sandbox=""]', svgs = svgsIn(tree), shown = [...sr.querySelectorAll(image)]
+    const isRefused = (node) => {
+      const alone = document.createElement('div')
+      E('attach')(alone, '')
+      E('build')(alone, node, { handlers, clients: null, liftsHoverCards: false })
+      return !alone.shadowRoot.querySelector(image)
+    }
+    const why = ({ props }) => {
+      const fault = props.isInteractive ? null : new DOMParser().parseFromString(String(props.source), 'image/svg+xml').querySelector('parsererror div')
+      return fault ? `Its XML is broken: ${fault.textContent.trim()}` : said.find((s) => /alt text instead of its drawing/.test(s))?.replace(/^.*? instead of its drawing\. /, '') ?? 'Desktop refuses its source'
+    }
+    return [
+      ...(shown.length < svgs.length ? svgs.filter(isRefused) : []).map((node) => ({ type: 'Svg', alt: node.props.alt ?? '', why: why(node) })),
+      ...shown.filter((el) => broken.has(el)).map((el) => ({ type: 'Svg', alt: el.alt, why: 'Its root is not <svg xmlns="http://www.w3.org/2000/svg">' })),
+      ...[...sr.querySelectorAll('[data-engine-image]')].filter((el) => !el.querySelector('img')).map((el) => ({ type: 'Image', alt: el.textContent, why: 'Desktop takes a PNG only as Claude Code writes it anew: draw the mod itself, with --plugin' })),
+    ]
+  }
   const frame = document.querySelector('.dframe-root'), ground = document.querySelector('.dframe-content')
   const column = document.getElementById('column')
 
@@ -618,7 +639,6 @@ try {
     if (theme.backdrop.glass) { S('glass')(frame, theme.backdrop.glass, mode); report.steps.push('glass') }
     S('backdropOn')(frame)
     report.steps.push('backdrop')
-    await new Promise((ok) => { const img = (host.shadowRoot ?? holder).querySelector('img'); if (!img || img.complete) ok(); else { img.onload = img.onerror = ok } })
   }
 
   // The Shader, in the app's own worker, driven with the messages the PointerBackdrop chunk sends.
@@ -821,7 +841,8 @@ try {
         list.appendChild(frameEl)
         attach(host, '')
         clients.push(...clientsIn(tree))
-        leavesRef.push(...E('build')(host, E('defaultShaper')(tree), { handlers, clients: null, liftsHoverCards: false }))
+        const drawn = E('defaultShaper')(tree)
+        leavesRef.push(...E('build')(host, drawn, { handlers, clients: null, liftsHoverCards: false }))
         // The native row goes where the tree's engine node sits; with the frame hidden, it stays a native row.
         if (ref !== null && kind !== 'ToolGroup') {
           if (hidden) list.appendChild(rowWrapper('data-engine-native', kind, shown = standIn(kind, row.props)))
@@ -829,7 +850,7 @@ try {
         }
         entry.frame = hidden ? 'hidden' : 'shown'
         entry.engineSlot = ref !== null
-        rowHosts.push({ n: row.n, host, frameEl: hidden ? null : frameEl })
+        rowHosts.push({ n: row.n, host, tree: drawn, frameEl: hidden ? null : frameEl })
         if (!hidden) shown = frameEl
       } else if (row.state === 'withheld') {
         list.appendChild(rowWrapper('data-engine-withheld', '', shown = standIn(kind, row.props, row.text, true)))
@@ -928,11 +949,16 @@ try {
   regionRef?.getBoundingClientRect()
   await document.fonts.ready
   await Promise.all([...document.fonts].filter((f) => f.status === 'loading').map((f) => f.loaded.catch(() => {})))
-  for (const h of drawings) {
-    await Promise.all([...h.shadowRoot.querySelectorAll('img')].map((i) => (i.complete ? null : new Promise((ok) => { i.onload = i.onerror = ok }))))
-  }
+  // Desktop loads a PNG far below the window only when a person scrolls near it: each picture is asked for now, and awaited.
+  await Promise.all([...drawings.flatMap((h) => [...h.shadowRoot.querySelectorAll('img')]), ...ground.querySelectorAll('img')].map((i) => {
+    i.loading = 'eager'
+    return i.decode().catch(() => broken.add(i))
+  }))
   await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
   for (const [entry, el] of rowBoxes) entry.box = el ? box(el) : null
+  for (const { n, host, tree, frameEl } of [...rowHosts, { host: hostRef, tree: treeRef, frameEl: hostRef }]) if (frameEl) {
+    baseDiags.push(...undrawnPictures(refusedPictures(tree, host.shadowRoot)).map((d) => (n === undefined ? d : { ...d, message: `row ${n}: ${d.message}` })))
+  }
   for (const { n, host, frameEl } of rowHosts) if (frameEl) baseDiags.push(...diagnose(host.shadowRoot, frameEl, false, moreBelow(host.shadowRoot, frameEl, 'tool', Infinity)).map((d) => ({ ...d, message: `row ${n}: ${d.message}` })))
 
   if (regionRef && !hostRef) {
@@ -967,7 +993,7 @@ try {
     const loads = []
     report.redrawnImages = 0
     for (const rootEl of roots) for (const img of rootEl.querySelectorAll('img[src^="data:image/svg+xml"]')) {
-      if (!img.naturalWidth) continue // a source the browser refuses: it has no clock, and shows the alt text here too
+      if (broken.has(img)) continue // it has no clock, and shows the alt text here too
       const b = img.getBoundingClientRect(), st = cs(img)
       const frameEl = document.createElement('iframe')
       frameEl.setAttribute('sandbox', '')
@@ -996,7 +1022,7 @@ try {
 function documentOf(img, box, scheme) {
   const doc = new DOMParser().parseFromString(decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1)), 'image/svg+xml'), svg = doc.documentElement
   if (svg.viewBox.baseVal.width === 0) {
-    const size = ({ baseVal: length }, whole, natural) => length.unitType === SVGLength.SVG_LENGTHTYPE_PERCENTAGE ? whole * length.valueInSpecifiedUnits / 100 : length.value || natural
+    const size = ({ baseVal: length }, whole, natural) => length.unitType === SVGLength.SVG_LENGTHTYPE_PERCENTAGE ? whole * length.valueInSpecifiedUnits / 100 : length.value || natural || whole
     svg.setAttribute('viewBox', `0 0 ${size(svg.width, box.width, img.naturalWidth)} ${size(svg.height, box.height, img.naturalHeight)}`)
     svg.setAttribute('preserveAspectRatio', 'none')
   }

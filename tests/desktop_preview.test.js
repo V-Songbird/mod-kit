@@ -640,6 +640,19 @@ describe("leaves", () => {
     assert.strictEqual(undrawnClients(clientsIn({ type: "Box", children: ["Client"] })), null);
     assert.strictEqual(undrawnClients(clientsIn(null)), null);
   });
+
+  test("names every picture that shows its alt text alone, once for each reason", async () => {
+    const { svgsIn, undrawnPictures } = await load("page/leaves.mjs");
+    const svg = (alt) => ({ type: "Svg", props: { alt } });
+    assert.deepStrictEqual(svgsIn({ type: "Box", children: ["Svg", svg("a"), { type: "Button", children: [svg("b")] }] }).map((n) => n.props.alt), ["a", "b"]);
+    const told = undrawnPictures([{ type: "Svg", alt: "a", why: "Broken" }, { type: "Image", alt: "x".repeat(41), why: "No PNG" }, { type: "Svg", alt: "", why: "Broken" }]);
+    assert.deepStrictEqual(told.map((d) => [d.code, d.severity, d.message]), [
+      ["PICTURE_NOT_DRAWN", "error", 'Not drawn: Svg "a", Svg without alt. Only the alt text is in its place, in Desktop too. Broken'],
+      ["PICTURE_NOT_DRAWN", "error", `Not drawn: Image "${"x".repeat(40)}". Only the alt text is in its place, in Desktop too. No PNG`],
+    ]);
+    assert.deepStrictEqual(told[0].pictures, [{ type: "Svg", alt: "a" }, { type: "Svg", alt: "" }]);
+    assert.deepStrictEqual(undrawnPictures([]), []);
+  });
 });
 
 const pageSource = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8");

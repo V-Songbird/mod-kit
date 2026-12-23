@@ -130,7 +130,7 @@ An `img` with a data URI, or a sandboxed, scriptless iframe when `isInteractive`
 
 - The host injects its ink and the system font, so `currentColor` follows the theme. Use `currentColor` with `fill-opacity`/`stroke-opacity` for neutral shapes: divider `.06`, lanes `.32`, dashed ends `.2`, hollow dot `.6` (OBS).
 - Write a real `alt` on every Svg (rule 17). A missing one degrades the Svg, and so do children or a prop the schema does not list (CODE 18.19841); builds before that one also refused an empty `alt` (OBS).
-- Source at most 131,072 characters; width and height at most 4,096.
+- Source: one well-formed `<svg xmlns="http://www.w3.org/2000/svg">` of at most 131,072 characters, or only the `alt` shows: `&nbsp;`, an open tag or an embedded font is enough (HARNESS 19.56994.1). An embedded picture shows only without `isInteractive`, whose frame loads none (CODE 19.56994.1). Width and height at most 4,096.
 - A press never reaches the mod from inside an Svg. Keep the Button beside it.
 - Text inside an Svg draws in the system font: keep text out.
 - One width for every row's Svg, or the text after it shifts per row (OBS). Stacked per-row Svgs join without seams; use `stroke-linecap="butt"`, since round caps double the ink at each join (OBS).

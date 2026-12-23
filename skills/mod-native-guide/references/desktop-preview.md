@@ -128,6 +128,7 @@ Runs the installed Desktop's own `ui_render` validator (`Pt` on 18.19841, `DW` o
 | `THEME_STYLE_CONTRAST_REFUSAL` | `ThemeStyle` rule fell under 3:1 contrast and reverted to app colors (`themeStyle.refused` names offending rules; `CODE` 18.57950) |
 | `LEAF_NOT_DRAWN` | `Code` or `Markdown` leaf shown as raw source text (`leaves` lists type/key); verify formatting in real Desktop |
 | `CLIENT_NOT_DRAWN` | A `Client` module's place in the PNG is empty (the message names its key and module); look at it in real Desktop |
+| `PICTURE_NOT_DRAWN` | (error) The source of an `Svg` or an `Image` is refused, so only its `alt` is in its place, in Desktop too. The message names each one and the reason, with the line and column where its XML breaks |
 | `SVG_NOT_LOADED` | An `Svg` with `isInteractive` did not load within 10 s, so its place in the PNG is empty |
 | `MORE_BELOW` | The drawing is taller than its place or runs past the window's end, where a person scrolls, so the PNG lacks the rest. When a taller window shows more, the message names that `--size` |
 | `CUT_AT_TOP` | (error) `--size` is too short for the place, so its top is above the PNG; the message names a height that fits |

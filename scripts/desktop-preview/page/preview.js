@@ -890,7 +890,8 @@ try {
 
   if (frameNo !== null) {
     // An Svg without isInteractive is an <img>, whose clock no script can pause. For a frame, each one is redrawn as a
-    // sandboxed document of the same box, size and color scheme, which the capture can pause. Not the app's own path.
+    // sandboxed document of the same box, size and color scheme, which the capture can pause. Not the app's own path, so
+    // its policy keeps it to what an <img> shows: what the source itself holds, and nothing it names outside.
     report.t = input.t; report.svgTime = input.svgTime
     const roots = [document]
     for (let i = 0; i < roots.length; i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot)
@@ -902,8 +903,8 @@ try {
       frameEl.setAttribute('sandbox', '')
       frameEl.style.cssText = img.style.cssText
       Object.assign(frameEl.style, { display: st.display === 'inline' ? 'inline-block' : st.display, width: `${b.width}px`, height: `${b.height}px`, border: '0', margin: st.margin, flex: st.flex, alignSelf: st.alignSelf, verticalAlign: st.verticalAlign, colorScheme: st.colorScheme })
-      frameEl.srcdoc = `<!doctype html><style>:root{color-scheme:${st.colorScheme};color:#000}html,body{margin:0;height:100%;overflow:hidden;background:transparent}body>svg{display:block;width:100%;height:100%}</style>${decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1))}`
-      loads.push(new Promise((ok) => { frameEl.onload = ok; setTimeout(ok, 5000) }))
+      frameEl.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline' data:"><style>:root{color-scheme:${st.colorScheme};color:#000}html,body{margin:0;height:100%;overflow:hidden;background:transparent}body>svg{display:block;width:100%;height:100%}</style>${decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1))}`
+      loads.push(new Promise((ok) => { frameEl.onload = ok })) // no limit of its own: an empty frame is no picture
       img.replaceWith(frameEl)
       report.redrawnImages++
     }

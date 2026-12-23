@@ -706,6 +706,29 @@ describe("the real app", () => {
     assert.match(still.stdout + still.stderr, /^FAILED --frames: clock draws no Shader behind the chat in this session, so there is nothing to play$/m);
   });
 
+  test("a frame of an animation shows of an Svg what the app shows, so nothing it names on a server, and asks for none of it", async (t) => {
+    const skip = await missing();
+    if (skip) return t.skip(skip);
+    // The app draws an Svg as an image, where a picture written in its source shows and one it names on a server does not.
+    let asked = 0;
+    const server = http.createServer((q, r) => { asked++; r.writeHead(200, { "content-type": "image/png" }).end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64")); });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const image = (href, x) => `<image href="${href}" x="${x}" width="20" height="20" preserveAspectRatio="none"/>`;
+      const blue = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+      const source = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="20" viewBox="0 0 200 20"><rect width="200" height="20" fill="#ffff00"/>${image(`http://127.0.0.1:${server.address().port}/red.png`, 0)}${image(blue, 40)}</svg>`;
+      const out = tmp(), tree = path.join(out, "tree.json");
+      fs.writeFileSync(tree, JSON.stringify({ type: "Box", props: {}, children: [{ type: "Svg", props: { source, alt: "two pictures" } }] }));
+      const draws = await Promise.all([["still", []], ["frame", ["--times", "0"]]].map(([name, more]) => run(["--tree", tree, "--site", "band", "--modes", "light", "--shots", path.join(out, name), ...more])));
+      for (const r of draws) assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+      const colors = (file) => [[255, 255, 0], [255, 0, 0], [0, 0, 255]].map((c) => countColor(path.join(out, file), c).n);
+      assert.deepStrictEqual([colors("still/preview-light.png"), colors("frame/frame-0000-light.png"), asked], [[3600, 0, 400], [3600, 0, 400], 0]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   test("a window too short for the band says how much is above the picture, and the size it names shows it all", async (t) => {
     const skip = await missing();
     if (skip) return t.skip(skip);

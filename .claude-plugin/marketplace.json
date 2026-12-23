@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "mod-kit",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Mod Kit, Claude's eyes for mods: it lets Claude see the mod it made before you do.",
   "owner": {
     "name": "Songbird"
@@ -10,7 +10,7 @@
     {
       "name": "mod-kit",
       "description": "Claude's eyes for mods. When Claude makes you a panel, a bar or a theme, it can draw it with your own Claude Desktop, look at it in light and dark, and fix what is wrong before you open it.",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "author": {
         "name": "Songbird"
       },

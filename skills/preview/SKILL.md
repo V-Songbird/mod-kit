@@ -3,7 +3,7 @@ name: preview
 description: Draw a Claude Code mod, or a mod's test file, with this computer's own Claude Desktop in light and dark, look at the picture and say in plain words what to fix.
 license: MIT
 metadata:
-  version: "0.9.0"
+  version: "0.9.1"
 argument-hint: "[mod folder or *.test.tsx]"
 disable-model-invocation: true
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/desktop-preview/preview.mjs" *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/scripts/desktop-preview/preview.mjs" *)

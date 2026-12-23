@@ -3,7 +3,7 @@ name: mod-native-guide
 description: Draws a Claude Code mod with the installed Claude Desktop, in light and dark, so Claude can look at it and fix it before handing it over, and holds measured rules for making it look native on Desktop and in the terminal. Use when you design, build, restyle, fix, audit or preview anything a mod draws (a band above the prompt, a Pane, a footer chip, a status line, a toast, a line in a reply or tool row, a theme's colors, backdrop, sound or style), choose its colors, spacing or wording, or find out why a mod does not load, draws nothing or looks wrong. Not for the hook API itself, which the bundled plugin-authoring skill covers; this skill points to it.
 license: MIT
 metadata:
-  version: "0.9.0"
+  version: "0.9.1"
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/scripts/mod-check.mjs" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/desktop-preview/preview.mjs" *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/scripts/desktop-preview/preview.mjs" *)
 ---
 

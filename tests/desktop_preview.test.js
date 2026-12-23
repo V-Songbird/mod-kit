@@ -11,6 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
 const cp = require("node:child_process");
+const { syncBuiltinESMExports } = require("node:module");
 const { pathToFileURL } = require("node:url");
 
 const DIR = path.join(__dirname, "..", "scripts", "desktop-preview");
@@ -1677,21 +1678,28 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
     t.after(() => { victim.kill(); other.kill(); });
     const [gone, otherGone] = [victim, other].map((p) => new Promise((ok) => p.once("exit", ok)));
     const alive = () => { try { return process.kill(victim.pid, 0); } catch { return false; } };
-    const bin = tmp(), { PATH, NODE_OPTIONS } = process.env;
+    const bin = tmp(), { PATH, NODE_OPTIONS } = process.env, { spawn } = cp;
     fs.copyFileSync(process.execPath, path.join(bin, "taskkill.exe"));
-    const hang = `const wait = (ms) => new Promise((ok) => setTimeout(ok, ms)); for (;;) { try { process.kill(+process.argv.at(-1), 0) } catch { break } await wait(100) } await wait(1000); process.kill(${other.pid}); process.exit()`;
-    let wasLeft;
+    const hang = `const wait = (ms) => new Promise((ok) => setTimeout(ok, ms)); for (;;) { try { process.kill(+process.argv.at(-1), 0) } catch { break } await wait(100) } await wait(10000); process.kill(${other.pid}); process.exit()`;
+    let standIn, wasLeft;
     try {
       Object.assign(process.env, { PATH: bin, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hang)}` });
+      cp.spawn = (...args) => (standIn = spawn(...args));
+      syncBuiltinESMExports();
       killTree(victim);
       wasLeft = alive();
     } finally {
+      cp.spawn = spawn;
+      syncBuiltinESMExports();
       process.env.PATH = PATH;
       if (NODE_OPTIONS === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = NODE_OPTIONS;
     }
-    await gone;
-    const isKept = await Promise.race([otherGone.then(() => false), new Promise((ok) => setTimeout(ok, 3000, true))]);
     assert.ok(wasLeft, "it went on at once: the program was still there, and was ended later");
+    await gone;
+    // It ends when the preview stops it, or on its own once it has ended the other program.
+    standIn.ref();
+    if (standIn.exitCode === null && standIn.signalCode === null) await new Promise((ok) => standIn.once("exit", ok));
+    const isKept = await Promise.race([otherGone.then(() => false), new Promise((ok) => setTimeout(ok, 1000, true))]);
     assert.ok(isKept, "the other program goes on");
   });
 
@@ -1855,22 +1863,19 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 process.exit = (code) => { exits.push(code); };
 runTestTrees({ testFile: ${JSON.stringify(path.join(mod, "view.test.ts"))}, command: [process.execPath, ${JSON.stringify(cli)}], timeoutMs: 60000 }).catch(() => {});
 let info = null;
-for (let i = 0; i < 100; i++) {
-  if (fs.existsSync(${JSON.stringify(infoFile)})) {
-    info = JSON.parse(fs.readFileSync(${JSON.stringify(infoFile)}, "utf8"));
-    if (!alive(info.cliPid)) break;
-  }
+while (!info || alive(info.cliPid)) { // empty while the CLI writes it
+  info = JSON.parse(fs.existsSync(${JSON.stringify(infoFile)}) && fs.readFileSync(${JSON.stringify(infoFile)}, "utf8") || "null");
   await sleep(50);
 }
 await sleep(100);
 process.emit("SIGINT", "SIGINT");
 for (let i = 0; i < 100 && !exits.length; i++) await sleep(50);
-console.log(JSON.stringify({ exits, childAlive: info ? alive(info.childPid) : false }));
+console.log(JSON.stringify({ exits, childAlive: alive(info.childPid) }));
 exit(0);
 `);
       const r = cp.spawnSync(process.execPath, [driver], { encoding: "utf8", timeout: 60000, env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp } });
+      if (fs.existsSync(infoFile)) detachedPid = JSON.parse(fs.readFileSync(infoFile, "utf8")).childPid;
       assert.strictEqual(r.status, 0, r.stderr);
-      detachedPid = JSON.parse(fs.readFileSync(infoFile, "utf8")).childPid;
       const out = JSON.parse(r.stdout.trim().split("\n").pop());
       assert.deepStrictEqual(out.exits, [128 + os.constants.signals.SIGINT]);
       assert.strictEqual(out.childAlive, true, "onSignal skips killing an already-exited child's process group/tree");
@@ -2116,7 +2121,7 @@ describe("transcript rows", () => {
     fs.writeFileSync(cliFile, `
 const fs = require("node:fs");
 if (process.argv.includes("--version")) { console.log("2.1.332 (stub)"); process.exit(0); }
-const log = ${JSON.stringify(path.join(dir, "log.json"))}, seen = [];
+const log = ${JSON.stringify(path.join(dir, "log.json"))}, seen = [], late = [];
 let buf = "";
 const send = (o) => console.log(JSON.stringify(o));
 process.stdin.on("data", (d) => {
@@ -2124,6 +2129,7 @@ process.stdin.on("data", (d) => {
   for (let i; (i = buf.indexOf("\\n")) >= 0;) {
     const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
     const q = m.request, ok = (response) => send({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
+    while (late.length) late.shift()(); // too late: the preview has gone on to the next request
     seen.push(q); fs.writeFileSync(log, JSON.stringify(seen));
     if (q.subtype !== "ui_render" || q.component === "Theme") { ok(q.subtype === "ui_render" ? { tree: { type: "engine", ref: 0 }, props: {}, hooked: true, drawn_by: [] } : {}); continue; }
     const id = q.instance_id;
@@ -2131,7 +2137,7 @@ process.stdin.on("data", (d) => {
     else if (id === "rewritten") ok({ hooked: true, rewritten: true, drawn_by: ["m"], props: { text: "new" }, tree: { type: "engine", ref: 1 } });
     else if (id === "folded") ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: "" });
     else if (id === "refused") send({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error: "no such row" } });
-    else if (id.startsWith("late")) setTimeout(() => ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Text", props: {}, children: ["late"] } }), 400);
+    else if (id.startsWith("late")) late.push(() => ok({ hooked: true, rewritten: false, drawn_by: ["m"], props: q.props, tree: { type: "Text", props: {}, children: ["late"] } }));
     else ok({ hooked: true, rewritten: false, drawn_by: [], props: q.props, tree: { type: "engine", ref: 0 } });
   }
 });
@@ -2146,7 +2152,7 @@ setInterval(() => {}, 1000);`);
       { component: "AssistantMessage", requestId: "folded", props: { text: "c" } },
       { component: "ToolUse", requestId: "late-tool", props: { tool: "Bash" } },
     ]));
-    const res = await fetchPlugin({ pluginDir: path.join(__dirname, "fixtures", "desktop-preview-shader"), command: [process.execPath, cliFile], rows, rowTimeoutMs: 200 });
+    const res = await fetchPlugin({ pluginDir: path.join(__dirname, "fixtures", "desktop-preview-shader"), command: [process.execPath, cliFile], rows, rowTimeoutMs: 3000 });
     assert.strictEqual(res.site, "transcript");
     assert.deepStrictEqual(res.live.rows.map((r) => [r.n, r.requestId, r.state]), [[0, "drawn", "drawn"], [1, "row-1", "not asked"], [2, "rewritten", "drawn"], [3, "refused", "native"], [4, "late", "withheld"], [5, "native", "native"], [6, "folded", "drawn"], [7, "late-tool", "native"]]);
     assert.strictEqual(res.rows[4].state, "native", "rows holds the answers as read, which the page settles after its wire check");

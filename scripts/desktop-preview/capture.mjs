@@ -69,8 +69,9 @@ const running = (pid) => { try { process.kill(pid, 0); return true } catch (e) {
  * group of a child spawned detached, which holds what it started unless a process left the group; without it only the
  * child is killed. A child that has exited or is no longer running is left alone, as its PID may already name another
  * process; so taskkill, which ends the child last (OBS), is stopped once the child is over. On a busy computer it can
- * take over a minute to end (OBS), so nothing waits for it; a child that is still there after 3 s, or when taskkill
- * does not start, is ended alone, and what it started may stay.
+ * take over a minute to end (OBS), so nothing waits for it, nor stays running for it: when this process ends first,
+ * Windows ends its children with it (OBS). A child that is still there after 3 s, or when taskkill does not start, is
+ * ended alone, and what it started may stay.
  */
 export function killTree(proc, group = false) {
   const isOver = () => !proc.pid || proc.exitCode !== null || proc.signalCode !== null

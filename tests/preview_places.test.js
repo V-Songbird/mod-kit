@@ -576,8 +576,8 @@ console.log(JSON.stringify({ bad: bad.length, torn: torn.length }))
   });
 });
 
-/** How many pixels of a PNG the browser saved (8 bits each, RGB or RGBA) have exactly this color, and the last row with one. */
-function countColor(file, want) {
+/** The pixels of a PNG the browser saved (8 bits each, RGB or RGBA): a Buffer for each row, with `size` bytes a pixel. */
+function pixels(file) {
   const buf = fs.readFileSync(file), packed = [];
   let width, height, size;
   for (let at = 8; at < buf.length;) {
@@ -586,8 +586,8 @@ function countColor(file, want) {
     if (type === "IDAT") packed.push(data);
     at += length + 12;
   }
-  const raw = zlib.inflateSync(Buffer.concat(packed)), row = width * size;
-  let above = Buffer.alloc(row), n = 0, last = -1;
+  const raw = zlib.inflateSync(Buffer.concat(packed)), row = width * size, rows = [];
+  let above = Buffer.alloc(row);
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (row + 1)], line = Buffer.from(raw.subarray(y * (row + 1) + 1, (y + 1) * (row + 1)));
     for (let i = 0; filter && i < row; i++) {
@@ -595,10 +595,17 @@ function countColor(file, want) {
       const [pa, pb, pc] = [Math.abs(b - c), Math.abs(a - c), Math.abs(a + b - 2 * c)];
       line[i] += filter === 1 ? a : filter === 2 ? b : filter === 3 ? (a + b) >> 1 : pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
     }
-    for (let i = 0; i < row; i += size) if (want.every((v, k) => line[i + k] === v)) [n, last] = [n + 1, y];
-    above = line;
+    rows.push(above = line);
   }
-  return { n, last, height };
+  return { size, rows };
+}
+
+/** How many pixels of a PNG have exactly this color, and the last row with one. */
+function countColor(file, want) {
+  const { size, rows } = pixels(file);
+  let n = 0, last = -1;
+  rows.forEach((row, y) => { for (let i = 0; i < row.length; i += size) if (want.every((v, k) => row[i + k] === v)) [n, last] = [n + 1, y]; });
+  return { n, last, height: rows.length };
 }
 
 describe("the real app", () => {
@@ -706,23 +713,53 @@ describe("the real app", () => {
     assert.match(still.stdout + still.stderr, /^FAILED --frames: clock draws no Shader behind the chat in this session, so there is nothing to play$/m);
   });
 
-  test("a frame of an animation shows of an Svg what the app shows, so nothing it names on a server, and asks for none of it", async (t) => {
+  test("a frame of an animation shows each Svg as the app does, which draws it as an image, and asks no server for what it names", async (t) => {
     const skip = await missing();
     if (skip) return t.skip(skip);
-    // The app draws an Svg as an image, where a picture written in its source shows and one it names on a server does not.
     let asked = 0;
     const server = http.createServer((q, r) => { asked++; r.writeHead(200, { "content-type": "image/png" }).end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64")); });
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     try {
+      const rect = (x, fill, more = "") => `<rect x="${x}" width="40" height="20" fill="${fill}" ${more}/>`;
       const image = (href, x) => `<image href="${href}" x="${x}" width="20" height="20" preserveAspectRatio="none"/>`;
       const blue = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
-      const source = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="20" viewBox="0 0 200 20"><rect width="200" height="20" fill="#ffff00"/>${image(`http://127.0.0.1:${server.address().port}/red.png`, 0)}${image(blue, 40)}</svg>`;
+      const html = (tag, more = "") => `<foreignObject width="40" height="20"><${tag} xmlns="http://www.w3.org/1999/xhtml" style="display:block;width:40px;height:20px;border:0;background:#ff8800" ${more}/></foreignObject>`;
+      const svg = (body, attrs = 'viewBox="0 0 120 20"') => `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${body}</svg>`;
+      const twoColors = 'style="fill:light-dark(#00ff00,#ff00ff)"';
+      // Each is drawn bigger than it is written, and every edge falls on a whole pixel, so nothing is smoothed.
+      const sources = {
+        "a picture on a server, and one in the source": svg(rect(0, "#ffff00") + image(`http://127.0.0.1:${server.address().port}/red.png`, 40) + image(blue, 80)),
+        "a size and no viewBox": svg(rect(0, "#ffff00"), 'width="60" height="20"'),
+        "a width in percent and no viewBox": svg(rect(0, "#ffff00"), 'width="100%" height="20"'),
+        "a size in its style": svg(rect(0, "#ffff00"), 'viewBox="0 0 120 20" style="width:60px;height:10px"'),
+        "a border and space around it": svg(rect(0, "#ffff00"), 'viewBox="0 0 120 20" style="border:4px solid #00ff00;padding:4px;box-sizing:border-box"'),
+        "a style sheet that names the root and everything": svg(`<style>:root>rect{fill:#00ff00}*{opacity:.5}</style>${rect(0, "#ffff00")}`),
+        "a tag that closes itself": svg(html("div") + rect(80, "#0000ff")),
+        "names with a prefix": '<s:svg xmlns:s="http://www.w3.org/2000/svg" viewBox="0 0 120 20"><s:rect width="40" height="20" fill="currentColor"/></s:svg>',
+        "no xmlns, so the app shows a broken image": `<svg viewBox="0 0 120 20">${rect(0, "#ffff00")}</svg>`,
+        "a page inside it": svg(html("iframe", 'srcdoc="&lt;body style=&quot;background:red&quot;&gt;"') + rect(80, "#0000ff")),
+        "colors that follow the mode": svg(`<style>@media (prefers-color-scheme:dark){.a{fill:#ff0000}}</style>${rect(0, "#ffff00", 'class="a"')}${rect(40, "currentColor")}${rect(80, "none", twoColors)}`),
+        "a color scheme of its own": svg(rect(0, "none", twoColors), 'viewBox="0 0 120 20" style="color-scheme:light dark"'),
+        "a color scheme of its own, in a style sheet": svg(`<style>:root{color-scheme:light dark}</style>${rect(0, "none", twoColors)}`),
+        "a move that a style sheet on the root makes": svg(`<style>:root>rect{animation:m 1s linear forwards}@keyframes m{to{transform:translateX(80px)}}</style>${rect(0, "#ffff00")}`),
+        "where that move is at half its time": svg(rect(40, "#ffff00")),
+      };
       const out = tmp(), tree = path.join(out, "tree.json");
-      fs.writeFileSync(tree, JSON.stringify({ type: "Box", props: {}, children: [{ type: "Svg", props: { source, alt: "two pictures" } }] }));
-      const draws = await Promise.all([["still", []], ["frame", ["--times", "0"]]].map(([name, more]) => run(["--tree", tree, "--site", "band", "--modes", "light", "--shots", path.join(out, name), ...more])));
+      fs.writeFileSync(tree, JSON.stringify({ ...box(...Object.entries(sources).map(([alt, source]) => ({ type: "Svg", props: { source, alt, width: 240, height: 40 } }))), props: { flexDirection: "column" } }));
+      const draws = await Promise.all([["still", []], ["frame", ["--times", "0,500"]]].map(([name, more]) => run(["--tree", tree, "--site", "pane", "--size", "500x700", "--shots", path.join(out, name), ...more])));
       for (const r of draws) assert.strictEqual(r.code, 0, r.stdout + r.stderr);
-      const colors = (file) => [[255, 255, 0], [255, 0, 0], [0, 0, 255]].map((c) => countColor(path.join(out, file), c).n);
-      assert.deepStrictEqual([colors("still/preview-light.png"), colors("frame/frame-0000-light.png"), asked], [[3600, 0, 400], [3600, 0, 400], 0]);
+      for (const mode of ["light", "dark"]) {
+        const [still, first, later] = ["still/preview", "frame/frame-0000", "frame/frame-0001"].map((f) => pixels(path.join(out, `${f}-${mode}.png`)));
+        const { svgs } = JSON.parse(fs.readFileSync(path.join(out, `still/preview-${mode}.json`), "utf8"));
+        const part = ({ rows, size }, { x, y, w, h }) => rows.slice(y, y + h).map((row) => row.toString("hex", x * size, (x + w) * size)).join("\n");
+        const isPlain = (hex) => new Set(hex.match(new RegExp(`.{${still.size * 2}}`, "g"))).size < 2;
+        assert.deepStrictEqual(svgs.map((s) => [s.alt, s.tag, s.w, s.h]), Object.keys(sources).map((alt) => [alt, "img", 240, 40]));
+        assert.deepStrictEqual(svgs.filter((s) => isPlain(part(still, s))).map((s) => s.alt), [], `${mode}: something is drawn`);
+        const [moving, there] = svgs.slice(-2); // the first of them moves in the still picture too, on a clock of its own
+        assert.deepStrictEqual(svgs.filter((s) => s !== moving && part(still, s) !== part(first, s)).map((s) => s.alt), [], `${mode}: the frame shows what the image shows`);
+        assert.strictEqual(part(later, moving), part(later, there), `${mode}: it moves`);
+      }
+      assert.strictEqual(asked, 0);
     } finally {
       server.closeAllConnections();
       server.close();

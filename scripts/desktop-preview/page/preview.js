@@ -7,15 +7,15 @@
 //   style       -> the ThemeStyle chunk's validator and 3:1 contrast/variable builder on the transcript region
 // Then it measures what was drawn, runs layout/contrast/wire checks, and saves the report.
 import { settleRows, unanswered } from './answers.mjs'
-import { undrawnLeaves } from './leaves.mjs'
+import { clientsIn, styleInk, undrawnClients, undrawnLeaves } from './leaves.mjs'
 
 const IS_BROWSER = typeof window !== 'undefined' && typeof document !== 'undefined'
-let resolveDone, q = null, frameNo = null, itemNo = null, input = null, user = null, root = null, mode = 'light'
+let resolveDone, q = null, frameNo = null, itemNo = null, placeNo = null, input = null, user = null, root = null, mode = 'light'
 if (IS_BROWSER) {
   window.__donePromise = new Promise((ok) => { resolveDone = ok })
   q = new URLSearchParams(location.search)
-  frameNo = q.get('frame'); itemNo = q.get('item')
-  input = await (await fetch(frameNo !== null ? `/__input.json?frame=${frameNo}` : itemNo !== null ? `/__input.json?item=${itemNo}` : '/__input.json')).json()
+  frameNo = q.get('frame'); itemNo = q.get('item'); placeNo = q.get('place')
+  input = await (await fetch(frameNo !== null ? `/__input.json?frame=${frameNo}` : itemNo !== null ? `/__input.json?item=${itemNo}` : placeNo !== null ? `/__input.json?place=${placeNo}` : '/__input.json')).json()
   user = input.settings
   root = document.documentElement
   mode = q.get('mode') ?? user?.mode ?? 'light'
@@ -31,7 +31,7 @@ if (IS_BROWSER) {
 const B = (props, ...children) => ({ type: 'Box', props, children })
 const T = (props, ...children) => ({ type: 'Text', props, children })
 const press = { press: { plugin: 'preview', handle: 1 } }
-// Without a tree (except on --site theme): a test mod with a heading, Buttons, an Input, and a card with a meter.
+// Without a tree or a mod (except on --site theme): a test mod with a heading, Buttons, an Input, and a card with a meter.
 const sample = B({ flexDirection: 'column', gap: 'sm' },
   T({ size: 'heading', weight: 'semibold' }, 'Test mod'),
   T({ dimColor: true }, 'Default, primary and plain buttons, an input and a meter card.'),
@@ -41,7 +41,7 @@ const sample = B({ flexDirection: 'column', gap: 'sm' },
 
 const report = IS_BROWSER ? {
   mode, site: input.site,
-  tree: input.site === 'theme' && !input.tree ? 'theme-specimen' : input.tree ? 'input' : 'sample',
+  tree: input.site === 'theme' && !input.tree ? 'theme-specimen' : input.tree ? 'input' : input.live ? 'none' : 'sample',
   theme: input.theme ? 'input' : user?.palette ? 'user palette' : 'none',
   steps: [], diagnostics: [],
   ...(input.live && { live: input.live }),
@@ -165,7 +165,7 @@ function wireVerdict(wireInfo, missing, refusedShows = 'the site clears on scree
         : { code: 'TREE_LIMIT_EXCEEDED', severity: 'error', message: `The tree is past the whole-tree limits read in Desktop 6.28899.6 (${counts}); no validator ran, so only the 6.28899.6 limits were counted, and whether the installed Desktop draws it is unknown` })
   }
   if (accepted === true && degraded?.length) {
-    diags.push({ code: 'WIRE_NODE_DEGRADED', severity: 'warn', message: `Desktop's wire schema degraded ${degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')} to a fragment (check its props against the element's schema: on 18.19841 an Svg or Client takes no unlisted prop and no children, and a Select at most 500 options)`, degraded })
+    diags.push({ code: 'WIRE_NODE_DEGRADED', severity: 'error', message: `Desktop does not draw ${degraded.map((d) => d.key ? `${d.type}(${d.key})` : d.type).join(', ')}: its wire schema turned each into a plain group (check its props against the element's schema: on 18.19841 an Svg or Client takes no unlisted prop and no children, and a Select at most 500 options)`, degraded })
   }
   return { wire, diags }
 }
@@ -218,7 +218,7 @@ function diagnose(sr, region, liftsHoverCards, baseDiags) {
       const a = list[i - 1], b = list[i]
       const gap = Math.round((b.x - (a.x + a.w)) * 10) / 10
       if (Math.abs(a.y - b.y) < 6 && gap >= -1 && gap < 2) {
-        add('TOUCHING_BUTTONS', 'warn', `Buttons "${a.label}" and "${b.label}" sit ${gap} px apart; Desktop adds no default Button gap — set columnGap={1} or gap="xs"`, { gap })
+        add('TOUCHING_BUTTONS', 'warn', `Buttons "${a.label}" and "${b.label}" sit ${gap} px apart; give the Box that holds them columnGap={1}`, { gap })
       }
     }
   }
@@ -332,6 +332,44 @@ function buildGroundSvg(drawing) {
   return svg
 }
 
+/**
+ * What a person reaches only by scrolling is in no picture: how much of a drawing that is, in its place's own scroller,
+ * past `end`, where the picture ends, and in a scroller the mod draws. `site` names the places whose own scroller a taller
+ * window opens. A window shorter than the app's own can also push a place past its top.
+ */
+function moreBelow(sr, region, site, end = innerHeight) {
+  const out = [], add = (message, extra) => out.push({ code: 'MORE_BELOW', severity: 'info', message, ...extra })
+  const above = Math.ceil(-region.getBoundingClientRect().top)
+  if (above > 0) out.push({ code: 'CUT_AT_TOP', severity: 'error', message: `this window is too short for this place: ${above} px of it are above the picture; --size ${innerWidth}x${innerHeight + above + 24} makes room`, above })
+  const scrolled = (el) => (/auto|scroll/.test(cs(el).overflowY) ? el.scrollHeight - el.clientHeight : 0)
+  const past = Math.ceil(Math.min(region.getBoundingClientRect().bottom, sr.host.getBoundingClientRect().bottom) - end)
+  let below = past
+  for (let el = sr.host; el && el !== region.parentElement; el = el.parentElement) below = Math.max(below, scrolled(el))
+  if (below > 1) {
+    const need = site === 'tool' ? Math.ceil(region.scrollHeight / 0.7) + 1 : innerHeight + below + 40
+    const how = below === past || ['pane', 'message', 'tool'].includes(site) ? `; --size ${innerWidth}x${Math.min(8192, need)} shows ${need > 8192 ? 'more of it' : 'it all'}` : ''
+    add(`${below} px of this drawing are below what the picture shows, where a person scrolls to them${how}`, { below })
+  }
+  const inner = Math.max(0, ...[...sr.querySelectorAll('*')].map(scrolled))
+  if (inner > 1) add(`a part of this drawing that scrolls on its own holds ${inner} px more than the picture shows`, { inner })
+  return out
+}
+
+/**
+ * Desktop holds the drawing of a pane and of the band to whole text rows of the room its frame gives, and the rest is
+ * reached by scrolling: its own code writes this height, so no stylesheet has it (CODE 19.39161, chunk c2719cf1b).
+ */
+function capRows(frameEl, scroller) {
+  const probe = document.createElement('span')
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:1ch;height:1lh;padding:0;border:0'
+  scroller.appendChild(probe)
+  const row = probe.getBoundingClientRect().height || 16
+  probe.remove()
+  const { maxHeight, paddingTop, paddingBottom } = cs(frameEl), limit = parseFloat(maxHeight)
+  const room = (Number.isFinite(limit) ? limit : frameEl.clientHeight) - (parseFloat(paddingTop) || 0) - (parseFloat(paddingBottom) || 0)
+  scroller.style.maxHeight = `${Math.max(1, Math.floor(Math.max(0, room) / row)) * row}px`
+}
+
 /** Sample native conversation rows for --site theme, using Desktop's own data-cds and data-engine-styled hooks. */
 function buildThemeSpecimen(column) {
   const wrap = document.createElement('div')
@@ -348,32 +386,17 @@ function buildThemeSpecimen(column) {
   return wrap
 }
 
-// --site transcript. Desktop 18.19841's row frames, copied as data (CODE, chunk c2719cf1b): `eS`, the frame a row
-// takes when its spec names none, and `gS`, the Code tab's frame from `ky("70vh")`, which ToolResult takes; ToolGroup
-// takes the same 70vh frame (CODE 5.11492, references/mounts-and-transcript.md section 2). ToolUse's frame was not traced.
+// Desktop's row frames, copied as data: the one a reply takes, with no limit to its height, and the one of a tool's row,
+// its result and a group of them, at most 70vh tall (CODE 19.39161, chunks c2719cf1b and c95e4d2cf).
 const ROW_FRAME = { contain: 'paint', 'min-width': '0', overflow: 'var(--engine-message-overflow, auto)', 'overflow-clip-margin': 'var(--engine-site-bleed, 0px)' }
 const CODE_TAB_FRAME = { contain: 'paint', 'max-height': '70vh', 'min-width': '0', 'overflow-y': 'auto', 'overflow-x': 'hidden', 'padding-inline': '1px', 'margin-inline': '-1px', '--engine-site-bleed': '1px' }
+const FRAME_70VH = new Set(['ToolUse', 'ToolResult', 'ToolGroup'])
 const FRAME_INK_ONLY = new Set(['ToolResult', 'ToolGroup'])
 
 /** Whether a Link's child draws text, as Desktop 18.19841's `Ks` (chunk c2719cf1b): a non-blank string, or a Text, span or b holding one. */
 function linkInk(node) {
   if (typeof node === 'string') return node.trim() !== ''
   return ['Text', 'span', 'b'].includes(node?.type) && (node.children ?? []).some(linkInk)
-}
-
-/**
- * Whether a node paints by its own props, as Desktop 18.19841's `Qs` (chunk c2719cf1b): a Box with a string fill or a
- * non-empty border style, a Text with a string fill or inverse, or another node whose `style` keeps something once
- * Desktop's sanitizer `Zs` has cut it to 4,000 characters, blanked its comments and refused it for any of its patterns.
- */
-function styleInk(node) {
-  const p = node.props ?? {}
-  if (node.type === 'Box') return typeof p.backgroundColor === 'string' || (typeof p.borderStyle === 'string' && p.borderStyle !== '')
-  if (node.type === 'Text') return typeof p.backgroundColor === 'string' || p.inverse === true
-  if (typeof p.style !== 'string') return false
-  const refused = new RegExp(['\\\\', '<', 'url\\s*\\(', 'image-set\\s*\\(', 'image\\s*\\(', 'src\\s*\\(', 'element\\s*\\(', 'expression\\s*\\(', '-moz-binding', 'behavior\\s*:', '@(?!(?:-webkit-)?(?:keyframes|media|supports|layer|container)\\b)', '--engine-blur-off'].join('|'), 'i')
-  const cut = p.style.slice(0, 4000), bare = cut.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ')
-  return !refused.test(cut) && !refused.test(bare) && bare.trim() !== ''
 }
 
 /** Whether a tree draws anything, as Desktop 18.19841's `$s` (chunk c2719cf1b), with `Qs` as styleInk and `Ks` as linkInk. */
@@ -443,9 +466,12 @@ async function loadStylesheets(sheets, doc = document) {
   return failed
 }
 
-const saveName = () =>`${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : 'preview'}-${mode}`
-let hostRef = null, regionRef = null, liftsRef = false, leavesRef = [], paneHeadRef = null
+const saveName = () => `${frameNo !== null ? `frame-${frameNo.padStart(4, '0')}` : itemNo !== null ? `tree-${itemNo.padStart(4, '0')}` : placeNo !== null ? q.get('as') : 'preview'}-${mode}`
+let hostRef = null, regionRef = null, liftsRef = false, leavesRef = [], paneHeadRef = null, treeRef = null
 const rowHosts = [], rowBoxes = []
+// Every drawing on the page, and which of their iframes have loaded: that is told once, to whoever listens by then.
+const drawings = [], loadedFrames = new Set()
+const clients = []
 const baseDiags = []
 
 if (IS_BROWSER) {
@@ -471,6 +497,11 @@ try {
   const E = (k) => Eng[`__${N[k] ?? X[k]}`]
   const S = (k) => (k === 'stillGround' && GroundMod ? GroundMod.__stillGround : Sites[`__${N[k] ?? X[k]}`])
   const handlers = { press() {}, input() {}, select() {} }
+  const attach = (host, css) => {
+    E('attach')(host, css)
+    host.shadowRoot.addEventListener('load', (e) => loadedFrames.add(e.target), true)
+    drawings.push(host)
+  }
   const frame = document.querySelector('.dframe-root'), ground = document.querySelector('.dframe-content')
   const column = document.getElementById('column')
 
@@ -514,7 +545,7 @@ try {
     holder.appendChild(host); layer.appendChild(holder)
     const allowMotion = frameNo !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches
     const site = (allowMotion && S('backdropMovingSite')) || S('backdropSite')
-    E('attach')(host, site.surfaceCss)
+    attach(host, site.surfaceCss)
     E('build')(host, site.shapeTree(theme.backdropTree), { handlers, clients: null, liftsHoverCards: false })
     if (theme.backdrop.glass) { S('glass')(frame, theme.backdrop.glass, mode); report.steps.push('glass') }
     S('backdropOn')(frame)
@@ -713,14 +744,15 @@ try {
         const ref = engineRef(tree), ink = hasInk(tree)
         const hidden = kind === 'ToolGroup' ? !ink : FRAME_INK_ONLY.has(kind) && ref !== null && !ink
         const frameEl = document.createElement('div')
-        for (const [k, v] of Object.entries(FRAME_INK_ONLY.has(kind) ? CODE_TAB_FRAME : ROW_FRAME)) frameEl.style.setProperty(k, v)
+        for (const [k, v] of Object.entries(FRAME_70VH.has(kind) ? CODE_TAB_FRAME : ROW_FRAME)) frameEl.style.setProperty(k, v)
         if (hidden) frameEl.style.display = 'none'
         frameEl.setAttribute('data-engine-row-instance', row.requestId)
         const host = document.createElement('div')
         host.setAttribute('data-plugin-drawn', kind)
         frameEl.appendChild(host)
         list.appendChild(frameEl)
-        E('attach')(host, '')
+        attach(host, '')
+        clients.push(...clientsIn(tree))
         leavesRef.push(...E('build')(host, E('defaultShaper')(tree), { handlers, clients: null, liftsHoverCards: false }))
         // The native row goes where the tree's engine node sits; with the frame hidden, it stays a native row.
         if (ref !== null && kind !== 'ToolGroup') {
@@ -741,7 +773,9 @@ try {
     }
     regionRef = list
   } else {
-    const rawTree = input.tree ?? sample
+    // The sample stands in only when nothing was named: a mod, or a frame, that draws nothing must not get a picture of
+    // something else.
+    const rawTree = input.tree ?? (input.live || input.blank ? { type: 'Box', props: {}, children: [] } : sample)
     const checked = checkWireTree(rawTree, WireMod?.__parseRender, input.wireSource === 'cli')
     const { parsedTree, ...wireInfo } = checked
     const verdict = wireVerdict(wireInfo, wireMissing)
@@ -753,8 +787,10 @@ try {
     const isBand = site === 'band', isRail = site === 'rail', isFooter = site === 'footer', isRow = site === 'message' || site === 'tool'
     liftsRef = isBand || isRail
     const compName = isBand ? 'AbovePrompt' : isFooter ? 'SessionMode' : site === 'message' ? 'AssistantMessage' : site === 'tool' ? 'ToolUse' : 'Pane'
-    const regionCls = isBand ? E('bandClass') : isRail ? 'w-full px-xs max-h-[calc(var(--engine-rail-rows,12)*1lh+var(--spacing,4px)*2)] py-1' : isFooter ? 'inline-flex items-center text-body text-secondary' : isRow ? 'w-full max-h-[70vh] overflow-y-auto' : N.paneClass
+    const regionCls = isBand ? E('bandClass') : isRail ? 'w-full px-sm py-1' : isFooter ? 'inline-flex items-center text-body text-secondary' : isRow ? 'w-full' : N.paneClass
     const region = document.createElement('div'); region.className = `min-h-0 min-w-0 text-body text-primary ${regionCls}`
+    if (isRail) region.style.maxHeight = 'calc(var(--engine-rail-rows, 12) * 1lh + var(--spacing, 4px) * 2)'
+    if (isRow) for (const [k, v] of Object.entries({ flex: 'none', ...(FRAME_70VH.has(compName) ? CODE_TAB_FRAME : ROW_FRAME) })) region.style.setProperty(k, v)
     const scroll = document.createElement('div'); scroll.setAttribute('data-engine-site', compName); scroll.setAttribute('data-engine-site-drawn', 'true'); scroll.className = E('siteClass')
     const mid = document.createElement('div'); Object.assign(mid.style, E('holderStyle'))
     const host = document.createElement('div'); host.setAttribute('data-plugin-drawn', compName); host.className = N.hostClass
@@ -772,7 +808,7 @@ try {
       const strip = document.createElement('span'); strip.setAttribute('data-engine-footer-strip', ''); strip.className = 'flex min-w-0 items-center gap-sm'
       strip.appendChild(region); bar.append(strip, label)
     } else {
-      // The host's head over a dock pane, as a plain stand-in from the owner's measurements (OBS 5.11492, light and
+      // The host's head over a dock pane, as a plain stand-in from measured screens (OBS 5.11492, light and
       // dark, native-screens.md): 44 px to a hairline, the pane's title in primary ink at 14 px, 20 px in, and a close
       // X at the right. Drawn only when the live session names the shown pane's title.
       const title = site === 'pane' && input.live?.panes?.find((p) => p.id === input.live.shownPaneId)?.title
@@ -793,9 +829,12 @@ try {
     }
     const surfaceCss = isBand ? E('bandCss') : isFooter ? (E('footerCss') ?? '') : ''
     const shaper = isBand ? E('bandShaper') : isFooter ? (E('footerShaper') ?? E('defaultShaper')) : E('defaultShaper')
-    E('attach')(host, surfaceCss)
-    leavesRef = tree ? E('build')(host, shaper(tree), { handlers, clients: null, liftsHoverCards: liftsRef }) : []
+    attach(host, surfaceCss)
+    treeRef = tree ? shaper(tree) : null
+    clients.push(...clientsIn(treeRef))
+    leavesRef = treeRef ? E('build')(host, treeRef, { handlers, clients: null, liftsHoverCards: liftsRef }) : []
     if (!tree) report.drawn = 'nothing: Desktop\'s wire validator refused the tree, so the site is empty'
+    if (!isRow && !isFooter) capRows(region, scroll)
     hostRef = host; regionRef = region
   }
 
@@ -805,16 +844,28 @@ try {
   const panel = document.getElementById('panel'), veil = getComputedStyle(panel, '::before'), frost = getComputedStyle(panel, '::after')
   report.veil = { tint: veil.backgroundColor, fade: veil.maskImage === 'none' ? 'none' : 'gradient', blur: frost.backdropFilter, blurBand: frost.maskImage === 'none' ? 'none' : 'gradient' }
 
+  // Desktop loads an interactive Svg's iframe lazily, and one far below the window never: each is asked for now and
+  // awaited, or the picture would hold an empty place where the app shows a drawing.
+  const frames = drawings.flatMap((h) => [...h.shadowRoot.querySelectorAll('iframe')])
+  const loaded = await Promise.all(frames.map((f) => new Promise((ok) => {
+    if (loadedFrames.has(f)) return ok(true)
+    f.addEventListener('load', () => ok(true), { once: true })
+    setTimeout(ok, 10000, false)
+    f.loading = 'eager'
+  })))
+  report.iframes = frames.length
+  if (loaded.includes(false)) baseDiags.push({ code: 'SVG_NOT_LOADED', severity: 'error', message: `${loaded.filter((x) => !x).length} interactive Svg did not load within 10 s, so its place in the PNG is empty` })
+
   // Event-driven layout settle: trigger font fetches by forcing layout, await fonts + shadow images, then two paint frames.
   regionRef?.getBoundingClientRect()
   await document.fonts.ready
   await Promise.all([...document.fonts].filter((f) => f.status === 'loading').map((f) => f.loaded.catch(() => {})))
-  for (const h of [hostRef, ...rowHosts.map((r) => r.host)]) if (h?.shadowRoot) {
+  for (const h of drawings) {
     await Promise.all([...h.shadowRoot.querySelectorAll('img')].map((i) => (i.complete ? null : new Promise((ok) => { i.onload = i.onerror = ok }))))
   }
   await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
   for (const [entry, el] of rowBoxes) entry.box = el ? box(el) : null
-  for (const { n, host, frameEl } of rowHosts) if (frameEl) baseDiags.push(...diagnose(host.shadowRoot, frameEl, false, []).map((d) => ({ ...d, message: `row ${n}: ${d.message}` })))
+  for (const { n, host, frameEl } of rowHosts) if (frameEl) baseDiags.push(...diagnose(host.shadowRoot, frameEl, false, moreBelow(host.shadowRoot, frameEl, 'tool', Infinity)).map((d) => ({ ...d, message: `row ${n}: ${d.message}` })))
 
   if (regionRef && !hostRef) {
     // Specimen contrast & link-under-glass check for --site theme.
@@ -833,8 +884,8 @@ try {
 
   Object.assign(report, measure(hostRef?.shadowRoot))
   report.region = regionRef ? { ...box(regionRef), bg: cs(regionRef).backgroundColor, radius: cs(regionRef).borderRadius } : null
-  const undrawn = undrawnLeaves(leavesRef)
-  if (undrawn) baseDiags.push(undrawn)
+  baseDiags.push(...[undrawnLeaves(leavesRef), undrawnClients(clients)].filter(Boolean))
+  if (hostRef?.shadowRoot) baseDiags.push(...moreBelow(hostRef.shadowRoot, regionRef, input.site))
   report.diagnostics = diagnose(hostRef?.shadowRoot, regionRef, liftsRef, baseDiags)
 
   if (frameNo !== null) {
@@ -865,18 +916,31 @@ try {
   report.failed = String(e?.stack ?? e).slice(0, 800)
 }
 
+/** The keys of a drawing's keyed Boxes, in the order the engine builds and numbers them: each parent before its children. */
+function hoverBoxKeys(node, out = []) {
+  if (node?.type === 'Box' && typeof node.props?.key === 'string' && node.props.key !== '') out.push(node.props.key)
+  for (const c of Array.isArray(node?.children) ? node.children : []) hoverBoxKeys(c, out)
+  return out
+}
+
 // Hooks for capture.mjs: locate a hover target, re-measure after pointer hover, and compute a tight site crop clip.
 window.__hoverTarget = (query) => {
   const sr = hostRef?.shadowRoot
-  if (!sr) return { found: false }
+  if (!sr) return { found: false, has: [] }
+  // The engine marks a keyed Box by its place in the drawing (b0, b1, ...), so a Box's own key is looked up there.
+  const boxes = hoverBoxKeys(treeRef)
   const candidates = [
     sr.querySelector(`[data-press-key=${CSS.escape(query)}]`),
-    sr.querySelector(`[data-hover-box=${CSS.escape(query)}]`),
+    boxes.includes(query) ? sr.querySelector(`[data-hover-box="b${boxes.indexOf(query)}"]`) : null,
     ...[...sr.querySelectorAll('[data-hover-anchor], [data-hover-box], button, [data-engine-select], a')].filter((el) => el.textContent.trim() === query || el.textContent.trim().includes(query)),
   ].filter(Boolean)
   let el = candidates[0] ?? null
   if (!el) { try { el = sr.querySelector(query) } catch {} }
-  if (!el) return { found: false }
+  if (!el) {
+    const cards = boxes.filter((_, i) => sr.querySelector(`[data-hover-box="b${i}"] > [data-hover-card-box], [data-hover-card="b${i}"]`))
+    const buttons = [...sr.querySelectorAll('button')].map((b) => b.getAttribute('data-press-key') ?? b.textContent.trim())
+    return { found: false, has: [...new Set([...cards, ...buttons])].slice(0, 12) }
+  }
   const b = el.getBoundingClientRect()
   if (el.focus) el.focus({ preventScroll: true })
   return { found: true, x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), tag: el.tagName.toLowerCase(), text: el.textContent.trim().slice(0, 40) }
@@ -891,10 +955,29 @@ window.__remeasure = async () => {
   return { hoverCards: report.hoverCards, buttons: report.buttons }
 }
 
+// Whether an element leaves ink of its own: its text, a picture or a control, or a painted box.
+const paints = (el) => {
+  if (el.matches('svg, img, canvas, iframe, input, textarea, select, button, hr') || [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) return true
+  const s = cs(el)
+  return rgbaOf(s.backgroundColor)[3] > 0 || ['Top', 'Right', 'Bottom', 'Left'].some((k) => parseFloat(s[`border${k}Width`]) > 0 && rgbaOf(s[`border${k}Color`])[3] > 0)
+}
+
+/** How many iframes of the drawings are in sight now: the browser paints no other. */
+window.__framesInSight = () => new Promise((ok) => {
+  const frames = drawings.flatMap((h) => [...h.shadowRoot.querySelectorAll('iframe')])
+  if (!frames.length) return ok(0)
+  const seen = new IntersectionObserver((all) => { seen.disconnect(); ok(all.filter((x) => x.isIntersecting && x.intersectionRatio > 0).length) })
+  for (const f of frames) seen.observe(f)
+})
+
 window.__cropClip = (pad = 24) => {
   const base = (input.site === 'footer' ? document.getElementById('footer-bar') : input.site === 'rail' ? document.getElementById('rail') : regionRef)
   if (!base) return null
-  const boxes = [base.getBoundingClientRect(), ...(paneHeadRef ? [paneHeadRef.getBoundingClientRect()] : [])]
+  const whole = base.getBoundingClientRect()
+  // A pane is as tall as the window: its picture ends at the last thing drawn in it, not at the empty rest.
+  const inked = input.site === 'pane' && hostRef?.shadowRoot ? [...hostRef.shadowRoot.querySelectorAll('*')].filter((el) => paints(el)).map((el) => el.getBoundingClientRect().bottom) : []
+  const end = inked.length ? Math.min(whole.bottom, Math.max(...inked)) : whole.bottom
+  const boxes = [{ left: whole.left, top: whole.top, right: whole.right, bottom: end }, ...(paneHeadRef ? [paneHeadRef.getBoundingClientRect()] : [])]
   for (const p of document.querySelectorAll('[popover]')) if (p.matches(':popover-open')) boxes.push(p.getBoundingClientRect())
   if (hostRef?.shadowRoot) for (const c of hostRef.shadowRoot.querySelectorAll('[data-hover-box] > [data-hover-card-box]')) if (cs(c).display !== 'none') boxes.push(c.getBoundingClientRect())
   const left = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.left)) - pad))

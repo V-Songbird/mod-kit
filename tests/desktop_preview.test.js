@@ -468,13 +468,13 @@ process.stdin.on("data", (d) => {
     if (q.subtype === "ui_panes") ok({ panes: [] });
     else if (q.subtype === "ui_render" && q.component === "BesidePrompt" && q.instance_id === "site:beside-prompt") {
       const cell = { type: "Box", children: [{ type: "Box", part: { plugin: "m" }, children: [{ type: "Client", props: { key: "chip", module: "hooks/chip.ts", props: {} }, client: { plugin: "m" } }] }] };
-      ok({ hooked: true, rewritten: pass, drawn_by: ["m"], props: q.props, tree: pass ? { type: "engine", ref: 1 } : cell, client_modules: { m: "abc" } });
+      ok({ hooked: true, rewritten: pass, drawn_by: ["preview-shader-fixture"], props: q.props, tree: pass ? { type: "engine", ref: 1 } : cell, client_modules: { m: "abc" } });
     } else ok({ hooked: false, rewritten: false, drawn_by: [], props: {}, tree: { type: "engine", ref: 0 } });
   }
 });
 setInterval(() => {}, 1000);`);
     const cell = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile], settleMs: 0 });
-    assert.deepStrictEqual([cell.site, cell.live.hooked, cell.live.drawnBy], ["beside", true, ["m"]]);
+    assert.deepStrictEqual([cell.site, cell.live.hooked, cell.live.drawnBy], ["beside", true, ["preview-shader-fixture"]]);
     assert.match(besideNote(cell.tree), /^not drawn: BesidePrompt \(site:beside-prompt\).*Client module hooks\/chip\.ts runs in Desktop's own client runner/);
     assert.doesNotMatch(besideNote({ type: "Text", children: ["ok"] }), /Client/);
     const passed = await fetchPlugin({ pluginDir: fixture, command: [process.execPath, cliFile, "pass"], settleMs: 0 });
@@ -489,23 +489,85 @@ describe("preview cache and server", () => {
     cp.execFileSync("git", ["init", "-q", repo]);
     assert.throws(() => assertOutsideGit(path.join(repo, "cache", "6.0")), /inside the Git work tree/);
     assert.doesNotThrow(() => assertOutsideGit(path.join(tmp(), "cache")));
+    // The answer does not depend on Git: a computer without it, or a linked work tree, whose .git is a file.
+    const linked = tmp();
+    fs.writeFileSync(path.join(linked, ".git"), "gitdir: elsewhere\n");
+    const script = `import { assertOutsideGit } from ${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)}; for (const d of ${JSON.stringify([repo, linked])}) try { assertOutsideGit(d + "/cache"); console.log("taken") } catch { console.log("refused") }`;
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "path"));
+    assert.strictEqual(cp.spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env }).stdout.trim(), "refused\nrefused");
   });
 
-  test("reuses the located bundle index on warm runs and re-locates when the hash changes", async () => {
+  test("every script starts on a Node that does not guess which .js files are modules, as 22.4 to 22.6", { skip: !process.allowedNodeEnvironmentFlags.has("--experimental-detect-module") && "this Node has no such flag" }, () => {
+    const scripts = path.join(DIR, "..");
+    const files = fs.readdirSync(scripts, { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => f.endsWith(".mjs") && !f.includes("/hooks/"));
+    assert.ok(files.includes("desktop-preview/preview.mjs") && files.includes("mod-check.mjs"), files.join(" "));
+    const script = `for (const f of ${JSON.stringify(files.map((f) => pathToFileURL(path.join(scripts, f)).href))}) try { await import(f) } catch (e) { console.log(f, e.message) }`;
+    const r = cp.spawnSync(process.execPath, ["--no-experimental-detect-module", "--input-type=module", "-e", script], { encoding: "utf8" });
+    assert.deepStrictEqual([r.status, r.stdout.trim()], [0, ""], r.stderr);
+  });
+
+  test("a cache on a drive this computer lacks is refused, not looked for without end", { skip: process.platform !== "win32" && "only Windows has roots that do not exist" }, () => {
+    const drive = [..."ZYXWVUTSRQPONMLKJIHGFED"].find((d) => !fs.existsSync(`${d}:\\`));
+    const script = `import { assertOutsideGit } from ${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)}; assertOutsideGit(${JSON.stringify(`${drive}:\\some\\cache`)})`;
+    const r = cp.spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20000 });
+    assert.notStrictEqual(r.error?.code, "ETIMEDOUT", "it never ended");
+    assert.match(r.stderr, new RegExp(`${drive}:\\\\ does not exist; pick a --cache folder on a drive this computer has`));
+  });
+
+  test("a cache named from the current folder is served like any other", () => {
+    const bundle = fakeBundle(), cwd = tmp(), asar = path.join(tmp(), "app.asar");
+    fs.writeFileSync(asar, "one");
+    const script = `import fs from "node:fs"; import { prepareBundle } from ${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)}
+      const r = prepareBundle({ asar: ${JSON.stringify(asar)}, version: "1.0", cache: "cache", extract: (_, out) => fs.cpSync(${JSON.stringify(bundle)}, out, { recursive: true }) }); console.log(JSON.stringify([r.cache, r.bundle]))`;
+    const r = cp.spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", cwd });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.deepStrictEqual(JSON.parse(r.stdout).map((f) => [path.isAbsolute(f), fs.existsSync(f)]), [[true, true], [true, true]]);
+  });
+
+  test("reuses the app's copy and its index on warm runs, and makes each again when its source changes", async () => {
     const { prepareBundle } = await load("preview.mjs");
-    const cache = path.join(tmp(), "warm-cache");
-    const bundle = fakeBundle();
-    fs.mkdirSync(cache, { recursive: true });
-    fs.cpSync(bundle, path.join(cache, "bundle"), { recursive: true });
-    const first = prepareBundle({ asar: "unused", version: "1.0", cache });
+    const cache = path.join(tmp(), "warm-cache"), asar = path.join(tmp(), "app.asar"), bundle = fakeBundle();
+    fs.writeFileSync(asar, "one");
+    let copies = 0;
+    const prepare = () => prepareBundle({ asar, version: "1.0", cache, extract: (_, out) => { copies++; fs.cpSync(bundle, out, { recursive: true }); } });
     const engPath = path.join(cache, "bundle", "assets", "v1", "__preview-engine.js");
-    fs.appendFileSync(engPath, "// warm-marker\n");
-    prepareBundle({ asar: "unused", version: "1.0", cache });
-    assert.match(fs.readFileSync(engPath, "utf8"), /warm-marker/, "warm cache skips rewriting the chunks");
-    const namesPath = path.join(cache, "bundle", "__preview-names.json");
-    fs.writeFileSync(namesPath, JSON.stringify({ ...first.found, locatorHash: "stale" }));
-    prepareBundle({ asar: "unused", version: "1.0", cache });
-    assert.doesNotMatch(fs.readFileSync(engPath, "utf8"), /warm-marker/, "a changed locator hash re-runs locate");
+    const mark = () => fs.appendFileSync(engPath, "// warm-marker\n"), isMarked = () => /warm-marker/.test(fs.readFileSync(engPath, "utf8"));
+    const first = prepare();
+    mark();
+    prepare();
+    assert.deepStrictEqual([copies, isMarked()], [1, true], "a warm run copies and locates nothing");
+    fs.writeFileSync(path.join(cache, "bundle", "__preview-names.json"), JSON.stringify({ ...first.found, locatorHash: "stale" }));
+    prepare();
+    assert.deepStrictEqual([copies, isMarked()], [1, false], "a changed locator hash re-runs locate");
+    // An update keeps the archive's path, and --cache its folder: another size or other content is another app, whatever
+    // its date, and a new date alone is not.
+    fs.utimesSync(asar, 1e9, 1e9);
+    prepare();
+    assert.strictEqual(copies, 1, "the same archive is not copied again");
+    for (const [n, change] of [() => fs.writeFileSync(asar, "two!"), () => { const { atime, mtime } = fs.statSync(asar); fs.writeFileSync(asar, "six!"); fs.utimesSync(asar, atime, mtime); }].entries()) {
+      mark();
+      change();
+      prepare();
+      assert.deepStrictEqual([copies, isMarked()], [2 + n, false], "the app's new files are drawn, not the old copy");
+    }
+    prepare();
+    assert.strictEqual(copies, 3, "and the new copy is reused");
+  });
+
+  test("leaves a bundle folder that is not its own copy as it was", async () => {
+    const { prepareBundle } = await load("preview.mjs");
+    const cache = tmp(), asar = path.join(tmp(), "app.asar"), own = path.join(cache, "bundle", "index.html");
+    fs.writeFileSync(asar, "one");
+    fs.mkdirSync(path.dirname(own));
+    fs.writeFileSync(own, "mine");
+    assert.throws(() => prepareBundle({ asar, version: "1.0", cache, extract: () => assert.fail("nothing is copied") }), /is not a copy this preview made, so it stays as it is; pick another --cache folder/);
+    assert.strictEqual(fs.readFileSync(own, "utf8"), "mine");
+    // A folder built like the app's says nothing of who made it.
+    const alike = tmp(), note = path.join(alike, "bundle", "notes.txt");
+    fs.mkdirSync(path.join(alike, "bundle", "assets", "v1"), { recursive: true });
+    fs.writeFileSync(note, "mine");
+    assert.throws(() => prepareBundle({ asar, version: "1.0", cache: alike, extract: () => assert.fail("nothing is copied") }), /is not a copy this preview made/);
+    assert.strictEqual(fs.readFileSync(note, "utf8"), "mine");
   });
 
   test("accepts all eight site names and parses ordered interactive flags", async () => {
@@ -558,10 +620,24 @@ describe("leaves", () => {
     assert.strictEqual(undrawnLeaves([leaf("Markdown", true)]), null);
     assert.strictEqual(undrawnLeaves([]), null);
   });
+
+  test("names every Client module of a tree, however deep, and stays quiet without one", async () => {
+    const { clientsIn, undrawnClients } = await load("page/leaves.mjs");
+    const client = (key) => ({ type: "Client", props: { key, module: "hooks/board.tsx" } });
+    const d = undrawnClients(clientsIn({ type: "Box", children: ["text", client("a"), { type: "Box", children: [client("b")] }] }));
+    assert.strictEqual(d.code, "CLIENT_NOT_DRAWN");
+    assert.deepStrictEqual(d.clients.map((c) => c.key), ["a", "b"]);
+    assert.match(d.message, /^Not drawn: Client\(a\) from hooks\/board\.tsx, Client\(b\) from hooks\/board\.tsx\./);
+    assert.strictEqual(undrawnClients(clientsIn({ type: "Box", children: ["Client"] })), null);
+    assert.strictEqual(undrawnClients(clientsIn(null)), null);
+  });
 });
 
 const pageSource = fs.readFileSync(path.join(DIR, "page", "preview.js"), "utf8");
 const pageBlock = (re) => { const m = pageSource.match(re); assert.ok(m, `page/preview.js holds no block matching ${re}`); return m[0]; };
+// What a tree paints is told in page/leaves.mjs, which Node reads too, and in the page itself.
+const leavesSource = fs.readFileSync(path.join(DIR, "page", "leaves.mjs"), "utf8");
+const inkBlock = (re) => { const m = `${pageSource}\n${leavesSource}`.match(re); assert.ok(m, `no block matches ${re}`); return m[0].replace(/^export /, ""); };
 
 describe("hover-card diagnostics", () => {
   // The page's diagnose(), run without a browser on stand-in children of a keyed Box in a dock pane. The fixture
@@ -636,9 +712,37 @@ describe("hover-card diagnostics", () => {
     const left = { meterTrack: 0, cardAtRest: 200, cardHovered: 500 };
     const win = {};
     const shadowRoot = { querySelectorAll: (s) => sr.querySelectorAll(s).map((n) => ({ computed: n.computed, getBoundingClientRect: () => ({ left: left[n.name], top: 0, right: left[n.name] + 10, bottom: 10 }) })) };
-    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", "paneHeadRef", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
-      win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 0, right: 110, bottom: 10 }) }, { shadowRoot }, (el) => el.computed, 1000, 1000, null);
+    new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", "paneHeadRef", "paints", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
+      win, { site: "pane" }, { querySelectorAll: () => [] }, { getBoundingClientRect: () => ({ left: 100, top: 0, right: 110, bottom: 10 }) }, { shadowRoot }, (el) => el.computed, 1000, 1000, null, () => false);
     assert.deepStrictEqual(win.__cropClip(), { x: 76, y: 0, width: 458, height: 34 });
+  });
+
+  test("a dock pane's picture ends at the last thing drawn in it, and other sites keep their whole box", () => {
+    const at = (bottom, painted) => ({ painted, getBoundingClientRect: () => ({ left: 100, top: 0, right: 400, bottom }) });
+    const height = (site, els) => {
+      const win = {}, bar = at(900);
+      new Function("window", "input", "document", "regionRef", "hostRef", "cs", "innerWidth", "innerHeight", "paneHeadRef", "paints", pageBlock(/^window\.__cropClip = [\s\S]*?\n\}\n/m))(
+        win, { site }, { querySelectorAll: () => [], getElementById: () => bar }, at(900), { shadowRoot: { querySelectorAll: (s) => (s === "*" ? els : []) } }, () => ({}), 1000, 1000, null, (el) => el.painted);
+      return win.__cropClip(24).height;
+    };
+    assert.strictEqual(height("pane", [at(900, false), at(60, true), at(210, true)]), 234);
+    assert.strictEqual(height("pane", [at(900, true)]), 924, "a painted box as tall as the pane keeps all of it");
+    assert.strictEqual(height("pane", [at(5000, true)]), 924, "what is scrolled out of the pane does not lengthen it");
+    assert.strictEqual(height("pane", []), 924);
+    for (const site of ["band", "footer", "rail"]) assert.strictEqual(height(site, [at(60, true)]), 924, site);
+  });
+
+  test("an element paints with its own text, a control, a fill or a border, not with what is inside it", () => {
+    const paints = new Function("cs", "rgbaOf", `${pageBlock(/^const paints = [\s\S]*?\n\}\n/m)}\nreturn paints`)((el) => el.computed, (c) => [0, 0, 0, c === "none" ? 0 : 1]);
+    const none = { backgroundColor: "none", borderTopWidth: "0px", borderTopColor: "red" };
+    const el = (extra = {}, computed = {}) => ({ matches: () => false, childNodes: [], computed: { ...none, ...computed }, ...extra });
+    assert.strictEqual(paints(el()), false);
+    assert.strictEqual(paints(el({ childNodes: [{ nodeType: 1, data: undefined }, { nodeType: 3, data: "  " }] })), false);
+    assert.strictEqual(paints(el({ childNodes: [{ nodeType: 3, data: "hi" }] })), true);
+    assert.strictEqual(paints(el({ matches: () => true })), true);
+    assert.strictEqual(paints(el({}, { backgroundColor: "red" })), true);
+    assert.strictEqual(paints(el({}, { borderTopWidth: "1px" })), true);
+    assert.strictEqual(paints(el({}, { borderTopWidth: "1px", borderTopColor: "none" })), false);
   });
 
   test("the crop clip takes in the stand-in head over a dock pane", () => {
@@ -703,7 +807,7 @@ describe("wire verdict", () => {
   test("an oversized tree the validator accepts also reports the node it degraded", () => {
     const tree = { type: "Box", props: {}, children: [...wide.children, { type: "Svg", props: { key: "s", source: "<svg/>", alt: "" } }] };
     const { diags } = verdict(tree, degradesBareSvg);
-    assert.deepStrictEqual(diags.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "warn"], ["WIRE_NODE_DEGRADED", "warn"]]);
+    assert.deepStrictEqual(diags.map((d) => [d.code, d.severity]), [["TREE_LIMIT_EXCEEDED", "warn"], ["WIRE_NODE_DEGRADED", "error"]]);
     assert.deepStrictEqual(diags[1].degraded, [{ type: "Svg", key: "s" }]);
   });
 
@@ -786,6 +890,22 @@ describe("timeline", () => {
     const { resolveTimeline } = await load("preview.mjs");
     assert.throws(() => resolveTimeline({ frames: [] }), /non-empty/);
     assert.throws(() => resolveTimeline({ frames: [{ t: 10 }, { t: 5 }] }), /frame 1/);
+  });
+
+  test("refuses a frame whose tree is no tree, and takes null for a mod that draws nothing then", async () => {
+    const { resolveTimeline } = await load("preview.mjs");
+    for (const bad of [{ typo: "Text" }, {}, { tree: { typo: "Text" } }]) assert.throws(() => resolveTimeline({ frames: [{ t: 0, tree: tree(1) }, { t: 200, tree: bad }] }), /frame 1: tree holds no tree; it takes a node such as/, JSON.stringify(bad));
+    assert.deepStrictEqual(resolveTimeline({ frames: [{ t: 0, tree: tree(1) }, { t: 200, tree: null }] }).map((x) => x.tree?.children[0] ?? null), ["1", null]);
+  });
+
+  test("a video is made without touching a text file beside it", { skip: cp.spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg is not on PATH" }, async () => {
+    const { makeVideo } = await load("preview.mjs");
+    const dir = tmp(), frame = path.join(dir, "frame.png"), out = path.join(dir, "video-light.mp4"), own = `${out}.txt`;
+    cp.execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=red:size=16x16", "-frames:v", "1", frame]);
+    fs.writeFileSync(own, "mine");
+    assert.strictEqual(makeVideo([frame, frame], [0, 200], out), out);
+    assert.ok(fs.statSync(out).size > 0);
+    assert.deepStrictEqual([fs.readFileSync(own, "utf8"), fs.readdirSync(dir).sort()], ["mine", ["frame.png", "video-light.mp4", "video-light.mp4.txt"]]);
   });
 
   test("--times draws the given tree at each time with no redraw", async () => {
@@ -1167,12 +1287,17 @@ test('redraws with the same props', async ($) => {
 
   test("clears only the trees, reports and sheet an earlier --test run left", async () => {
     const { clearTestShots } = await load("preview.mjs");
-    const dir = tmp();
-    const stale = ["tree-0000-light.png", "tree-0000-light.json", "tree-0012-dark.png", "contact-sheet.html", "contact-sheet.png", "contact-sheet-2.png", "trees.json"];
-    const kept = ["preview-light.png", "frame-0000-light.png", "notes.txt", "tree.json"];
-    for (const f of [...stale, ...kept]) fs.writeFileSync(path.join(dir, f), "x");
+    const dir = tmp(), foreign = tmp();
+    const saved = JSON.stringify({ mode: "light", site: "band", steps: [], diagnostics: [] });
+    const stale = ["tree-0000-light.png", "tree-0000-light.json", "tree-0012-dark.png", "tree-0012-dark.json", "tree-0000-pair.png", "contact-sheet.html", "contact-sheet.png", "contact-sheet-2.png", "trees.json"];
+    const kept = ["preview-light.png", "frame-0000-light.png", "notes.txt", "tree.json", "tree-0099-light.png"];
+    for (const f of [...stale, ...kept]) fs.writeFileSync(path.join(dir, f), f.endsWith("t.json") || f.endsWith("k.json") ? saved : "x");
     clearTestShots(dir);
     assert.deepStrictEqual(fs.readdirSync(dir).sort(), kept.sort());
+    // A person's own file by one of those names, in a folder this preview never wrote to.
+    for (const f of ["trees.json", "contact-sheet.html", "tree-0000-light.json"]) fs.writeFileSync(path.join(foreign, f), "[]");
+    clearTestShots(foreign);
+    assert.strictEqual(fs.readdirSync(foreign).length, 3);
     clearTestShots(path.join(dir, "none"));
   });
 
@@ -1194,7 +1319,7 @@ const fs = require("node:fs"), path = require("node:path");
 if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
 const dir = process.argv[4];
 const files = fs.readdirSync(dir, { recursive: true }).filter((f) => /\\.test\\.tsx?$/.test(f)).map((f) => f.split(path.sep).join("/"));
-fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: fs.realpathSync(process.cwd()), copyParent: fs.realpathSync(path.dirname(dir)), files, source: fs.readFileSync(path.join(dir, "hooks", "view.test.tsx"), "utf8") }));
+fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: fs.realpathSync(process.cwd()), copyParent: fs.realpathSync(path.dirname(dir)), files, source: fs.readFileSync(path.join(dir, files[0]), "utf8") }));
 console.log("hooks/view.test.tsx:\\n(fail) x");
 console.error(${JSON.stringify(mark({ test: "x", component: "AbovePrompt", surface: "desktop", tree: box("1") }))});
 console.error("noise");
@@ -1218,10 +1343,36 @@ process.exit(1);
     assert.strictEqual(fs.existsSync(seen.argv[2]), false, "the copy is removed afterwards");
     assert.strictEqual(fs.readFileSync(path.join(mod, "hooks", "view.test.tsx"), "utf8"), original, "the mod's own test is untouched");
     assert.ok(fs.existsSync(path.join(mod, "hooks", "other.test.ts")) && fs.existsSync(path.join(mod, "hooks", "lib", "deep.test.tsx")), "only the copy loses its other tests");
+    // A folder that is a link leads out of the mod: its tests stay whole, the one that runs and the ones the copy drops.
+    const shared = path.join(root, "shared");
+    fs.mkdirSync(shared);
+    for (const f of ["view.test.tsx", "other.test.ts"]) fs.writeFileSync(path.join(shared, f), original);
+    fs.symlinkSync(shared, path.join(mod, "hooks", "linked"), "junction");
+    fs.symlinkSync(mod, path.join(mod, "hooks", "loop"), "junction");
+    const l = await runTestTrees({ testFile: path.join(mod, "hooks", "linked", "view.test.tsx"), command: [process.execPath, cli] });
+    assert.strictEqual(l.exit, 1);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(log, "utf8")).files, ["hooks/linked/view.test.tsx"]);
+    assert.deepStrictEqual(fs.readdirSync(shared).map((f) => [f, fs.readFileSync(path.join(shared, f), "utf8") === original]).sort(), [["other.test.ts", true], ["view.test.tsx", true]]);
     const loose = path.join(tmp(), "loose.test.ts");
     fs.writeFileSync(loose, original);
     await assert.rejects(async () => runTestTrees({ testFile: loose, command: [process.execPath, cli] }), /inside a mod folder/);
     await assert.rejects(async () => runTestTrees({ testFile: path.join(mod, ".claude-plugin", "plugin.json"), command: [process.execPath, cli] }), /takes a \*\.test\.ts or \*\.test\.tsx file/);
+  });
+
+  test("the copy of a mod ends, whatever folder a link of it points back at", async () => {
+    // No link here goes to the drive's root: a broken rule would copy the whole drive. The rule itself is asked instead.
+    const { liesIn } = await load("preview.mjs");
+    const at = (...p) => path.join(path.parse(__dirname).root, ...p);
+    assert.deepStrictEqual([[at("a", "mod"), at()], [at("a", "mod"), at("a")], [at("a"), at("a")], [at("a", "..b"), at("a")]].map((p) => liesIn(...p)), [true, true, true, true]);
+    assert.deepStrictEqual([[at("a"), at("a", "mod")], [at("a", "mod-2"), at("a", "mod")], [at(), at("a")]].map((p) => liesIn(...p)), [false, false, false]);
+    const root = tmp(), mod = path.join(root, "mod"), copy = path.join(root, "copy"), shared = path.join(root, "shared");
+    for (const d of [path.join(mod, "assets"), path.join(mod, "a"), path.join(mod, "b"), shared]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, "x.txt"), ""); }
+    for (const [to, from] of [[path.join(mod, "assets"), "assets/again"], [path.join(mod, "b"), "a/to-b"], [path.join(mod, "a"), "b/to-a"], [root, "up"], [shared, "shared"], [shared, "a/shared"]]) fs.symlinkSync(to, path.join(mod, from), "junction");
+    const script = `import { copyMod } from ${JSON.stringify(pathToFileURL(path.join(DIR, "preview.mjs")).href)}; copyMod(${JSON.stringify(mod)}, ${JSON.stringify(copy)})`;
+    const r = cp.spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60000 });
+    assert.strictEqual(r.status, 0, r.stderr || "it never ended");
+    const files = fs.readdirSync(copy, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.relative(copy, path.join(e.parentPath, e.name)).split(path.sep).join("/")).sort();
+    assert.deepStrictEqual(files, ["a/shared/x.txt", "a/to-b/x.txt", "a/x.txt", "assets/x.txt", "b/to-a/shared/x.txt", "b/to-a/x.txt", "b/x.txt", "shared/x.txt"]);
   });
 
   test("stops a test run past its time limit with every process it started on Windows", { skip: process.platform !== "win32" && "the process-tree kill is the Windows path" }, async () => {
@@ -1402,14 +1553,13 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
     const { startServer } = await load("preview.mjs");
     const saveDir = tmp();
     fs.writeFileSync(path.join(saveDir, "contact-sheet.html"), "SHEET");
-    fs.writeFileSync(path.join(saveDir, "preview.html"), "PAIR");
     fs.writeFileSync(path.join(saveDir, "tree-0000-light.png"), "PNG");
     fs.writeFileSync(path.join(saveDir, "trees.json"), "{}");
     fs.mkdirSync(path.join(saveDir, "sub"));
     fs.writeFileSync(path.join(saveDir, "sub", "a.png"), "PNG");
     const rows = [{ n: 0, component: "AssistantMessage", requestId: "r1", props: { text: "a" }, state: "drawn", tree: box("r") }];
     const items = [{ n: 0, site: "band", tree: box("0") }, { n: 1, site: "rail", tree: box("1") }, { n: 2, step: 0, site: "transcript", tree: null, rows }, { n: 3, step: 1, site: "theme", tree: null, theme: null }, { n: 4, step: 1, site: "band", tree: box("4"), theme: { colors: { dark: {} } } }];
-    const server = await startServer({ bundle: tmp(), input: { site: "band", tree: null, theme: { colors: { light: {} } }, items }, saveDir });
+    const server = await startServer({ bundle: tmp(), input: { site: "band", tree: null, theme: { colors: { light: {} } }, items }, saveDir, pages: new Map([["tree-0000-pair.html", "PAIR"]]) });
     const { port } = server.address();
     try {
       const one = JSON.parse((await get(port, "/__input.json?item=1")).body);
@@ -1422,22 +1572,13 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
       const plain = JSON.parse((await get(port, "/__input.json")).body);
       assert.deepStrictEqual([plain.site, plain.tree, plain.items], ["band", null, undefined]);
       assert.strictEqual((await get(port, "/__out/contact-sheet.html")).body, "SHEET");
-      assert.strictEqual((await get(port, "/__out/preview.html")).body, "PAIR");
+      assert.strictEqual((await get(port, "/__out/tree-0000-pair.html")).body, "PAIR");
       assert.strictEqual((await get(port, "/__out/tree-0000-light.png")).body, "PNG");
       for (const p of ["/__out/trees.json", "/__out/sub/a.png", "/__out/sub%2fa.png", "/__out/..%2ftrees.json", "/__out/none.png"]) assert.strictEqual((await get(port, p)).status, 404, p);
       assert.strictEqual((await get(port, "/__out/contact-sheet.html", "attacker.example")).status, 403);
     } finally {
       server.close();
     }
-  });
-
-  test("a mod that only sets a theme is reported as a theme, not as a site drawn by none", async () => {
-    const { themeOnly } = await load("preview.mjs");
-    const live = (site, hooked, theme) => ({ site, theme, live: { hooked } });
-    assert.strictEqual(themeOnly(live("theme", false, { colors: {}, backdrop: {} })), true);
-    assert.strictEqual(themeOnly(live("theme", false, null)), false, "no theme set: the old line, drawn by none, is the truth");
-    assert.strictEqual(themeOnly(live("theme", true, { colors: {} })), false, "a theme mod that also hooks a site keeps the hooked line");
-    assert.strictEqual(themeOnly(live("band", false, { colors: {} })), false);
   });
 
   test("each mode prints its diagnostics, or none, so a clean run says so", async () => {
@@ -1508,6 +1649,19 @@ require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: c
     assert.deepStrictEqual(slices(0), [{ y: 0, height: 0 }]);
   });
 
+  test("a browser that never says it exited holds the result back about 5 s, then lets this process end", async () => {
+    const { stopBrowser } = await load("capture.mjs");
+    const victim = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const gone = new Promise((ok) => victim.once("exit", ok));
+    let released = 0;
+    const from = Date.now();
+    await stopBrowser({ pid: victim.pid, exitCode: null, signalCode: null, once() {}, unref() { released++; }, kill(s) { victim.kill(s); } }, tmp());
+    const took = Date.now() - from;
+    assert.ok(took >= 4000 && took < 9000, `${took} ms`);
+    assert.strictEqual(released, 1);
+    await gone;
+  });
+
   test("stopping the browser deletes its profile once a process that outlived it lets go of the folder", async () => {
     const { stopBrowser } = await load("capture.mjs");
     const profile = tmp();
@@ -1567,26 +1721,25 @@ console.log(JSON.stringify({ pid: process.pid, a, b, parentA: path.dirname(a), p
     const { removeDir } = await load("capture.mjs");
     const fixture = path.join(__dirname, "fixtures", "desktop-preview-shader");
     const root = tmp();
-    const pluginLog = path.join(root, "plugin-held.json");
-    const pluginCli = path.join(root, "plugin-fail.js");
-    fs.writeFileSync(pluginCli, `
+    // A CLI that fails and leaves a process in the temp folder. It waits until that process says it runs: Windows lets a
+    // folder go when the process started in it has not opened it yet.
+    const failing = (kind) => {
+      const [log, ready, cli] = ["held.json", "ready", "fail.js"].map((f) => path.join(root, `${kind}-${f}`));
+      const holder = `require("node:fs").writeFileSync(${JSON.stringify(ready)}, ""); setTimeout(() => {}, 30000)`;
+      fs.writeFileSync(cli, `
 if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
-const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+const fs = require("node:fs");
+const child = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holder)}], { stdio: "ignore", detached: true });
 child.unref();
-require("node:fs").writeFileSync(${JSON.stringify(pluginLog)}, JSON.stringify({ pid: child.pid, work: process.cwd() }));
-console.error("plugin init failed");
+fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: child.pid, work: process.cwd() }));
+while (!fs.existsSync(${JSON.stringify(ready)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+console.error("${kind} init failed");
 process.exit(1);
 `);
-    const shaderLog = path.join(root, "shader-held.json");
-    const shaderCli = path.join(root, "shader-fail.js");
-    fs.writeFileSync(shaderCli, `
-if (process.argv.includes("--version")) { console.log("9.9.9 (stub)"); process.exit(0); }
-const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
-child.unref();
-require("node:fs").writeFileSync(${JSON.stringify(shaderLog)}, JSON.stringify({ pid: child.pid, work: process.cwd() }));
-console.error("shader init failed");
-process.exit(1);
-`);
+      return [log, cli];
+    };
+    const [pluginLog, pluginCli] = failing("plugin");
+    const [shaderLog, shaderCli] = failing("shader");
     try {
       await assert.rejects(() => fetchPlugin({ pluginDir: fixture, command: [process.execPath, pluginCli] }), /plugin init failed/);
       await assert.rejects(() => fetchShader({ pluginDir: fixture, command: [process.execPath, shaderCli] }), /shader init failed/);
@@ -2010,7 +2163,7 @@ setInterval(() => {}, 1000);`);
   });
 
   test("a frame that holds the native row and no ink is hidden, as Desktop hides a frameInkOnly row", () => {
-    const { hasInk, engineRef } = new Function(`${["linkInk", "styleInk", "hasInk", "engineRef"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk, engineRef }`)();
+    const { hasInk, engineRef } = new Function(`${["linkInk", "styleInk", "hasInk", "engineRef"].map((n) => inkBlock(new RegExp(`^(?:export )?function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk, engineRef }`)();
     const engine = { type: "engine", ref: 2 };
     assert.strictEqual(engineRef({ type: "Box", children: [{ type: "Text", children: ["a"] }, engine] }), 2);
     assert.strictEqual(engineRef({ type: "Box", children: [] }), null);
@@ -2019,7 +2172,7 @@ setInterval(() => {}, 1000);`);
   });
 
   test("ink follows Desktop 18.19841's $s and Qs: a Box's fill or border, a Text's fill or inverse, another node's kept style", () => {
-    const { hasInk } = new Function(`${["linkInk", "styleInk", "hasInk"].map((n) => pageBlock(new RegExp(`^function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk }`)();
+    const { hasInk } = new Function(`${["linkInk", "styleInk", "hasInk"].map((n) => inkBlock(new RegExp(`^(?:export )?function ${n}\\([\\s\\S]*?\\n\\}\\n`, "m"))).join("\n")}\nreturn { hasInk }`)();
     const cases = [
       [{ type: "Box", props: { backgroundColor: "" } }, true, "any string fill on a Box"],
       [{ type: "Box", props: { borderStyle: "" } }, false, "an empty border style"],
@@ -2042,7 +2195,8 @@ setInterval(() => {}, 1000);`);
 describe("frame capture", () => {
   // A page of our own: a SMIL square in a sandboxed iframe, as the app draws an interactive Svg. No app code.
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="20"><rect id="sq" width="20" height="20" fill="red"><animate attributeName="x" from="0" to="100" dur="1s" fill="freeze"/></rect></svg>';
-  const page = `<!doctype html><iframe sandbox="" srcdoc='${svg}'></iframe><script>onload=()=>{window.__report={iframes:1};window.__done=true}</script>`;
+  // The app's own page holds an animation that follows a scroll, which refuses a time on a clock.
+  const page = `<!doctype html><style>@keyframes edge{to{opacity:0}}@supports (animation-timeline:scroll()){body{height:3000px;animation:edge linear;animation-timeline:scroll()}}</style><iframe sandbox="" srcdoc='${svg}'></iframe><script>onload=()=>{window.__report={iframes:1};window.__done=true}</script>`;
   test("pauses a sandboxed frame's SMIL at the asked time, twice with the same bytes, with reduced motion as asked", async (t) => {
     const { capture, findBrowser } = await load("capture.mjs");
     try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
@@ -2058,6 +2212,58 @@ describe("frame capture", () => {
       assert.deepStrictEqual(r[0].seek.flatMap((d) => d.smil), [{ id: "sq", attribute: "x", value: 25 }]);
       assert.ok(r[0].seek.every((d) => d.reduced === true));
       assert.strictEqual(r[0].sha256, r[1].sha256);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("a page the browser never opens is tried again, and one that never finishes ends the run with a reason", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    // The first request gets no answer, so its page never opens, as when the browser leaves a new page without a process.
+    let requests = 0;
+    const server = http.createServer((q, r) => {
+      if (q.url === "/late" && requests++ === 0) return;
+      r.writeHead(200, { "content-type": "text/html" }).end(q.url === "/late" ? page : "<!doctype html><script>window.__donePromise=new Promise(()=>{})</script>");
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+    try {
+      const [late, endless] = await Promise.allSettled([
+        capture([{ url: `${url}late`, name: "a" }], tmp(), 320, 200, { browserArgs, limits: { answer: [1500, 30000, 30000], done: 20000 } }),
+        capture([{ url: `${url}endless`, name: "b" }], tmp(), 320, 200, { browserArgs, limits: { answer: [20000], done: 1000 } }),
+      ]);
+      assert.deepStrictEqual([late.value?.[0].status, requests > 1], ["ok", true], late.reason?.message);
+      assert.match(endless.reason?.message ?? "", /^b: the page did not finish drawing within 1 s$/);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test("shots asked for once the first are in come from the same browser", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    // The first page leaves a cookie: only the browser that got it sends it back.
+    const cookies = {};
+    const server = http.createServer((q, r) => { cookies[q.url] = q.headers.cookie; r.writeHead(200, { "content-type": "text/html", "set-cookie": "run=1" }).end(page); });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    try {
+      const out = tmp();
+      const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+      const asked = [];
+      const names = (results) => results.map((x) => path.basename(x.file));
+      const r = await capture([{ url: `${url}first`, name: "a" }], out, 320, 200, {
+        browserArgs,
+        next: (results) => { asked.push(names(results)); return [{ url: `${url}second`, name: "b" }]; },
+      });
+      assert.deepStrictEqual(asked, [["a.png"]], "it is asked once, with what came in");
+      assert.deepStrictEqual(names(r), ["a.png", "b.png"]);
+      assert.deepStrictEqual(r.map((x) => x.status), ["ok", "ok"]);
+      assert.deepStrictEqual([cookies["/first"], cookies["/second"]], [undefined, "run=1"]);
+      await assert.rejects(capture([{ url: `${url}first`, name: "a" }], out, 320, 200, { browserArgs, next: () => [{ url: "http://example.com/", name: "b" }] }), /loopback only/);
     } finally {
       server.close();
     }

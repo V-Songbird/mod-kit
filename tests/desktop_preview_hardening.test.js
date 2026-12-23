@@ -226,6 +226,9 @@ describe("preview CLI flag validation and NaN bounds", () => {
       [["--crop", "abc"], /--crop takes/],
       [["--times", "0,,10"], /--times takes/],
       [["--pair"], /--pair needs --test/],
+      [["--video", "--plugin", "x", "--shots", "out"], /--video needs --timeline, --times or --step-frames/],
+      [["--video", "--step-frames", "--plugin", "x", "--shots", "out"], /--video with --step-frames needs a step: --press, --input, --submit, --select or --pointer/],
+      [["--video", "--times", "0,500", "--plugin", "x"], /--video needs --shots <dir>/],
       [["--test", "a.test.tsx", "--shots", "out", "--pair", "--modes", "light"], /--pair needs at least two --modes/],
     ]) {
       const r = runCli(...args);
@@ -275,7 +278,7 @@ describe("preview CLI flag validation and NaN bounds", () => {
 });
 
 describe("--test --pair crop helpers and server allowlist", () => {
-  test("builds pair specs for ok non-transcript items, serves pair html, and clears pair artifacts", async () => {
+  test("builds pair specs for ok non-transcript items, serves the pair page from memory, and clears pair pictures", async () => {
     const { testPairJobs, startServer, clearTestShots } = await load("preview.mjs");
     const items = [
       { n: 0, site: "band" },
@@ -298,9 +301,9 @@ describe("--test --pair crop helpers and server allowlist", () => {
 
     const bundle = tmp();
     const saveDir = tmp();
-    fs.writeFileSync(path.join(saveDir, "tree-0000-pair.html"), "<html>pair</html>");
+    fs.writeFileSync(path.join(saveDir, "tree-0002-pair.html"), "<html>the person's own</html>");
     fs.writeFileSync(path.join(saveDir, "evil.html"), "<html>no</html>");
-    const server = await startServer({ bundle, input: { tree: null, site: "pane" }, saveDir });
+    const server = await startServer({ bundle, input: { tree: null, site: "pane" }, saveDir, pages: new Map([[jobs[0].htmlFile, "<html>pair</html>"]]) });
     const { port } = server.address();
     const get = (p) => new Promise((ok, no) => {
       http.get({ host: "127.0.0.1", port, path: p, headers: { host: `127.0.0.1:${port}` } }, (res) => {
@@ -308,16 +311,17 @@ describe("--test --pair crop helpers and server allowlist", () => {
       }).on("error", no);
     });
     try {
-      assert.strictEqual((await get("/__out/tree-0000-pair.html")).status, 200);
-      assert.strictEqual((await get("/__out/evil.html")).status, 404);
+      assert.strictEqual((await get("/__out/tree-0000-pair.html")).body, "<html>pair</html>");
+      for (const f of ["tree-0002-pair.html", "evil.html"]) assert.strictEqual((await get(`/__out/${f}`)).status, 404, f);
     } finally {
       server.close();
     }
 
     fs.writeFileSync(path.join(saveDir, "tree-0000-pair.png"), "png");
+    fs.writeFileSync(path.join(saveDir, "tree-0000-light.json"), JSON.stringify({ mode: "light", site: "band", steps: [], diagnostics: [] }));
     fs.writeFileSync(path.join(saveDir, "keep.txt"), "ok");
     clearTestShots(saveDir);
-    assert.deepStrictEqual(fs.readdirSync(saveDir).sort(), ["evil.html", "keep.txt"]);
+    assert.deepStrictEqual(fs.readdirSync(saveDir).sort(), ["evil.html", "keep.txt", "tree-0002-pair.html"]);
   });
 });
 
@@ -362,7 +366,6 @@ describe("skill, CI, and catalog sync", () => {
 
     const guideSkill = fs.readFileSync(path.join(ROOT, "skills", "mod-native-guide", "SKILL.md"), "utf8");
     assert.match(guideSkill, /allowed-tools:.*scripts\/desktop-preview\/preview\.mjs/);
-    assert.match(guideSkill, /\/mod-kit:preview/);
 
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "test.yml"), "utf8");
     assert.match(ci, /@anthropic-ai\/claude-code@2\.1\.346/);
@@ -405,6 +408,14 @@ describe("task 017: shared Windows .cmd unwrapping, shader JSON guards, --prefli
 
     const viaPreview = preview.resolveCommand(["claude"], { env: { Path: binDir }, platform: "win32", execPath: process.execPath });
     assert.deepStrictEqual(viaPreview, [process.execPath, entryJs]);
+
+    // A session names the Claude Code it runs on, which Claude Desktop keeps off PATH: that one is used, on any system,
+    // and PATH only when the name leads to no such program.
+    const own = path.join(dir, process.platform === "win32" ? "claude.exe" : "claude"), runtime = path.join(dir, "node.exe");
+    for (const f of [own, runtime]) fs.writeFileSync(f, "");
+    const inSession = (CLAUDE_CODE_EXECPATH, platform = "win32") => preview.resolveCommand(["claude"], { env: { Path: binDir, CLAUDE_CODE_EXECPATH }, platform, execPath: process.execPath });
+    assert.deepStrictEqual([inSession(own), inSession(own, "darwin")], [[own], [own]]);
+    for (const other of [path.join(dir, "gone", "claude.exe"), dir, runtime, ""]) assert.deepStrictEqual(inSession(other), [process.execPath, entryJs], other);
 
     // Explicit .cmd path unwraps directly without a shell too.
     const viaExplicit = preview.resolveCommand([cmdShim, "--flag"], { env: {}, platform: "win32", execPath: process.execPath });

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { writeWhole } from './asar.mjs'
 
 const ID = '[\\w$]+'
 const read = (f) => fs.readFileSync(f, 'utf8')
@@ -46,7 +47,7 @@ function playerCopy(bundle, worker) {
   if (!m) return { metrics: null, metricsMissing: `anchor "shader-player" not found in ${worker}` }
   const p = m[1], file = worker.replace(/shader-worker-[\w-]+\.js$/, '__preview-shader-worker.js')
   const pick = ['frame', 'time', 'gpuMs', 'quality', 'calm', 'held', 'slowMs', 'late', 'stopped'].map((k) => `${k}:${p}.${k}`).join(',')
-  fs.writeFileSync(path.join(bundle, file), `${src}\nself.addEventListener("message",e=>{e.data?.kind==="preview-metrics"&&self.postMessage({preview:"metrics",player:${p}?{${pick},timer:!!${p}.timer}:null})});\n`)
+  writeWhole(path.join(bundle, file), `${src}\nself.addEventListener("message",e=>{e.data?.kind==="preview-metrics"&&self.postMessage({preview:"metrics",player:${p}?{${pick},timer:!!${p}.timer}:null})});\n`)
   return { metrics: file, player: p }
 }
 
@@ -60,7 +61,7 @@ function styleCopy(v1, firstJs) {
     ...opt(styleFile, src, `function (${ID})\\(e,t\\)\\{let n=new Map,r=\\[\\],i=\\(e,t\\)=>\\{for\\(let\\[r,i\\]of Object\\.entries\\(t\\)\\)i!==void 0&&n\\.set\\(\`--engine-`, ['buildStyle']),
   }
   if (!found.parseStyle || !found.buildStyle) return null
-  fs.writeFileSync(path.join(v1, '__preview-theme-style.js'), `${src}\nexport{${found.parseStyle.value} as __parseStyle,${found.buildStyle.value} as __buildStyle};\n`)
+  writeWhole(path.join(v1, '__preview-theme-style.js'), `${src}\nexport{${found.parseStyle.value} as __parseStyle,${found.buildStyle.value} as __buildStyle};\n`)
   return { styleFile, patched: '/assets/v1/__preview-theme-style.js', parseStyle: found.parseStyle.value, buildStyle: found.buildStyle.value }
 }
 
@@ -78,7 +79,7 @@ function wireCopy(v1, firstJs) {
   const tree = 'typeof e=="object"&&e&&"tree"in e\\?e\\.tree:void 0'
   const found = opt(wireFile, src, `function (${ID})\\(e(?:,${ID}=!1)?\\)\\{(?:if\\(!${ID}\\(${tree}\\)\\)return null|let ${ID}=${tree};if\\([^;]*\\)return null;(?:${ID}\\.${ID}=${ID};)?let ${ID}=${ID}\\.safeParse\\(e\\))`, ['parseRender'])
   if (!found.parseRender) return { wire: null, wireMissing: `anchor "parseRender" not found in ${wireFile}` }
-  fs.writeFileSync(path.join(v1, '__preview-wire.js'), `${src}\nexport{${found.parseRender.value} as __parseRender};\n`)
+  writeWhole(path.join(v1, '__preview-wire.js'), `${src}\nexport{${found.parseRender.value} as __parseRender};\n`)
   return { wire: { wireFile, patched: '/assets/v1/__preview-wire.js', parseRender: found.parseRender.value }, wireMissing: null }
 }
 
@@ -95,7 +96,7 @@ function groundCopy(v1, jsFiles, readJs) {
     if (!src.includes('(e.glass))return null;')) continue
     const m = new RegExp(GROUND, 's').exec(src)
     if (!m) continue
-    fs.writeFileSync(path.join(v1, '__preview-ground.js'), `${src}\nexport{${m[1]} as __stillGround};\n`)
+    writeWhole(path.join(v1, '__preview-ground.js'), `${src}\nexport{${m[1]} as __stillGround};\n`)
     return { groundFile: f, patched: '/assets/v1/__preview-ground.js', stillGround: m[1] }
   }
   return null
@@ -149,8 +150,8 @@ export function locate(bundle) {
   const ground = extraS.stillGround ? null : groundCopy(v1, jsFiles, readJs)
   // The engine and sites chunks get an appended export line; the class names stay as data.
   const patch = (src, names) => `${src}\nexport{${[...new Set(names)].map((x) => `${x} as __${x}`).join(',')}};\n`
-  fs.writeFileSync(path.join(v1, '__preview-engine.js'), patch(E, [...['attach', 'build', 'siteClass', 'holderStyle', 'defaultShaper', 'bandShaper', 'bandClass', 'bandCss'].map((k) => n[k].value), ...Object.values(extraE).map((x) => x.value)]))
-  fs.writeFileSync(path.join(v1, '__preview-sites.js'), patch(S, [...['glass', 'backdropSite', 'backdropLayer', 'backdropMark', 'backdropOn'].map((k) => n[k].value), ...Object.values(extraS).map((x) => x.value)]))
+  writeWhole(path.join(v1, '__preview-engine.js'), patch(E, [...['attach', 'build', 'siteClass', 'holderStyle', 'defaultShaper', 'bandShaper', 'bandClass', 'bandCss'].map((k) => n[k].value), ...Object.values(extraE).map((x) => x.value)]))
+  writeWhole(path.join(v1, '__preview-sites.js'), patch(S, [...['glass', 'backdropSite', 'backdropLayer', 'backdropMark', 'backdropOn'].map((k) => n[k].value), ...Object.values(extraS).map((x) => x.value)]))
   // Stylesheets: those index.html loads, then each other one that styles the engine, the glass or ThemeStyle.
   const index = read(path.join(bundle, 'index.html'))
   const linked = [...index.matchAll(/<link rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1])
@@ -163,6 +164,6 @@ export function locate(bundle) {
   const { wire, wireMissing } = wireCopy(v1, firstJs)
   const extraNames = Object.fromEntries(Object.entries({ ...extraE, ...extraS }).map(([k, v]) => [k, v.value]))
   const out = { locatorHash: LOCATOR_HASH, engineFile, sitesFile, themeFile, sheets: [...new Set([...linked, ...extra])], names: n, extra: extraNames, ground, shader, themeStyle, wire, wireMissing }
-  fs.writeFileSync(path.join(bundle, '__preview-names.json'), JSON.stringify(out, null, 1))
+  writeWhole(path.join(bundle, '__preview-names.json'), JSON.stringify(out, null, 1))
   return out
 }

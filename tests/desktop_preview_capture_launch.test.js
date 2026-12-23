@@ -38,3 +38,12 @@ test("a browser that exits before DevTools starts fails the capture with its std
   await withBrowser(process.execPath, () =>
     assert.rejects(capture([{ url: "http://127.0.0.1:9/", name: "a" }], tmp(), 320, 200), /browser exited with 9 before DevTools started: .*bad option: --hide-scrollbars$/s));
 });
+
+test("a browser that cannot start fails the capture at once and says so", async () => {
+  const { capture } = await import(CAPTURE);
+  const from = Date.now();
+  await withBrowser(path.join(tmp(), "gone.exe"), () =>
+    assert.rejects(capture([{ url: "http://127.0.0.1:9/", name: "a" }], tmp(), 320, 200), /the browser did not start: .*ENOENT/s));
+  // Waiting for DevTools would take a minute.
+  assert.ok(Date.now() - from < 20000, `${Date.now() - from} ms`);
+});

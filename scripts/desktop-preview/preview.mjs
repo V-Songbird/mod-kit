@@ -26,10 +26,14 @@
 // and the transcript rows the test asked, and draws every desktop tree, theme and transcript in light and dark in one
 // browser session, with a contact sheet that lists each step, or "no visible effect".
 // With --plugin it attaches to `claude -p` over stream-json with no user message (no model turn), runs the mod's real
-// hooks, applies any --press/--input/--submit/--select/--pointer actions in order, and draws the resulting tree and theme.
+// hooks, applies any --press/--input/--submit/--select/--pointer actions in order, and looks at every place the mod draws:
+// one line for each place says what it saw or why there is nothing to see, `not looked at:` names what it cannot draw,
+// and `next:` the flags that show the rest. A flag that names one place (--site, --pane, --props, --hover) or plays one
+// (--timeline, --times, --step-frames, --frames, --click, --measure) draws that one alone.
 // With --timeline, --times or --step-frames it captures one PNG per frame, with every animation paused at the frame's time.
 // With --shader (or --plugin on a theme whose Backdrop returns a Shader) it plays the Shader in the app's own worker.
-// Exit codes: 0 ok (or --help), 1 runtime or capture failure, 2 CLI usage or invalid input error.
+// Exit codes: 0 it saw something and nothing failed (or --help); 1 a hook failed, the mod did not load, there was nothing
+// to look at, Desktop refused what the mod gave it, or a picture is missing; 2 CLI usage or invalid input error.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -37,10 +41,11 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { extractAsar } from './asar.mjs'
+import { asarMark, extractAsar, extractWhole, gitTreeOf } from './asar.mjs'
 import { capture, findBrowser, killTree, removeDir, tempDir } from './capture.mjs'
 import { LOCATOR_HASH, locate } from './locate.mjs'
 import { settleRows } from './page/answers.mjs'
+import { THEME, controlKeys, declaredPlaces, engineFailures, groupRows, isBlank, loadingWords, modLog, modProcesses, nextSteps, outcome, placeFile, placeLine, placeName, placeState, uniqueFailures, unseenPlaces } from './places.mjs'
 import { ROW_COMPONENTS, parseLast, readRows, rowsFromJsonl } from './rows.mjs'
 import { readSettings } from './settings.mjs'
 import { resolveClaude, resolveWindowsBin } from '../mod-check.mjs'
@@ -96,19 +101,28 @@ export function findAsar(given) {
 
 /** Refuses a cache inside a Git work tree, so no extracted file can be committed by accident. */
 export function assertOutsideGit(dir) {
-  let probe = path.resolve(dir)
-  while (!fs.existsSync(probe)) probe = path.dirname(probe)
-  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  if (r.status === 0) throw new UsageError(`cache ${dir} is inside the Git work tree ${r.stdout.trim()}; pick a --cache outside any repository`)
+  let tree
+  try { tree = gitTreeOf(dir) } catch (e) { throw new UsageError(`cache ${dir}: ${e.message}; pick a --cache folder on a drive this computer has`) }
+  if (tree) throw new UsageError(`cache ${dir} is inside the Git work tree ${tree}; pick a --cache outside any repository`)
 }
 
-/** Extracts the renderer once per version and reuses the locator output while its hash and patched files match. */
-export function prepareBundle({ asar, version, cache = path.join(os.tmpdir(), 'mod-kit-desktop-preview', version) }) {
+/**
+ * Extracts the renderer once per archive and reuses the locator output while its hash and patched files match. The copy
+ * keeps the mark of the archive it came from (asarMark), since an update can keep the path, and a --cache folder its
+ * name: a copy of another archive is made again. Only a copy this preview made is ever replaced: one it marked, or one in its
+ * own folder of the temp folder, where a stopped run can leave a copy with no mark.
+ */
+export function prepareBundle({ asar, version, cache, extract = extractAsar }) {
+  const isNamed = cache !== undefined && cache !== null
+  cache = path.resolve(cache ?? path.join(os.tmpdir(), 'mod-kit-desktop-preview', version))
   assertOutsideGit(cache)
-  const bundle = path.join(cache, 'bundle')
-  if (!fs.existsSync(path.join(bundle, 'index.html'))) {
-    fs.mkdirSync(bundle, { recursive: true })
-    extractAsar(asar, bundle)
+  const bundle = path.join(cache, 'bundle'), markFile = '__preview-source.txt'
+  const mark = asarMark(asar)
+  const isWhole = (dir) => fs.existsSync(path.join(dir, 'index.html')) && fs.existsSync(path.join(dir, markFile)) && fs.readFileSync(path.join(dir, markFile), 'utf8') === mark
+  if (!isWhole(bundle)) {
+    const isOurs = !isNamed || [markFile, '__preview-names.json'].some((f) => fs.existsSync(path.join(bundle, f)))
+    if (fs.existsSync(bundle) && !isOurs && fs.readdirSync(bundle).length) throw new UsageError(`${bundle} is not a copy this preview made, so it stays as it is; pick another --cache folder`)
+    extractWhole(asar, bundle, isWhole, (archive, out) => { extract(archive, out); fs.writeFileSync(path.join(out, markFile), mark) })
   }
   const namesFile = path.join(bundle, '__preview-names.json')
   if (fs.existsSync(namesFile)) {
@@ -128,20 +142,28 @@ export function prepareBundle({ asar, version, cache = path.join(os.tmpdir(), 'm
   return { cache, bundle, found: locate(bundle) }
 }
 
+/** The node a file or a frame gives, bare or under `tree`; null when it gives none. */
+const treeIn = (t) => (t?.type ? t : t?.tree ?? null)
+const isNode = (n) => ['string', 'number'].includes(typeof n) || Array.isArray(n) || typeof n?.type === 'string'
+
 /** Reads the inputs: a tree file holds a node or { tree }, a theme file holds the $.theme.set argument plus an optional backdropTree. */
-export function readInput({ tree, site, theme, settings, timeline, times }) {
+export function readInput({ tree, site, theme, settings, timeline, times, from = null }) {
   const json = (f, flag) => {
     try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { throw new UsageError(`${flag}: cannot read or parse ${f}: ${e.message}`) }
   }
   if (settings !== undefined && settings !== null && settings !== 'user') throw new UsageError(`--settings takes "user", not ${settings}`)
   const tl = timeline ? json(timeline, '--timeline') : null
+  if (timeline && (!tl || typeof tl !== 'object' || Array.isArray(tl))) throw new UsageError(`--timeline: ${timeline} holds no timeline; it takes { "frames": [{ "t": 0, "tree": <node> }] }`)
   site = site ?? tl?.site ?? 'pane'
   if (tl && site === 'transcript') throw new UsageError('--timeline takes no site transcript: a transcript draws the rows a mod is asked for, with --plugin and --rows or --from-jsonl')
+  if (site === 'beside' && (tl || (times !== undefined && times !== null))) throw new UsageError('--timeline and --times take no site beside: the preview names the cell a mod draws beside the prompt, and draws none')
   if (!SITES.includes(site)) throw new UsageError(`--site must be one of ${SITES.join(', ')}, not ${site}`)
-  const t = tree ? json(tree, '--tree') : null
-  const input = { tree: t ? (t.type ? t : t.tree) : null, site, theme: theme ? json(theme, '--theme') : null, settings: settings === 'user' ? readSettings() : null }
-  if (tl) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, ...tl })
-  else if (times !== undefined && times !== null) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: parseTimes(times).map((t) => ({ t })) })
+  const given = tree ? treeIn(json(tree, '--tree')) : null
+  if (tree && !isNode(given)) throw new UsageError(`--tree: ${tree} holds no tree; it takes a node such as { "type": "Box", "children": [] }, or { "tree": <that node> }`)
+  const input = { tree: given, site, theme: theme ? json(theme, '--theme') : null, settings: settings === 'user' ? readSettings() : null }
+  const start = { tree: from?.tree ?? input.tree, theme: from?.theme ?? input.theme }
+  if (tl) input.frames = resolveTimeline({ ...start, ...tl })
+  else if (times !== undefined && times !== null) input.frames = resolveTimeline({ ...start, frames: parseTimes(times).map((t) => ({ t })) })
   return input
 }
 
@@ -149,16 +171,26 @@ export function readInput({ tree, site, theme, settings, timeline, times }) {
  * Resolves a timeline into one full input per frame. A frame holds `t`, ms on the mod's clock, and `tree` or `theme`
  * when they changed; what it leaves out carries over. A tree that differs from the one before is a redraw, which
  * restarts every animation, so `svgTime` counts from the tree's last change. One given again unchanged is no redraw.
+ * A `tree` of null is a mod that draws nothing then, and its frame says so with `blank`; anything else that is no node is
+ * a mistake, never an empty picture.
  */
 export function resolveTimeline({ tree = null, theme = null, frames }) {
   if (!Array.isArray(frames) || frames.length === 0) throw new UsageError('a timeline needs a non-empty frames list')
+  const refuse = (where) => { throw new UsageError(`${where}: tree holds no tree; it takes a node such as { "type": "Box", "children": [] }, or null for nothing drawn`) }
+  if (tree !== null && !isNode(tree)) refuse('timeline')
   let since = 0 // a tree given outside the frames is drawn at 0
+  let isGiven = false
   return frames.map((f, i) => {
     if (!f || typeof f !== 'object') throw new UsageError(`frame ${i}: must be an object`)
     if (!Number.isFinite(f.t) || f.t < 0 || (i > 0 && f.t < frames[i - 1].t)) throw new UsageError(`frame ${i}: t must be a number of ms, 0 or more, not below the frame before`)
-    if ('tree' in f) { const next = f.tree?.type ? f.tree : f.tree?.tree ?? null; if (JSON.stringify(next) !== JSON.stringify(tree)) { tree = next; since = f.t } }
+    if ('tree' in f) {
+      const next = treeIn(f.tree)
+      if (f.tree !== null && !isNode(next)) refuse(`frame ${i}`)
+      isGiven = true
+      if (JSON.stringify(next) !== JSON.stringify(tree)) { tree = next; since = f.t }
+    }
     if ('theme' in f) theme = f.theme
-    return { t: f.t, svgTime: f.t - since, tree, theme }
+    return { t: f.t, svgTime: f.t - since, tree, theme, ...(isGiven && tree === null && { blank: true }) }
   })
 }
 
@@ -195,6 +227,9 @@ export function parseCrop(text) {
   return n
 }
 
+/** The longest a run waits for a mod to finish drawing when no --settle is given. */
+const MAX_SETTLE_MS = 12000
+const MAX_VIDEO_MS = 600000
 /** --settle: whole milliseconds from 0 to 60000 (0 turns settle polling off). */
 export function parseSettle(text) {
   const s = String(text ?? '').trim()
@@ -367,13 +402,41 @@ export function concatList(files, times) {
 /** Joins one mode's frames into an MP4 with ffmpeg from the PATH; returns null when there is none. */
 export function makeVideo(files, times, out) {
   if (spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0) return null
-  const list = `${out}.txt`
-  const { list: text, fps, seconds } = concatList(files, times)
-  fs.writeFileSync(list, text)
-  const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', 'format=yuv420p', '-fps_mode', 'cfr', '-r', String(fps), '-t', String(seconds), out], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  fs.rmSync(list, { force: true })
-  if (r.status !== 0) throw new Error(`ffmpeg failed: ${r.stderr.trim().slice(0, 400)}`)
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mod-kit-preview-video-')), list = path.join(work, 'frames.txt')
+  const { list: text, fps, seconds } = concatList(files.map((f) => path.resolve(f)), times)
+  let r
+  try {
+    fs.writeFileSync(list, text)
+    r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', 'format=yuv420p', '-fps_mode', 'cfr', '-r', String(fps), '-t', String(seconds), out], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 600000 })
+  } finally { fs.rmSync(work, { recursive: true, force: true }) }
+  if (r.status !== 0) throw new Error(`ffmpeg failed: ${(r.error?.message ?? r.stderr).trim().slice(0, 400)}`)
   return out
+}
+
+/** Whether a folder is another one or lies inside it. A drive's root holds everything on the drive. */
+export const liesIn = (inner, outer) => {
+  const way = path.relative(outer, inner)
+  return way !== '..' && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way)
+}
+
+/**
+ * Copies a mod folder for a run to work on. A link becomes a copy of what it points to, so nothing written or removed in
+ * the copy reaches the person's files; one that points nowhere, or back at a folder the copy is inside of, is left out.
+ */
+export function copyMod(from, to) {
+  // For each folder on the way down, the real folders it lies in: a link back to one of them would never end.
+  const inside = new Map([[path.resolve(from), [fs.realpathSync(from)]]])
+  const isKept = (f) => {
+    if (/[\\/](\.git|node_modules)$/.test(f)) return false
+    let real, isFolder
+    try { real = fs.realpathSync(f); isFolder = fs.statSync(real).isDirectory() } catch { return false }
+    if (!isFolder) return true
+    const above = inside.get(path.dirname(path.resolve(f))) ?? []
+    if (above.some((a) => liesIn(a, real))) return false
+    inside.set(path.resolve(f), [...above, real])
+    return true
+  }
+  fs.cpSync(from, to, { recursive: true, dereference: true, filter: (f) => path.resolve(f) === path.resolve(from) || isKept(f) })
 }
 
 /** Walks rendered site trees to find a pressable/input/select element by its `props.key` (or exact `props.label`). */
@@ -437,7 +500,9 @@ export function rowState(row, answer) {
 /**
  * Shared headless `claude -p` stream-json session harness for `fetchPlugin` and `fetchShader`: validates the plugin
  * manifest, resolves the CLI without a shell on Windows, copies the plugin into a temporary directory, handles line-
- * framed JSON control responses, timeouts, and process/temp-dir cleanup.
+ * framed JSON control responses, timeouts, and process/temp-dir cleanup. `failures()` lists the hooks the engine has
+ * skipped so far, or null when it wrote no log: a failed hook is answered as if the mod had passed the ask on, and its
+ * line is in the log before that answer arrives (OBS 2.1.354, 12 of 12 runs). `modLines()` lists what the mod logged.
  */
 async function withPluginSession({ pluginDir, flag = '--plugin', tempPrefix = 'mod-kit-preview-plugin-', cwd = null, command = ['claude'], timeoutMs = 60000, onMessage = null }, fn) {
   const manifest = path.join(pluginDir, '.claude-plugin', 'plugin.json')
@@ -448,10 +513,15 @@ async function withPluginSession({ pluginDir, flag = '--plugin', tempPrefix = 'm
   const [cmd, ...pre] = resolveCommand(command)
   const cli = execFileSync(cmd, [...pre, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const work = tempDir(tempPrefix)
+  const engineLog = path.join(work, 'engine.log')
   const copy = path.join(work, name.replace(/[^\w-]/g, '_'))
-  fs.cpSync(pluginDir, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
+  copyMod(pluginDir, copy)
   const runCwd = cwd ? path.resolve(cwd) : work
-  const p = spawn(cmd, [...pre, '-p', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--plugin-dir', copy], { cwd: runCwd, stdio: ['pipe', 'pipe', 'pipe'] })
+  const p = spawn(cmd, [...pre, '-p', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--debug-file', engineLog, '--plugin-dir', copy], { cwd: runCwd, stdio: ['pipe', 'pipe', 'pipe'] })
+  const failures = () => { try { return engineFailures(fs.readFileSync(engineLog, 'utf8'), name, copy) } catch { return null } }
+  const modLines = () => { try { return modLog(fs.readFileSync(engineLog, 'utf8'), name) } catch { return [] } }
+  const isAlive = (pid) => { try { return process.kill(pid, 0) } catch (e) { return e.code === 'EPERM' } }
+  const running = () => { try { return modProcesses(fs.readFileSync(engineLog, 'utf8'), name).filter((r) => isAlive(r.pid)) } catch { return [] } }
   const waiting = new Map()
   let buf = '', err = '', seq = 0, timeoutHandle = null
   const gone = new Promise((_, no) => {
@@ -489,7 +559,7 @@ async function withPluginSession({ pluginDir, flag = '--plugin', tempPrefix = 'm
     return Promise.race([answer, late, gone]).finally(() => clearTimeout(timer))
   }
   try {
-    return await fn({ name, cli, work, copy, ask, askWithTimeout })
+    return await fn({ name, cli, work, copy, ask, askWithTimeout, failures, modLines, running })
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle)
     p.stdin.end()
@@ -506,10 +576,16 @@ async function withPluginSession({ pluginDir, flag = '--plugin', tempPrefix = 'm
  * With `rows` it reads the theme, then asks each `ask` row in order, one at a time, waiting up to `rowTimeoutMs` for
  * each (Desktop's withhold timer, 5 s on 18.19841), and returns instead of a site's tree each row's answer as read under
  * `rows`, for the page to settle after its wire check, and each row's settled state under `live.rows`.
+ *
+ * `look` says what the run saw: `places`, each { site, component, id, title, opened, state, failure, tree }, `failures`,
+ * the hooks the engine skipped (null when it wrote no log), and `unseen`, the hooked places no picture shows. With
+ * `everywhere` the run asks every place the mod can draw, the open panes, the band, the footer, a sample reply and tool
+ * row, the cell beside the prompt, the theme, and each pane `declared` names that nothing opened; else only the one
+ * picked. It never presses a button by itself, as a press does whatever the mod wired to it.
  */
-export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000, rows = null, rowTimeoutMs = 5000, settleMs = 3000 }) {
+export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId = null, customProps = null, themeOverride = null, actions = [], stepFrames = false, stageSize = { width: 1628, height: 1348 }, command = ['claude'], timeoutMs = 60000, rows = null, rowTimeoutMs = 5000, settleMs = null, everywhere = false, declared = null }) {
   if (rows) timeoutMs += rows.filter((r) => r.kind === 'ask').length * rowTimeoutMs
-  timeoutMs += settleMs * (1 + actions.length)
+  timeoutMs += (settleMs ?? MAX_SETTLE_MS) * (1 + actions.length)
   const effects = { toasts: [], statuses: {}, logs: [], promptFills: [], promptSuggestions: [], copies: [], actions: [] }
   let draft = { text: '', cursor: 0 }
   const onMessage = (j, replyHost) => {
@@ -531,7 +607,12 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       else if (q.subtype === 'ui_read_selection') replyHost(j.request_id, {})
     }
   }
-  return withPluginSession({ pluginDir, flag: '--plugin', tempPrefix: 'mod-kit-preview-plugin-', cwd, command, timeoutMs, onMessage }, async ({ name, cli, ask, askWithTimeout }) => {
+  return withPluginSession({ pluginDir, flag: '--plugin', tempPrefix: 'mod-kit-preview-plugin-', cwd, command, timeoutMs, onMessage }, async ({ name, cli, ask, askWithTimeout, failures, modLines, running }) => {
+    // What the log gained during one ask is that place's own failure, as asks run one at a time. The engine keeps an
+    // answer while nothing it read changes, so a hook's failure shows on its first ask and is remembered here.
+    let logged = 0
+    const failedAt = new Map()
+    const newFailures = () => { const all = failures(); const fresh = all?.slice(logged) ?? []; logged = all?.length ?? logged; return fresh }
     // A row's raw answer, or null when the timer fires first; a late answer then finds no waiter and is dropped.
     const askRow = (request) => askWithTimeout(request, rowTimeoutMs)
     const client = { surface: 'desktop', client_id: 'mod-kit-preview' }
@@ -562,26 +643,43 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
         ...(sound && { sound }),
         ...themeOverride,
       }
-      return { theme: Object.keys(merged).length ? merged : null, shader, themePlugin: tp.plugin ?? bd.props?.plugin ?? null }
+      // Whether this mod's own theme leaves something to see: a sound alone does not.
+      const own = (tp.plugin === undefined || tp.plugin === name) && Boolean(tp.colors || tp.overrideColorScheme || tp.backdrop || hasScene || style)
+      return { theme: Object.keys(merged).length ? merged : null, shader, themePlugin: tp.plugin ?? bd.props?.plugin ?? null, own, hasBackdrop: Boolean(backdrop) }
     }
     // A listed pane's site: the rail for a `rail` entry; Desktop 18.19841 asks any other entry, a `widget` too, as a dock tile.
     const paneSite = (pn) => pn?.placement === 'rail' ? 'rail' : 'pane'
+    const askPlace = async (s, pid) => {
+      const spec = DEFAULT_SITE_SPEC(s, pid, customProps)
+      if (!spec) return null
+      newFailures()
+      const res = await ask({ subtype: 'ui_render', ...client, ...spec })
+      const failure = newFailures().find((f) => f.event === 'ui.render')
+      if (failure) failedAt.set(`${spec.component}\n${spec.instance_id}`, failure)
+      return { site: s, component: spec.component, instanceId: spec.instance_id, ...res }
+    }
+    // One answered place, as the run reports it. A hook that failed once and draws now stays in the run's failures only.
+    const placeOf = ({ id = null, title = null, opened, ...answer }) => {
+      const state = placeState(answer, name)
+      const failure = state === 'drawn' ? undefined : failedAt.get(`${answer.component}\n${answer.instanceId}`)
+      return { site: answer.site, component: answer.component, id, ...(title && { title }), ...(opened !== undefined && { opened }), state, ...(failure && { failure }), tree: answer.tree ?? null, answer }
+    }
+    // The fixed pane ids its hooks name, for a pane nothing has opened.
+    const paneIds = async () => ((await declared) ?? []).filter((d) => d.component === 'Pane' && d.id !== null).map((d) => d.id)
     const probeSites = async (chosenSite) => {
       const panesRes = await ask({ subtype: 'ui_panes', client_id: client.client_id })
       const panes = panesRes.panes ?? []
       const openPane = (paneId && panes.find((x) => x.id === paneId)) ?? panes.find((x) => x.id === panesRes.shown_id) ?? panes[0] ?? null
       const rendered = []
       const renderSpec = async (s, pid) => {
-        const spec = DEFAULT_SITE_SPEC(s, pid, customProps)
-        if (!spec) return null
-        const res = await ask({ subtype: 'ui_render', ...client, ...spec })
-        const entry = { site: s, component: spec.component, instanceId: spec.instance_id, ...res }
-        rendered.push(entry)
+        const entry = await askPlace(s, pid)
+        if (entry) rendered.push(entry)
         return entry
       }
       if (chosenSite) {
+        const onlyDeclared = ['pane', 'rail'].includes(chosenSite) && !paneId && !openPane ? (await paneIds())[0] : null
         if (chosenSite === 'theme') return { panes, shownId: panesRes.shown_id ?? null, picked: { site: 'theme', tree: null, hooked: true, drawn_by: [name] }, rendered }
-        const pid = paneId ?? openPane?.id ?? `${name}-pane`
+        const pid = paneId ?? openPane?.id ?? onlyDeclared ?? `${name}-pane`
         // Also render SessionMode and AbovePrompt when actions may target a toggle button there before opening a pane.
         if (actions.length) {
           if (chosenSite !== 'footer') await renderSpec('footer')
@@ -602,10 +700,23 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       for (const candidate of ['band', 'footer', 'message', 'tool', 'beside']) {
         const r = await renderSpec(candidate)
         // A hook that passes is drawn_by too (OBS 2.1.341), so a cell beside the prompt counts only with a tree of its own.
-        if (r?.hooked && r.drawn_by?.length && (candidate !== 'beside' || r.tree?.type !== 'engine')) return { panes, shownId: null, picked: r, rendered }
+        if (r?.hooked && r.drawn_by?.includes(name) && (candidate !== 'beside' || r.tree?.type !== 'engine')) return { panes, shownId: null, picked: r, rendered }
       }
       return { panes, shownId: null, picked: null, rendered }
     }
+    // Every place the mod can draw, asked in one pass. What it does not hook stays out, unless nothing else is left to say.
+    const askEverywhere = async (ids) => {
+      const panesRes = await ask({ subtype: 'ui_panes', client_id: client.client_id })
+      const panes = panesRes.panes ?? []
+      const own = panes.filter((x) => !x.plugin || x.plugin === name)
+      const shown = own.find((x) => x.id === panesRes.shown_id)
+      const asked = []
+      for (const pn of [shown, ...own.filter((x) => x !== shown)].filter(Boolean)) asked.push({ ...await askPlace(paneSite(pn), pn.id), id: pn.id, title: pn.title, opened: true })
+      for (const s of ['band', 'footer', 'message', 'tool', 'beside']) asked.push(await askPlace(s))
+      for (const id of ids) if (!own.some((x) => x.id === id)) asked.push({ ...await askPlace('pane', id), id, opened: false })
+      return { panes, shownId: panesRes.shown_id ?? null, asked }
+    }
+    const startedAt = Date.now()
     await ask({ subtype: 'initialize' })
     await ask({ subtype: 'ui_attach', ...client, viewport: { columns: 100, rows: 40, isFullscreen: true }, draws: ['Theme', 'Shader', 'PartCell'], answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_paint', 'ui_prompt_suggest', 'ui_read_selection'] })
     if (rows) {
@@ -621,6 +732,7 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       const drawnBy = [...new Set(settled.flatMap((r) => r.drawnBy ?? []))]
       return {
         cli, plugin: name, site: 'transcript', tree: null, theme, shader: null, frames: null, rows: out,
+        look: { places: [], failures: failures() && uniqueFailures(failures()), unseen: [], declared: null, log: modLines() },
         live: {
           cli, plugin: name, site: 'transcript', hooked: settled.some((r) => r.hooked), drawnBy, panes: [], shownPaneId: null, ...effects,
           rows: settled.map(({ n, component, native, requestId, state, rewritten, unanswered }) => ({ n, ...(component ? { component } : { native }), requestId, state, ...(rewritten && { rewritten }), ...(unanswered && { unanswered }) })),
@@ -629,23 +741,48 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
     }
     const snapshots = []
     // A mod that loads its data after the first draw (a scan, a fetch) draws a loading state first: ask again every
-    // 250 ms until the tree has not changed for 500 ms, or settleMs has passed. Press handles are left out of the compare.
-    const settled = { waitedMs: 0, redraws: 0 }
-    const treeKey = (st) => JSON.stringify(st.picked?.tree ?? null, (k, v) => (k === 'press' ? undefined : v))
-    const settle = async (st) => {
-      if (!settleMs || st.picked?.site === 'theme' || !st.picked?.tree) return st
-      const start = Date.now()
-      let key = treeKey(st), quiet = start
-      while (Date.now() - start < settleMs && Date.now() - quiet < 500) {
+    // 250 ms until the tree has not changed for quietMs, or limitMs has passed. Press handles are left out of the compare.
+    // How long a mod needs depends on how busy the computer is, and so does the session's start, so both waits grow with
+    // it. The quiet time counts from the end of the last process the mod waits for, and a place that has drawn nothing
+    // yet, or says that it is loading, gets the whole limit.
+    const startMs = Date.now() - startedAt, limitMs = settleMs ?? Math.min(MAX_SETTLE_MS, Math.max(3000, 3 * startMs))
+    const settled = { waitedMs: 0, redraws: 0 }, quietMs = Math.max(500, limitMs / 6, startMs)
+    let lastWaitMs = 0
+    // Whether a place still owes a drawing. `hasDrawn` lives for one wait: what a place drew before a press says nothing
+    // of what it draws after it.
+    const isAwaited = (a, hasDrawn = new Set()) => {
+      const at = `${a.component}\n${a.instanceId}`, state = placeState(a, name)
+      if (state === 'drawn') { hasDrawn.add(at); return loadingWords(a.tree) !== null }
+      return ['empty', 'passed'].includes(state) && !hasDrawn.has(at) && !failedAt.has(at)
+    }
+    const drawnKey = (value) => JSON.stringify(value, (k, v) => (k === 'press' ? undefined : v))
+    const untilStill = async (st, askAgain, keyOf, isWaiting) => {
+      const start = Date.now(), hasDrawn = new Set()
+      let key = keyOf(st), quiet = start
+      const isBusy = () => { const is = running().length > 0; if (is) quiet = Date.now(); return is }
+      while (Date.now() - start < limitMs && (isBusy() || Date.now() - quiet < quietMs || isWaiting(st, hasDrawn))) {
         await new Promise((ok) => setTimeout(ok, 250))
-        const next = await probeSites(site)
-        if (treeKey(next) !== key) { st = next; key = treeKey(next); quiet = Date.now(); settled.redraws++ }
+        // The newest answer always, even when it draws the same: its press handles and what is open can have changed.
+        st = await askAgain()
+        if (keyOf(st) !== key) { key = keyOf(st); quiet = Date.now(); settled.redraws++ }
       }
-      settled.waitedMs += Date.now() - start
+      lastWaitMs = Date.now() - start
+      settled.waitedMs += lastWaitMs
       return st
     }
-    let state = await settle(await probeSites(site))
-    let thState = await readThemeState()
+    const settle = (st) => {
+      if (!limitMs || !st.picked || st.picked.site === 'theme' || (!st.picked.tree && !isAwaited(st.picked))) return st
+      return untilStill(st, () => probeSites(site), (s) => drawnKey(s.picked?.tree ?? null), (s, hasDrawn) => Boolean(s.picked) && isAwaited(s.picked, hasDrawn))
+    }
+    // A mod can set its theme after it read something, so where the theme is all there is to see the run waits for it.
+    const settleTheme = async (isAll = site === 'theme') => {
+      const first = await readThemeState()
+      return isAll && limitMs ? untilStill(first, readThemeState, (t) => drawnKey(t.theme), (t) => !t.own) : first
+    }
+    // With `everywhere` the last state is settled below, with every other place.
+    const settleBefore = async (idx, st) => (everywhere && idx === actions.length ? st : settle(st))
+    let state = await settleBefore(0, await probeSites(site))
+    let thState = await settleTheme()
     if (stepFrames && actions.length) snapshots.push({ t: 0, tree: state.picked?.tree ?? null, theme: thState.theme })
     for (let idx = 0; idx < actions.length; idx++) {
       const act = actions[idx]
@@ -673,14 +810,44 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
           effects.actions.push({ kind: 'select', key: act.key, value: act.value, handled: r.handled })
         }
       }
-      state = await settle(await probeSites(site))
-      thState = await readThemeState()
+      state = await settleBefore(idx + 1, await probeSites(site))
+      thState = await settleTheme()
       if (stepFrames) snapshots.push({ t: (idx + 1) * 500, tree: state.picked?.tree ?? null, theme: thState.theme })
     }
+    const themePlace = () => ({ site: 'theme', component: 'Theme', id: null, state: thState.own ? 'drawn' : 'passed', sets: Object.keys(thState.theme ?? {}), tree: null, answer: { site: 'theme', hooked: true, drawn_by: [name], tree: null } })
+    const list = await declared
+    let places, unseen = []
+    if (everywhere) {
+      const ids = await paneIds()
+      const askAll = () => askEverywhere(ids)
+      const keyOf = (st) => drawnKey(st.asked.map((a) => [a.id, a.opened, a.tree ?? null]))
+      const last = limitMs ? await untilStill(await askAll(), askAll, keyOf, (st, hasDrawn) => st.asked.filter((a) => isAwaited(a, hasDrawn)).length > 0) : await askAll()
+      thState = await settleTheme(list !== null && list.every((d) => THEME.includes(d.component)))
+      const isDeclared = (p) => (list ?? []).some((d) => d.component === p.component && (d.component !== 'Pane' || d.id === null || d.id === p.id))
+      const all = last.asked.map(placeOf).filter((p) => p.state !== 'not hooked' || p.failure || isDeclared(p))
+      // The buttons that may open a pane nothing opened, named and never pressed.
+      const openers = ['footer', 'band'].flatMap((s) => controlKeys(all.find((p) => p.site === s)?.tree, name)).slice(0, 4)
+      for (const p of all) if (p.opened === false) p.openers = openers
+      // A backdrop fills the window, so it comes first; a theme of colors alone comes after the places it colors.
+      const drawn = all.filter((p) => p.state === 'drawn'), rest = all.filter((p) => p.state !== 'drawn')
+      const inApp = drawn.filter((p) => p.site !== 'beside'), beside = drawn.filter((p) => p.site === 'beside')
+      places = [...(thState.own && thState.hasBackdrop ? [themePlace()] : []), ...inApp, ...(thState.own && !thState.hasBackdrop ? [themePlace()] : []), ...beside, ...rest]
+      unseen = unseenPlaces(list, places)
+      state = { ...state, panes: last.panes, shownId: last.shownId, picked: places.find((p) => p.state === 'drawn')?.answer ?? state.picked }
+    } else {
+      const picked = state.picked
+      const seat = picked && ['pane', 'rail'].includes(picked.site) ? state.panes.find((x) => x.id === picked.instanceId) ?? null : undefined
+      places = !picked || picked.site === 'theme' ? [themePlace()] : [placeOf({ ...picked, ...(seat !== undefined && { id: picked.instanceId, title: seat?.title, opened: seat !== null }) })]
+      if (places[0].opened === false) places[0].openers = [await askPlace('footer'), await askPlace('band')].flatMap((r) => (r.drawn_by?.includes(name) ? controlKeys(r.tree, name) : [])).slice(0, 4)
+    }
+    const still = [...new Set(running().map((r) => path.basename(r.command)))]
+    if (still.length) settled.running = still
     const finalSite = state.picked?.site ?? (thState.theme ? 'theme' : (site ?? 'pane'))
     const finalTree = finalSite === 'theme' ? null : (state.picked?.tree?.type === 'engine' && !state.picked?.drawn_by?.length ? null : state.picked?.tree ?? null)
+    const all = failures()
     return {
       cli, plugin: name, site: finalSite, tree: finalTree, theme: thState.theme, shader: thState.shader,
+      look: { places: places.map(({ answer, ...p }) => p), failures: all && uniqueFailures(all), unseen, declared: list, log: modLines(), settleMs: limitMs, waitedMs: lastWaitMs },
       frames: stepFrames && snapshots.length ? resolveTimeline({ site: finalSite, frames: snapshots }) : null,
       live: {
         cli, plugin: name, site: finalSite, hooked: state.picked?.hooked ?? false, drawnBy: state.picked?.drawn_by ?? [],
@@ -688,6 +855,36 @@ export async function fetchPlugin({ pluginDir, cwd = null, site = null, paneId =
       },
     }
   })
+}
+
+/**
+ * The places a mod hooks, from `claude plugin validate --json`, or null when the CLI gives no such list: an older CLI, a
+ * mod that does not load, or no answer in `timeoutMs`. Reads the mod, runs none of its code.
+ */
+export function readDeclared(pluginDir, { command = ['claude'], timeoutMs = 20000 } = {}) {
+  return new Promise((done) => {
+    const [cmd, ...pre] = resolveCommand(command)
+    const p = spawn(cmd, [...pre, 'plugin', 'validate', '--json', pluginDir], { stdio: ['ignore', 'pipe', 'ignore'] })
+    let out = ''
+    const timer = setTimeout(() => { killTree(p); done(null) }, timeoutMs)
+    p.stdout.setEncoding('utf8').on('data', (d) => { out += d })
+    p.on('error', () => { clearTimeout(timer); done(null) })
+    p.on('close', () => { clearTimeout(timer); try { done(declaredPlaces(JSON.parse(out))) } catch { done(null) } })
+  })
+}
+
+/** The first test file of a mod, as a path from the current folder, or null: the way to a state a fresh session lacks. */
+export function firstTest(pluginDir, depth = 3) {
+  const walk = (dir, left) => {
+    let entries
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)) } catch { return null }
+    const file = entries.find((e) => e.isFile() && /\.test\.tsx?$/.test(e.name))
+    if (file) return path.join(dir, file.name)
+    if (left > 0) for (const e of entries) if (e.isDirectory() && !['node_modules', '.git', '.claude-plugin'].includes(e.name)) { const hit = walk(path.join(dir, e.name), left - 1); if (hit) return hit }
+    return null
+  }
+  const hit = walk(path.resolve(pluginDir), depth)
+  return hit && (path.relative('.', hit) || hit).replaceAll('\\', '/')
 }
 
 /**
@@ -1069,7 +1266,7 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   try {
     // The copy keeps the mod folder's own name, since a test may map the engine's absolute paths through it.
     const copy = path.join(work, path.basename(mod))
-    fs.cpSync(mod, copy, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules)$/.test(f) })
+    copyMod(mod, copy)
     const rel = path.relative(mod, file)
     for (const f of fs.readdirSync(copy, { recursive: true })) if (/\.test\.tsx?$/.test(f) && f !== rel) fs.rmSync(path.join(copy, f), { force: true })
     fs.writeFileSync(path.join(copy, rel), source)
@@ -1095,16 +1292,10 @@ export async function runTestTrees({ testFile, command = ['claude'], timeoutMs =
   }
 }
 
-/** --test: removes the trees, reports, pair crops and sheet an earlier --test run left in the shots folder, so none shows as this run's. */
-export function clearTestShots(dir) {
-  if (!fs.existsSync(dir)) return
-  for (const f of fs.readdirSync(dir)) if (/^(tree-\d+-[\w-]+\.(png|json)|tree-\d+-pair\.html|contact-sheet(-\d+)?\.(png|html)|trees\.json)$/.test(f)) fs.rmSync(path.join(dir, f), { force: true })
-}
+/** --test: removes the trees, pair crops and sheet an earlier --test run left in the shots folder, by the same rule as clearPreviewShots. */
+export const clearTestShots = (dir) => clearShots(dir, /^tree-\d+-(light|dark)\.json$/, /^(tree-\d+-pair\.png|contact-sheet(-\d+)?\.(png|html)|trees\.json)$/)
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
-
-// A mod that only sets a theme hooks no UI site, so "hooked false, drawn by none" would read as a failure.
-export const themeOnly = (live) => live.site === 'theme' && !live.live.hooked && Boolean(live.theme && Object.keys(live.theme).length)
 
 /**
  * Why a BesidePrompt cell is named and not drawn. Desktop 18.57950 lays the cell in an absolute layer over the composer
@@ -1130,13 +1321,61 @@ export function diagnosticsLine(mode, diagnostics) {
   return `diagnostics ${mode}: ${diagnostics?.length ? diagnostics.map((d) => `${d.code} (${d.message})`).join('; ') : 'none'}`
 }
 
-// The mode PNGs side by side on a gray ground, each scaled to fit the window, cropped to the pictures.
+// The mode PNGs side by side on a gray ground, cropped to the pictures. Each keeps its own size in a window as wide as
+// `joinedWidth`, and is scaled down in a narrower one.
 export function pairPage(files) {
   const gap = 16, n = files.length
   const imgs = files.map((f) => `<img src="${encodeURIComponent(f)}" alt="${escapeHtml(f)}">`).join('')
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#808080}body{display:inline-flex;gap:${gap}px;align-items:flex-start}img{display:block;max-width:calc((100vw - ${gap * (n - 1)}px) / ${n});max-height:100vh}</style></head><body>${imgs}<script>
 window.__cropClip = () => { const b = document.body.getBoundingClientRect(); return { x: 0, y: 0, width: Math.ceil(b.width), height: Math.ceil(b.height) } }
 addEventListener('load', () => { window.__done = true })</script></body></html>`
+}
+
+/** Several places on one picture: a row each, its name over its mode PNGs, on the same gray ground. */
+export function sheetPage(rows) {
+  const gap = 16
+  const row = ({ label, files }) => `<section><h2>${escapeHtml(label)}</h2><div>${files.map((f) => `<img src="${encodeURIComponent(f)}" alt="${escapeHtml(f)}">`).join('')}</div></section>`
+  const n = Math.max(...rows.map((r) => r.files.length))
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#808080}body{display:inline-flex;flex-direction:column;align-items:flex-start}h2{margin:0;padding:6px 8px;font:600 14px/${LABEL_PX - 12}px system-ui,sans-serif;color:#fff}section div{display:flex;gap:${gap}px;align-items:flex-start}img{display:block;max-width:calc((100vw - ${gap * (n - 1)}px) / ${n})}</style></head><body>${rows.map(row).join('')}<script>
+window.__cropClip = () => { const b = document.body.getBoundingClientRect(); return { x: 0, y: 0, width: Math.ceil(b.width), height: Math.ceil(b.height) } }
+addEventListener('load', () => { window.__done = true })</script></body></html>`
+}
+const LABEL_PX = 32
+// A picture past this height is read scaled down, so the next place goes on a picture of its own.
+const SHEET_PX = 2000
+// The same for its width: Claude was handed a picture of 3,256 px at 2,576 (OBS 2.1.354).
+const SHEET_WIDE_PX = 2560
+
+/**
+ * The window a joined page needs for each PNG in `rows` (lists of files of `dir`) to keep its size, and at least `w`.
+ * `gap` is the room between two, and `extra` what the page adds beside them.
+ */
+export const joinedWidth = (dir, rows, w, { gap = 16, extra = 0 } = {}) =>
+  Math.max(w, Math.min(SHEET_WIDE_PX, extra + Math.max(0, ...rows.map((files) => files.length * Math.max(...files.map((f) => pngSize(path.join(dir, f)).width)) + gap * (files.length - 1)))))
+
+/** A PNG's pixel size, from its header. */
+export function pngSize(file) {
+  const head = Buffer.alloc(24), fd = fs.openSync(file, 'r')
+  try { fs.readSync(fd, head, 0, 24, 0) } finally { fs.closeSync(fd) }
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
+}
+
+/** Removes the pictures and frames an earlier --plugin or --tree run left in the shots folder, so none shows as this run's. */
+export function clearPreviewShots(dir) {
+  const frames = readPreviewReport(path.join(dir, 'frames.json'))
+  const isPlayed = frames.ok && typeof frames.data?.reducedMotion === 'boolean' && Array.isArray(frames.data.frames)
+  clearShots(dir, /^(preview|place-[\w-]+|frame-\d+)-(light|dark)\.json$/, isPlayed ? /^(preview(-\d+)?\.png|frames\.json|video-(light|dark)\.mp4)$/ : /^preview(-\d+)?\.png$/)
+}
+
+// Only a picture beside this preview's own report of it goes, and what was joined from them, so a folder that holds
+// other pictures keeps them. `reports` names the reports to look for and `joined` the files made of several pictures.
+function clearShots(dir, reports, joined) {
+  if (!fs.existsSync(dir)) return
+  const names = fs.readdirSync(dir)
+  const isOurs = (f) => { const r = readPreviewReport(path.join(dir, f)); return r.ok && Boolean(r.data?.site && r.data.mode) && Array.isArray(r.data.steps) && Array.isArray(r.data.diagnostics) }
+  const bases = names.filter((f) => reports.test(f) && isOurs(f)).map((f) => f.slice(0, -'.json'.length))
+  if (!bases.length) return
+  for (const f of names) if (bases.some((b) => f.startsWith(b) && /^(-\d+)?\.(png|json)$/.test(f.slice(b.length))) || joined.test(f)) fs.rmSync(path.join(dir, f), { force: true })
 }
 
 /** --test --pair: pair specs for each non-transcript item whose modes all rendered ok as single-file PNGs. */
@@ -1198,13 +1437,17 @@ ${stepPart}
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8','.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon' }
 
-/** Serves the page, the extracted bundle and the inputs on 127.0.0.1 only, and answers only requests addressed to it. */
-export function startServer({ bundle, input, saveDir, port = 0 }) {
+/**
+ * Serves the page, the extracted bundle and the inputs on 127.0.0.1 only, and answers only requests addressed to it. It
+ * saves only what its own page sends: a page of another site can post to a local port, but its Origin gives it away.
+ */
+export function startServer({ bundle, input, saveDir, port = 0, pages = new Map() }) {
   const server = http.createServer((req, res) => {
     const { port: p } = server.address()
     if (req.headers.host !== `127.0.0.1:${p}` && req.headers.host !== `localhost:${p}`) return res.writeHead(403).end()
     const url = new URL(req.url, `http://127.0.0.1:${p}`)
     if (req.method === 'POST' && url.pathname === '/__save') {
+      if (req.headers.origin !== `http://${req.headers.host}`) return res.writeHead(403).end()
       const name = (url.searchParams.get('name') ?? 'report').replace(/[^a-z0-9-]/gi, '')
       const ext = url.searchParams.get('ext') === 'png' ? 'png' : 'json'
       const parts = []; let size = 0
@@ -1214,17 +1457,22 @@ export function startServer({ bundle, input, saveDir, port = 0 }) {
     }
     if (req.method !== 'GET') return res.writeHead(405).end()
     if (url.pathname === '/__input.json') {
-      const { frames, items, ...rest } = input
+      const { frames, items, places, ...rest } = input
       const it = url.searchParams.has('item') ? items?.[Number(url.searchParams.get('item'))] : null
+      // Another place of the same run: its own tree, the run's theme, and no Shader, which plays behind the first one.
+      const p = url.searchParams.has('place') ? places?.[Number(url.searchParams.get('place'))] : null
+      if (p) return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ...rest, shader: undefined, site: p.site, tree: p.tree ?? null, live: { ...rest.live, site: p.site, shownPaneId: p.id ?? null } }))
       const f = frames?.[Number(url.searchParams.get('frame'))]
       const one = it && { ...rest, site: it.site, tree: it.tree ?? null, ...('theme' in it && { theme: it.theme }), ...(it.rows && { rows: it.rows }) }
       return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(one || (f ? { ...rest, ...f } : rest)))
     }
-    // --test's contact sheet, the light-and-dark page and the PNGs they show: only those names, straight inside the save folder.
+    // --test's contact sheet and the PNGs, straight inside the save folder, and the pages that join the PNGs, which are
+    // never written: the folder is the person's, and may hold a preview.html of their own.
     if (url.pathname.startsWith('/__out/')) {
       let name
       try { name = decodeURIComponent(url.pathname.slice('/__out/'.length)) } catch { return res.writeHead(400).end() }
-      if (!/^((contact-sheet|preview|tree-\d+-pair)\.html|[\w-]+\.png)$/.test(name)) return res.writeHead(404).end()
+      if (pages.has(name)) return res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-store' }).end(pages.get(name))
+      if (!/^(contact-sheet\.html|[\w-]+\.png)$/.test(name)) return res.writeHead(404).end()
       return fs.readFile(path.join(saveDir, name), (err, buf) => {
         if (err) return res.writeHead(404).end('not found')
         res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-store' }).end(buf)
@@ -1402,6 +1650,9 @@ function parseJsonOrFile(raw) {
   }
 }
 
+/** What a run saw of a mod, for --json: no trees, as the reports hold what was drawn. */
+const lookJson = ({ places, failures, unseen, next, log }) => ({ places: places.map(({ tree, openers, ...p }) => ({ ...p, ...(openers?.length && { buttons_drawn: openers }) })), not_looked_at: unseen, next, failures, mod_log: log })
+
 async function main(argv) {
   const t0 = performance.now()
   const parsed = parseCliArgs(argv)
@@ -1441,6 +1692,8 @@ async function main(argv) {
     const no = ['plugin', 'cwd', 'pane', 'props', 'press', 'input', 'submit', 'select', 'pointer', 'step-frames', 'no-shader', 'settle', 'tree', 'site', 'timeline', 'times', 'video', 'shader', 'frames', 'click', 'measure', 'rows', 'from-jsonl', 'last'].find(has)
     if (no) throw new UsageError(`--test takes no --${no}: the test decides each tree and its site`)
   }
+  if (has('video') && !['timeline', 'times', 'step-frames'].some(has)) throw new UsageError('--video needs --timeline, --times or --step-frames: it joins the frames they draw')
+  if (has('video') && !arg('shots')) throw new UsageError('--video needs --shots <dir>: it saves the video there, beside its frames')
   if (has('pair') && !has('test')) throw new UsageError('--pair needs --test: single-shot --shots runs already save preview.png in multi-mode')
   if (has('pair') && explicitModes && explicitModes.length < 2) throw new UsageError('--pair needs at least two --modes, such as light,dark')
   const settleMs = has('settle') ? (arg('plugin') ? parseSettle(arg('settle')) : (() => { throw new UsageError('--settle takes whole milliseconds (0 turns it off) and needs --plugin') })()) : undefined
@@ -1473,6 +1726,9 @@ async function main(argv) {
   if (has('click') && !shaderDir && !pluginDir) throw new UsageError('--click needs --shader or --plugin')
   if (has('click') && has('frames')) throw new UsageError('--click takes no --frames: the page clock runs free')
   if (has('measure') && !shaderDir && !pluginDir) throw new UsageError('--measure needs --shader or --plugin')
+  const playFlag = ['frames', 'click', 'measure'].find(has)
+  if (playFlag && has('no-shader')) throw new UsageError(`--${playFlag} plays the Shader, and --no-shader leaves it out`)
+  if (playFlag && ['timeline', 'times', 'step-frames'].some(has)) throw new UsageError(`--${playFlag} takes no --timeline, --times or --step-frames: those draw the still picture, not the Shader`)
   if (has('measure') && (has('frames') || has('click'))) throw new UsageError('--measure takes no --frames or --click: it watches the player on the real clock, unpressed')
   if (has('frames')) parseFrames(arg('frames'))
   if (has('click')) parseClick(arg('click'))
@@ -1480,6 +1736,10 @@ async function main(argv) {
   if (shaderDir && (has('timeline') || has('times'))) throw new UsageError('--shader takes no --timeline or --times')
   const actions = parseActions(argv)
   if (actions.length && !pluginDir) throw new UsageError(`--${actions[0].kind} needs --plugin`)
+  if (has('video') && !has('timeline') && !has('times') && !actions.length) throw new UsageError('--video with --step-frames needs a step: --press, --input, --submit, --select or --pointer. Each one gives a frame to join')
+  // A plain --plugin run looks at every place the mod draws; a flag that names one place or one thing in it keeps to that.
+  const everywhere = Boolean(pluginDir) && !['site', 'pane', 'props', 'tree', 'hover', 'step-frames', 'timeline', 'times', 'frames', 'click', 'measure'].some(has)
+  if (arg('shots') && !testFile) clearPreviewShots(path.resolve(arg('shots')))
   const { asar, version } = findAsar(arg('asar'))
   const { cache, bundle, found } = prepareBundle({ asar, version, cache: arg('cache') })
   const desktopInfo = { version, cache, engine: found.engineFile, sites: found.sitesFile, theme: found.themeFile, wire: Boolean(found.wire), shader: Boolean(found.shader) }
@@ -1487,7 +1747,8 @@ async function main(argv) {
   say(`cache ${cache}`)
   if (!found.wire) warn(`wire validation unavailable: ${found.wireMissing}; the preview checks only the tree's size limits, not Desktop's ui_render schema, so a tree Desktop refuses can still draw here`)
   const input = readInput({ tree: arg('tree'), site: explicitSite, theme: arg('theme'), settings: arg('settings'), timeline: arg('timeline'), times: arg('times') })
-  let run = null
+  if (has('video') && input.frames && input.frames.at(-1).t - input.frames[0].t > MAX_VIDEO_MS) throw new UsageError(`--video joins frames of at most ${MAX_VIDEO_MS / 60000} minutes, and these span ${Math.round((input.frames.at(-1).t - input.frames[0].t) / 60000)}`)
+  let run = null, look = null, failed = false
   if (testFile) {
     run = await runTestTrees({ testFile })
     for (const wMsg of run.warnings) warn(`warning: ${wMsg}`)
@@ -1496,6 +1757,9 @@ async function main(argv) {
     for (const s of run.steps) say(stepLine(s))
     input.items = testItems(run)
     input.site = input.items[0]?.site ?? 'pane'
+    const blank = input.items.filter((it) => it.site !== 'theme' && it.site !== 'transcript' && isBlank(it.tree))
+    for (const it of blank) say(`nothing to see in tree ${it.n}: the mod drew nothing there, or its hook failed`)
+    if (blank.length && blank.length === input.items.length) { failed = true; say('NOTHING TO LOOK AT: every tree of this test is empty') }
   }
 
   if (pluginDir) {
@@ -1503,7 +1767,7 @@ async function main(argv) {
     const live = await fetchPlugin({
       pluginDir: path.resolve(pluginDir),
       cwd: arg('cwd'),
-      site: explicitSite ?? null,
+      site: explicitSite ?? (arg('timeline') ? JSON.parse(fs.readFileSync(arg('timeline'), 'utf8')).site : null) ?? null,
       paneId: arg('pane'),
       customProps: parseJsonOrFile(arg('props')),
       themeOverride: input.theme,
@@ -1511,6 +1775,8 @@ async function main(argv) {
       stepFrames,
       stageSize: { width: w, height: h },
       rows,
+      everywhere,
+      declared: everywhere || (['pane', 'rail'].includes(explicitSite) && !arg('pane')) ? readDeclared(path.resolve(pluginDir)) : null,
       ...(settleMs !== undefined && { settleMs }),
     })
     input.site = live.site
@@ -1523,20 +1789,51 @@ async function main(argv) {
     input.live = live.live
     input.wireSource = 'cli'
     if (live.frames) input.frames = live.frames
-    else if (arg('times')) input.frames = resolveTimeline({ tree: input.tree, theme: input.theme, frames: parseTimes(arg('times')).map((t) => ({ t })) })
-    say(`plugin ${live.plugin} (${live.cli}): site ${live.site}, ${themeOnly(live) ? `a theme with no UI site of its own; it set ${Object.keys(live.theme).join(', ')}` : `hooked ${live.live.hooked}, drawn by ${live.live.drawnBy.join(',') || 'none'}`}${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}${live.live.settle?.redraws ? `, settled after ${live.live.settle.waitedMs} ms (${live.live.settle.redraws} redraw${live.live.settle.redraws > 1 ? 's' : ''})` : ''}`)
-    if (live.site === 'beside') {
-      const note = besideNote(live.tree)
-      if (json) console.log(JSON.stringify({ ok: true, desktop: desktopInfo, site: 'beside', plugin: live.plugin, live: live.live, note, warnings, meter: { elapsed_ms: Math.round(performance.now() - t0) } }, null, 1))
-      else console.log(note)
+    // Resolved again now that the mod has drawn: before, a frame that names no tree had none to carry over.
+    else if (input.frames) input.frames = readInput({ tree: arg('tree'), site: live.site, timeline: arg('timeline'), times: arg('times'), from: input }).frames
+    say(`plugin ${live.plugin} (${live.cli})${live.live.panes.length ? `, panes ${live.live.panes.map((p) => p.id).join(',')}` : ''}${live.live.settle?.redraws ? `, settled after ${live.live.settle.waitedMs} ms (${live.live.settle.redraws} redraw${live.live.settle.redraws > 1 ? 's' : ''})` : ''}`)
+    look = live.look
+    // A module that did not load hooks nothing, so its places say nothing more than that.
+    const isLoaded = !look.failures?.some((f) => f.event === 'load')
+    if (!isLoaded) { look.places = look.places.filter((p) => p.state !== 'not hooked'); look.unseen = [] }
+    const lineOf = (p) => (p.site === 'beside' && p.state === 'drawn' ? besideNote(p.tree) : placeLine(p))
+    for (const p of look.places) say(p.note = lineOf(p))
+    for (const u of look.unseen) say(`not looked at: ${placeName({ site: u.component ?? 'other places', id: u.id })}: ${u.reason}`)
+    look.next = nextSteps(look.places, look.unseen, { test: firstTest(pluginDir), cwd: Boolean(arg('cwd')), settleMs: look.settleMs, waitedMs: look.waitedMs, running: live.live.settle?.running })
+    for (const step of look.next) say(`next: ${step}`)
+    if (!look.failures) warn('the engine wrote no log, so a hook that failed would not be named here')
+    if (everywhere && isLoaded && look.declared === null) warn('claude plugin validate gave no list of what this mod hooks, so a place it draws in only at times may be missing here')
+    // A failed hook is named with its place; any other failure, a module that did not load among them, on a line of its own.
+    const told = new Set(look.places.filter((p) => p.failure).map((p) => p.failure.reason))
+    for (const f of look.failures ?? []) if (!told.has(f.reason)) say(f.event === 'load' ? `FAILED the mod did not load: ${f.reason}` : `FAILED ${f.event}: its hook ${f.reason}`)
+    // A status line and a toast are plain text the app draws: the run reads them, and no picture shows them.
+    for (const [who, text] of Object.entries(live.live.statuses)) if (who === live.plugin && text) say(`status line, read as text: "${text}"`)
+    for (const t of live.live.toasts) if (!t.plugin || t.plugin === live.plugin) say(`toast, read as text: "${t.text}"`)
+    for (const text of look.log.slice(0, 5)) say(`the mod logged: ${text.replace(/\s+/g, ' ').slice(0, 300)}`)
+    if (look.log.length > 5) say(`the mod logged ${look.log.length - 5} more: --json has them all`)
+    const shown = look.places.filter((p) => p.state === 'drawn' && p.site !== 'beside')
+    const hasFrame = input.site !== 'beside' && (input.frames ?? []).some((f) => !isBlank(f.tree) || (input.site === 'theme' && f.theme))
+    // A row the mod rewrote draws natively with its new words, and a theme shows on every row.
+    const hasRow = (input.rows ?? []).some((r) => r.state === 'drawn' || r.rewritten) || Boolean(rows && live.theme)
+    const end = outcome(look, { plugin: live.plugin, hasPicture: shown.length > 0 || has('tree') || hasFrame || hasRow, hasText: Object.values(live.live.statuses).some(Boolean) || live.live.toasts.length > 0, isRows: Boolean(rows) })
+    failed = end.failed
+    if (end.isBlank) {
+      // The page would draw its own sample mod here, so no page is opened.
+      if (end.line) say(end.line)
+      if (json) console.log(JSON.stringify({ ok: !failed, desktop: desktopInfo, site: live.site, plugin: live.plugin, shots: [], ...lookJson(look), ...(live.site === 'beside' && { note: besideNote(live.tree) }), live: live.live, warnings, meter: { elapsed_ms: Math.round(performance.now() - t0), shots: 0 } }, null, 1))
+      if (failed) process.exitCode = 1
       return
     }
+    if (everywhere) input.places = shown
     if (live.shader && !has('no-shader') && !input.frames && found.shader) {
       const measure = arg('measure') ? parseMeasure(arg('measure')) : null
       if (measure && !found.shader.metrics) throw new Error(found.shader.metricsMissing)
       input.shader = { ...live.shader, worker: measure ? found.shader.metrics : found.shader.worker, desktop: version, frames: arg('frames') ? parseFrames(arg('frames')) : null, click: arg('click') ? parseClick(arg('click')) : null, measure, control: measure ? validateCost(path.resolve(pluginDir)) : null }
       say(`shader worker ${found.shader.worker} (started by ${found.shader.backdropFile}), ${live.cli}`)
     }
+    const whyStill = !live.shader ? `${live.plugin} draws no Shader behind the chat in this session` : !found.shader ? 'this Desktop build gave no shader worker' : has('no-shader') ? '--no-shader was given' : 'frames at set times draw the still picture'
+    if (playFlag && !input.shader) { failed = true; warn(`FAILED --${playFlag}: ${whyStill}, so there is nothing to play`) }
+    else if (live.shader && !input.shader) warn(`the Shader was not played, so its still picture shows: ${whyStill}`)
   }
   if (shaderDir) {
     if (input.frames) throw new UsageError('--shader takes no --timeline or --times')
@@ -1547,14 +1844,16 @@ async function main(argv) {
     input.shader = { ...s, worker: measure ? found.shader.metrics : found.shader.worker, desktop: version, frames: arg('frames') ? parseFrames(arg('frames')) : null, click: arg('click') ? parseClick(arg('click')) : null, measure, control: measure ? validateCost(path.resolve(shaderDir)) : null }
     say(`shader worker ${found.shader.worker} (started by ${found.shader.backdropFile}), ${s.cli}`)
   }
+  if (!pluginDir && !testFile && !shaderDir && input.site !== 'theme' && (input.frames ?? [input]).some((f) => !f.tree && !f.blank)) warn("the picture shows the preview's own sample, not a mod: no --plugin, --test or --tree gave one")
   const shots = arg('shots')
   const defaultModes = input.settings ? input.settings.mode : (input.theme?.overrideColorScheme === 'light' || input.theme?.overrideColorScheme === 'dark' ? input.theme.overrideColorScheme : 'light,dark')
   const modes = explicitModes ?? parseModes(defaultModes)
   if (has('pair') && modes.length < 2) throw new UsageError('--pair needs at least two --modes, such as light,dark')
-  const server = await startServer({ bundle, input, saveDir: shots ? path.resolve(shots) : path.join(cache, 'out'), port })
+  const pages = new Map()
+  const server = await startServer({ bundle, input, saveDir: shots ? path.resolve(shots) : path.join(cache, 'out'), port, pages })
   const base = `http://127.0.0.1:${server.address().port}`
   if (!shots) {
-    if (json) console.log(JSON.stringify({ ok: true, mode: 'serve', base, urls: { light: `${base}/preview.html?mode=light`, dark: `${base}/preview.html?mode=dark` }, desktop: desktopInfo, site: input.site, warnings, meter: { elapsed_ms: Math.round(performance.now() - t0) } }, null, 1))
+    if (json) console.log(JSON.stringify({ ok: !failed, mode: 'serve', base, ...(look && lookJson(look)), urls: { light: `${base}/preview.html?mode=light`, dark: `${base}/preview.html?mode=dark` }, desktop: desktopInfo, site: input.site, warnings, meter: { elapsed_ms: Math.round(performance.now() - t0) } }, null, 1))
     else console.log(`${base}/preview.html?mode=light  ${base}/preview.html?mode=dark`)
     return
   }
@@ -1569,20 +1868,40 @@ async function main(argv) {
     : input.items
       // A step's transcript takes the whole document, uncropped, as --site transcript does.
       ? modes.flatMap((m) => input.items.map((it) => ({ url: `${base}/preview.html?mode=${m}&item=${it.n}`, name: treeName(it.n, m), mode: m, ...(it.rows && { full: true, crop: false }) })))
-      // A transcript takes the whole document, in bands of at most 4,096 px, so every row is in a PNG.
-      : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m, ...(input.rows && { full: true }) }))
-  let failed = false
+      : input.places
+        // A backdrop fills the window, so a crop would leave it out.
+        ? modes.flatMap((m) => input.places.map((p, n) => ({ url: `${base}/preview.html?mode=${m}${n ? `&place=${n}&as=${placeFile(input.places, n)}` : ''}`, name: `${placeFile(input.places, n)}-${m}`, mode: m, ...(p.site === 'theme' && input.theme?.backdrop && { crop: false }) })))
+        // A transcript takes the whole document, in bands of at most 4,096 px, so every row is in a PNG.
+        : modes.map((m) => ({ url: `${base}/preview.html?mode=${m}`, name: `preview-${m}`, mode: m, ...(input.rows && { full: true }) }))
   const allDiagnostics = []
   const shotEntries = []
   const shaderReports = []
   const videoFiles = []
+  const sheets = []
   let pairInfo = null
   let testSummary = null
+  // Light and dark side by side in one preview.png, a row for each place, so one picture shows the whole mod; a place that
+  // would take it past SHEET_PX starts preview-2.png. Drawn by the browser that took the PNGs, once they are saved.
+  const sheetShots = (results) => {
+    if (input.frames || input.items || input.rows || modes.length < 2 || results.some((r) => r?.status !== 'ok')) return []
+    const count = input.places?.length ?? 1
+    const rows = Array.from({ length: count }, (_, n) => ({ label: input.places ? placeName(input.places[n]) : '', files: modes.map((m, k) => path.basename(results[k * count + n].file)) }))
+    const wide = joinedWidth(out, rows.map((r) => r.files), w), width = (wide - 16 * (modes.length - 1)) / modes.length
+    const heights = rows.map((r) => LABEL_PX + Math.max(...r.files.map((f) => { const s = pngSize(path.join(out, f)); return s.height * Math.min(1, width / s.width) })))
+    return groupRows(heights, SHEET_PX).map((group, k) => {
+      const name = k ? `preview-${k + 1}` : 'preview'
+      pages.set(`${name}.html`, count === 1 ? pairPage(rows[0].files) : sheetPage(group.map((i) => rows[i])))
+      sheets.push({ name, places: input.places ? group.map((i) => placeName(input.places[i])) : null })
+      return { url: `${base}/__out/${name}.html`, name, mode: 'light', crop: 0, width: wide }
+    })
+  }
   try {
-    const results = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop, retryTimeouts: Boolean(input.items) })
+    const every = await capture(list, out, w, h, { reducedMotion, serial: Boolean(input.shader?.measure), hover, crop, retryTimeouts: Boolean(input.items), next: sheetShots })
+    const results = every.slice(0, list.length)
     for (let i = 0; i < results.length; i++) {
       const r = results[i]
-      for (const s of r.slices ?? [r]) say(`${s.file}\t${r.status}\t${s.sha256}`)
+      const of = input.places?.length > 1 ? `\t(${placeName(input.places[i % input.places.length])})` : ''
+      for (const s of r.slices ?? [r]) say(`${s.file}\t${r.status}\t${s.sha256}${of}`)
       shotEntries.push({ name: list[i].name, mode: r.mode, file: r.file, status: r.status, sha256: r.sha256, ...(r.slices && { slices: r.slices }) })
       failed ||= r.status !== 'ok'
     }
@@ -1597,6 +1916,8 @@ async function main(argv) {
           st[m] = shot.get(name)?.status
           const read = readPreviewReport(repFile)
           const rep = read.ok ? read.data : null
+          // Without its report nothing judged this picture, so the run cannot pass.
+          if (!read.ok) { failed = true; warn(`FAILED ${name}: ${read.error}`) }
           diagnostics[m] = (rep?.diagnostics ?? []).map((d) => d.code)
           for (const d of rep?.diagnostics ?? []) allDiagnostics.push({ mode: m, item: it.n, ...d })
           if (rep?.diagnostics?.length) say(`diagnostics ${name}: ${rep.diagnostics.map((d) => `${d.code} (${d.message})`).join('; ')}`)
@@ -1606,33 +1927,33 @@ async function main(argv) {
       const manifest = { test: path.basename(testFile), cli: run.cli, desktop: version, exit: run.exit, modes, items, skipped: run.skipped, steps: run.steps }
       fs.writeFileSync(path.join(out, 'contact-sheet.html'), contactSheet(manifest))
       const pairJobs = has('pair') ? testPairJobs(items, modes, shot, base) : []
-      for (const job of pairJobs) fs.writeFileSync(path.join(out, job.htmlFile), pairPage(job.files))
-      try {
-        const [sheet, ...pairResults] = await capture([{ url: `${base}/__out/contact-sheet.html`, name: 'contact-sheet', mode: 'light', full: true }, ...pairJobs.map((j) => j.shot)], out, w, h)
-        for (const s of sheet.slices ?? [sheet]) say(`${s.file}\t${sheet.status}\t${s.sha256}`)
-        failed ||= sheet.status !== 'ok'
-        for (let i = 0; i < pairJobs.length; i++) {
-          const job = pairJobs[i], pr = pairResults[i]
-          if (pr?.status === 'ok') {
-            job.item.pair = path.basename(pr.file)
-            say(`${pr.file}\tok\t${pr.sha256}\t(${modes.join(' | ')})`)
-          } else {
-            failed = true
-            say(`${job.name}.png not saved (${pr?.status ?? 'missing'})`)
-          }
+      for (const job of pairJobs) pages.set(job.htmlFile, pairPage(job.files))
+      const drawn = items.map((it) => modes.map((m) => it.files[m])).filter((files) => files.every((f) => fs.existsSync(path.join(out, f))))
+      const sheetWide = joinedWidth(out, drawn, w, { gap: 12, extra: 32 + 2 * modes.length }) // its padding and the borders
+      const [sheet, ...pairResults] = await capture([{ url: `${base}/__out/contact-sheet.html`, name: 'contact-sheet', mode: 'light', full: true, width: sheetWide }, ...pairJobs.map((j) => ({ ...j.shot, width: joinedWidth(out, [j.files], w) }))], out, w, h)
+      for (const s of sheet.slices ?? [sheet]) say(`${s.file}\t${sheet.status}\t${s.sha256}`)
+      failed ||= sheet.status !== 'ok'
+      for (let i = 0; i < pairJobs.length; i++) {
+        const job = pairJobs[i], pr = pairResults[i]
+        if (pr?.status === 'ok') {
+          job.item.pair = path.basename(pr.file)
+          say(`${pr.file}\tok\t${pr.sha256}\t(${modes.join(' | ')})`)
+        } else {
+          failed = true
+          say(`${job.name}.png not saved (${pr?.status ?? 'missing'})`)
         }
-      } finally {
-        for (const job of pairJobs) fs.rmSync(path.join(out, job.htmlFile), { force: true })
       }
       fs.writeFileSync(path.join(out, 'trees.json'), JSON.stringify(manifest, null, 1))
       testSummary = { file: path.basename(testFile), exit: run.exit, items: items.length, skipped: run.skipped.length, steps: run.steps.length }
       if (run.exit !== 0) { failed = true; say(`the test run exited ${run.exit}; its trees were still drawn:\n${run.output}`) }
     }
-    if (!input.frames && !input.items) for (const m of modes) {
-      const repFile = path.join(out, `preview-${m}.json`)
-      const read = readPreviewReport(repFile)
+    if (!input.frames && !input.items) for (const m of modes) for (let n = 0; n < (input.places?.length ?? 1); n++) {
+      const base = input.places ? placeFile(input.places, n) : 'preview'
+      const where = input.places?.length > 1 ? placeName(input.places[n]) : null
+      const read = readPreviewReport(path.join(out, `${base}-${m}.json`))
       if (!read.ok) {
-        if (!read.missing) warn(read.error)
+        failed = true
+        warn(`FAILED ${base}-${m}: ${read.error}`)
         continue
       }
       const rep = read.data
@@ -1641,18 +1962,32 @@ async function main(argv) {
         const before = input.live?.rows?.find((r) => r.n === e.n)
         if (before && (before.state !== e.state || before.unanswered !== e.unanswered)) say(`row ${e.n} ${e.component ?? e.native} ${e.requestId}: ${e.state} in ${m} after the page's wire check${e.unanswered ? ` (unanswered: ${e.unanswered})` : ''}`)
       }
-      for (const d of rep.diagnostics ?? []) allDiagnostics.push({ mode: m, ...d })
-      say(diagnosticsLine(m, rep.diagnostics))
+      for (const d of rep.diagnostics ?? []) allDiagnostics.push({ mode: m, ...(where && { place: where }), ...d })
+      say(diagnosticsLine(where ? `${m} ${where}` : m, rep.diagnostics))
     }
-    // Light and dark side by side in one preview.png, so one picture shows both modes. A convenience: its failure
-    // is printed, and the run's result stays that of the mode PNGs.
-    if (!input.frames && !input.items && !input.rows && modes.length > 1 && results.every((r) => r.status === 'ok')) {
-      fs.writeFileSync(path.join(out, 'preview.html'), pairPage(results.map((r) => path.basename(r.file))))
-      const [both] = await capture([{ url: `${base}/__out/preview.html`, name: 'preview', mode: 'light', crop: 0 }], out, w, h)
-      fs.rmSync(path.join(out, 'preview.html'), { force: true })
-      pairInfo = { file: both.file, status: both.status, sha256: both.sha256 }
-      say(both.status === 'ok' ? `${both.file}\tok\t${both.sha256}\t(${modes.join(' | ')})` : `preview.png not saved (${both.status}); the mode PNGs above stand`)
+    // A frame is a drawing like any other: what Desktop refuses in one is missing there in the app too.
+    if (input.frames) for (const m of modes) {
+      const names = list.filter((s) => s.mode === m).map((s) => s.name), at = new Map()
+      for (const name of names) {
+        const read = readPreviewReport(path.join(out, `${name}.json`))
+        if (!read.ok) { failed = true; warn(`FAILED ${name}: ${read.error}`); continue }
+        for (const d of read.data.diagnostics ?? []) {
+          allDiagnostics.push({ mode: m, frame: name, ...d })
+          const what = `${d.code} (${d.message})`
+          at.set(what, [...(at.get(what) ?? []), name])
+        }
+      }
+      const lines = [...at].map(([what, frames]) => `${what} in ${frames.length} of ${names.length} frames, first ${frames[0]}`)
+      say(`diagnostics ${m}: ${lines.length ? `${lines.slice(0, 5).join('; ')}${lines.length > 5 ? `; and ${lines.length - 5} more in the frame reports` : ''}` : `none in ${names.length} frames`}`)
     }
+    // A diagnostic of severity error means Desktop refused what the mod gave it, so the app shows nothing there.
+    if (allDiagnostics.some((d) => d.severity === 'error')) failed = true
+    // The joined pictures are a convenience: a failure is printed, and the run's result stays that of the mode PNGs.
+    every.slice(list.length).forEach((both, k) => {
+      sheets[k] = { file: both.file, status: both.status, sha256: both.sha256, ...(sheets[k].places && { places: sheets[k].places }) }
+      pairInfo ??= sheets[k]
+      say(both.status === 'ok' ? `${both.file}\tok\t${both.sha256}\t(${modes.join(' | ')}${sheets[k].places?.length > 1 || sheets.length > 1 ? `: ${sheets[k].places.join(', ')}` : ''})` : `${path.basename(both.file)} not saved (${both.status}); the mode PNGs above stand`)
+    })
     if (input.shader) for (const m of modes) {
       const summary = processShaderModeReport({ out, mode: m, shaderSpec: input.shader })
       for (const line of summary.lines) say(line)
@@ -1665,7 +2000,9 @@ async function main(argv) {
         const mine = results.filter((r) => r.mode === m)
         const video = makeVideo(mine.map((r) => r.file), mine.map((r) => r.t), path.join(out, `video-${m}.mp4`))
         if (video) videoFiles.push({ mode: m, file: video })
-        say(video ?? 'ffmpeg is not on the PATH: no video, the PNG frames stay')
+        else failed = true
+        if (video) say(video)
+        else warn('FAILED --video: ffmpeg is not on the PATH, so there is no video; the PNG frames stay')
       }
     }
   } finally {
@@ -1680,7 +2017,9 @@ async function main(argv) {
       shots: shotEntries,
       diagnostics: allDiagnostics,
       warnings,
+      ...(look && lookJson(look)),
       ...(pairInfo && { pair: pairInfo }),
+      ...(sheets.length > 1 && { sheets }),
       ...(input.live && { live: input.live }),
       ...(testSummary && { test: testSummary }),
       ...(shaderReports.length && { shader: shaderReports }),

@@ -1,4 +1,5 @@
-// Read-only reader for Electron's asar archive format, stdlib only.
+// Read-only reader for Electron's asar archive format, stdlib only, and the whole-or-nothing writes its copies need.
+import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -22,6 +23,39 @@ function readExact(fd, buf, length, position, label) {
   }
 }
 
+/**
+ * One line that names what an archive holds: its size and the hash of its header, where the app keeps the name, the size
+ * and a SHA-256 of every file (OBS, Claude Desktop 19.39161.7). A date says less: two builds can carry the same one.
+ */
+export function asarMark(archive) {
+  const fd = fs.openSync(archive, 'r')
+  try {
+    const { size } = fs.fstatSync(fd), head = Buffer.alloc(Math.min(size, 16))
+    readExact(fd, head, head.length, 0, 'header')
+    const length = size < 16 ? size : Math.min(size, 16 + head.readUInt32LE(12), 16 + ASAR_LIMITS.maxHeaderBytes)
+    const header = Buffer.alloc(length)
+    readExact(fd, header, length, 0, 'header')
+    return `${size} bytes, header ${createHash('sha256').update(header).digest('hex')}`
+  } finally { fs.closeSync(fd) }
+}
+
+/**
+ * The Git work tree a folder lies in, or null. It looks for `.git` itself, so a computer with no Git, or a repository Git
+ * will not answer for, gives the same reply. A folder that does not exist yet counts as the nearest one that does.
+ */
+export function gitTreeOf(dir) {
+  let at = path.resolve(dir)
+  while (!fs.existsSync(at)) {
+    const up = path.dirname(at)
+    if (up === at) throw new Error(`${at} does not exist`)
+    at = up
+  }
+  for (at = fs.realpathSync(at); ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, '.git'))) return at
+    if (path.dirname(at) === at) return null
+  }
+}
+
 function parseNonNegInt(raw) {
   if (typeof raw === 'number') return Number.isSafeInteger(raw) && raw >= 0 ? raw : NaN
   if (typeof raw === 'string' && /^\d+$/.test(raw)) {
@@ -29,6 +63,50 @@ function parseNonNegInt(raw) {
     return Number.isSafeInteger(n) ? n : NaN
   }
   return NaN
+}
+
+const freshName = (target) => `${target}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
+
+/** Renames, trying again for up to 2 s: Windows refuses while another process, such as a virus scan, has a file open. */
+function renameSoon(from, to, isDone = () => false) {
+  for (const end = Date.now() + 2000; ;) {
+    try { return fs.renameSync(from, to) } catch (e) {
+      if (isDone()) return
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || Date.now() > end) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+    }
+  }
+}
+
+/**
+ * Writes a file whole or not at all: beside it under another name, then renamed over it, so neither a reader nor the
+ * next run meets half of one.
+ */
+export function writeWhole(file, data) {
+  const fresh = freshName(file)
+  try {
+    fs.writeFileSync(fresh, data)
+    renameSoon(fresh, file)
+  } finally {
+    fs.rmSync(fresh, { force: true })
+  }
+}
+
+/**
+ * Extracts `archive` into `dir` whole or not at all, `isWhole` telling a complete copy. A copy another run finished
+ * meanwhile stays, and one that a stopped run left half-made is replaced.
+ */
+export function extractWhole(archive, dir, isWhole, extract = extractAsar) {
+  const fresh = freshName(dir)
+  try {
+    fs.mkdirSync(fresh, { recursive: true })
+    extract(archive, fresh)
+    if (!isWhole(fresh)) throw new Error(`${archive} does not hold the files the preview needs`)
+    if (fs.existsSync(dir) && !isWhole(dir)) fs.rmSync(dir, { recursive: true, force: true })
+    renameSoon(fresh, dir, () => isWhole(dir))
+  } finally {
+    fs.rmSync(fresh, { recursive: true, force: true })
+  }
 }
 
 /** Copies every packed file of `archive` into `outDir`. Unpacked and symlink entries are skipped. */

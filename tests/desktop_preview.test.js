@@ -2268,21 +2268,24 @@ describe("frame capture", () => {
     const { capture, findBrowser } = await load("capture.mjs");
     try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
     // The first request gets no answer, so its page never opens, as when the browser leaves a new page without a process.
-    let requests = 0;
+    let requests = 0, silences = 0;
     const server = http.createServer((q, r) => {
-      if (q.url === "/late" && requests++ === 0) return;
+      if ((q.url === "/silent" && ++silences) || (q.url === "/late" && requests++ === 0)) return;
       r.writeHead(200, { "content-type": "text/html" }).end(q.url === "/late" ? page : "<!doctype html><script>window.__donePromise=new Promise(()=>{})</script>");
     });
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const url = `http://127.0.0.1:${server.address().port}/`;
     const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
     try {
-      const [late, endless] = await Promise.allSettled([
+      const [late, endless, silent] = await Promise.allSettled([
         capture([{ url: `${url}late`, name: "a" }], tmp(), 320, 200, { browserArgs, limits: { answer: [1500, 30000, 30000], done: 20000 } }),
         capture([{ url: `${url}endless`, name: "b" }], tmp(), 320, 200, { browserArgs, limits: { answer: [20000], done: 1000 } }),
+        capture([{ url: `${url}silent`, name: "c" }], tmp(), 320, 200, { browserArgs, limits: { answer: [10000] } }),
       ]);
       assert.deepStrictEqual([late.value?.[0].status, requests > 1], ["ok", true], late.reason?.message);
       assert.match(endless.reason?.message ?? "", /^b: the page did not finish drawing within 1 s$/);
+      assert.match(silent.reason?.message ?? "", /^Page\.navigate: the browser gave no answer within 10 s\. If this computer is busy, run it again in a moment$/);
+      assert.strictEqual(silences, 1, "it waited for the page that gives no answer, and not for the browser");
     } finally {
       server.closeAllConnections();
       server.close();
@@ -2312,7 +2315,7 @@ describe("frame capture", () => {
     try {
       const [late, never] = await Promise.allSettled([
         capture([{ url: `${url}late`, name: "a" }], tmp(), 320, 200, { browserArgs, limits: { done } }),
-        capture([{ url: `${url}never`, name: "b" }], tmp(), 320, 200, { browserArgs, limits: { start: 500 } }),
+        capture([{ url: `${url}never`, name: "b" }], tmp(), 320, 200, { browserArgs, limits: { start: 500, answer: [60000, 60000, 60000] } }),
       ]);
       assert.deepStrictEqual([late.value?.[0].status, never.value?.[0].status, opened], ["ok", "timeout", 2], late.reason?.message ?? never.reason?.message);
     } finally {
@@ -2349,12 +2352,120 @@ describe("frame capture", () => {
     }
   });
 
+  test("pages taken at once are all awake, so none waits until the ones over it have closed", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    // Each page waits for the other three, once open and once more when it has painted, so one that sleeps stops all four.
+    const names = { open: new Set(), painted: new Set() }, held = { open: [], painted: [] };
+    const server = http.createServer((q, r) => {
+      const [, step, page] = /^\/(open|painted)\?(\w+)$/.exec(q.url) ?? [];
+      if (step) {
+        held[step].push(r);
+        if (names[step].add(page).size === 4) for (const one of held[step].splice(0)) one.end();
+        return;
+      }
+      r.writeHead(200, { "content-type": "text/html" }).end(`<script>
+const meet = (step) => fetch("/" + step + "?" + location.pathname.slice(1));
+window.__donePromise = meet("open").then(() => new Promise(requestAnimationFrame)).then(() => meet("painted")).then(() => "ok");
+</script>`);
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+    try {
+      const shots = ["a", "b", "c", "d"].map((name) => ({ url: `http://127.0.0.1:${server.address().port}/${name}`, name }));
+      const r = await capture(shots, tmp(), 320, 200, { browserArgs, limits: { done: 60000 } });
+      assert.deepStrictEqual(r.map((x) => x.status), Array(4).fill("ok"));
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test("a page behind another keeps its priority, so a busy computer does not stop it", { skip: process.platform !== "win32" && "it was seen on Windows", timeout: 120000 }, async (t) => {
+    const { findBrowser, launchBrowser, stopBrowser, tempDir } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    const profile = tempDir("mod-kit-preview-browser-"), { proc } = launchBrowser(profile, 320, 200);
+    let ws, id = 0;
+    const ask = (method, params = {}) => new Promise((ok) => {
+      const mine = ++id;
+      ws.addEventListener("message", (m) => { const j = JSON.parse(m.data); if (j.id === mine) ok(j.result); });
+      ws.send(JSON.stringify({ id: mine, method, params }));
+    });
+    // It runs when the time is over too. The process started here may have handed over to another and gone, so the
+    // browser itself is asked to close.
+    t.after(async () => {
+      if (ws?.readyState === WebSocket.OPEN) await Promise.race([ask("Browser.close"), new Promise((ok) => setTimeout(ok, 2000))]);
+      await stopBrowser(proc, profile);
+    });
+    let at = null;
+    for (const file = path.join(profile, "DevToolsActivePort"); !at && !t.signal.aborted; await new Promise((ok) => setTimeout(ok, 50))) at = fs.existsSync(file) && /^(\d+)\n(\S+)/.exec(fs.readFileSync(file, "utf8"));
+    ws = new WebSocket(`ws://127.0.0.1:${at[1]}${at[2]}`);
+    await new Promise((ok, no) => { ws.addEventListener("open", ok); ws.addEventListener("error", no); });
+    for (const name of ["a", "b", "c"]) await ask("Target.createTarget", { url: `data:text/html,${name}` });
+    await new Promise((ok) => setTimeout(ok, 1500));
+    const pages = (await ask("SystemInfo.getProcessInfo")).processInfo.filter((p) => p.type === "renderer");
+    assert.ok(pages.length >= 3, `${pages.length} pages`);
+    assert.deepStrictEqual(pages.filter((p) => os.getPriority(p.id) > os.constants.priority.PRIORITY_NORMAL), []);
+  });
+
+  test("a page that lost its frame, whenever that was, is opened again, and one that never shows it says so", async (t) => {
+    const { capture, findBrowser } = await load("capture.mjs");
+    try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
+    // What a page does with its frame each time it is opened. It loses it before the frames are counted, after that, while
+    // the picture waits for it to paint, or once it has painted; it draws it hidden, so it never paints; or it draws none.
+    const pages = {
+      changed: ["keep"], counted: ["counted", "keep"], asked: ["asked", "keep"], painting: ["painting", "keep"], painted: ["painted", "keep"],
+      hidden: Array(3).fill("hidden"), absent: Array(3).fill("absent"), mixed: ["counted", "painted", "painted"], inside: ["asked", "keep"],
+    };
+    const opened = Object.fromEntries(Object.keys(pages).map((name) => [name, 0]));
+    const server = http.createServer((q, r) => {
+      const step = pages[q.url.slice(1)]?.[opened[q.url.slice(1)]++];
+      r.writeHead(200, { "content-type": "text/html" }).end(`<script>
+const step = ${JSON.stringify(step ?? "keep")};
+const draw = () => new Promise((ok) => { const f = document.createElement("iframe"); f.sandbox = ""; f.srcdoc = "<b>drawn</b>"; f.hidden = step === "painting" || step === "hidden"; f.onload = () => ok(f); document.body.append(f); });
+window.__report = { iframes: 1 };
+let f;
+window.__donePromise = new Promise((ok) => addEventListener("load", ok)).then(async () => {
+  (await draw()).remove();
+  if (step !== "absent") f = await draw();
+  if (step === "counted") f.remove();
+  return "ok";
+});
+window.__framesInSight = () => {
+  if (step === "asked") f.remove();
+  if (step === "painting") setTimeout(() => f.remove(), 1000);
+  return 1;
+};
+window.__cropClip = () => { if (step === "painted") f.remove(); return null; };
+</script>`);
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const browserArgs = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+    try {
+      const take = (names, answer, more = []) => capture(names.map((name) => ({ url: `http://127.0.0.1:${server.address().port}/${name}`, name, crop: true })), tmp(), 320, 200, { browserArgs: [...browserArgs, ...more], limits: { answer } });
+      const lost = ["counted", "asked", "painting", "painted"], late = ["hidden", "absent"];
+      const [again, never] = await Promise.allSettled([take(["changed", ...lost], [10000, 60000, 60000]), take(late, [10000, 10000, 10000])]);
+      assert.deepStrictEqual(again.value?.map((x) => x.status), Array(5).fill("ok"), again.reason?.message);
+      assert.deepStrictEqual(never.value?.map((x) => x.status), ["1 of 1 interactive pictures were not painted within 10 s", "only 0 of 1 frames reached"], never.reason?.message);
+      assert.deepStrictEqual([...lost, ...late].filter((name) => opened[name] < 2), [], "each was opened again");
+      // Late once and then lost twice: it is opened as often as there are limits, and no more.
+      await assert.rejects(take(["mixed"], [10000, 60000, 60000]), /an interactive picture (went away while it was taken|in it)$/);
+      assert.strictEqual(opened.mixed, 3);
+      // A browser that keeps the frame in the page's own process says in another way that it is gone.
+      const [inside] = await take(["inside"], [10000, 60000, 60000], ["--disable-features=IsolateSandboxedIframes"]);
+      assert.deepStrictEqual([inside.status, opened.inside], ["ok", 2]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   test("shots asked for once the first are in come from the same browser", async (t) => {
     const { capture, findBrowser } = await load("capture.mjs");
     try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
     // The first page leaves a cookie: only the browser that got it sends it back.
-    const cookies = {};
-    const server = http.createServer((q, r) => { cookies[q.url] = q.headers.cookie; r.writeHead(200, { "content-type": "text/html", "set-cookie": "run=1" }).end(page); });
+    const cookies = {}; // of the first time each is asked for: a busy browser can open a page again
+    const server = http.createServer((q, r) => { if (!(q.url in cookies)) cookies[q.url] = q.headers.cookie; r.writeHead(200, { "content-type": "text/html", "set-cookie": "run=1" }).end(page); });
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const url = `http://127.0.0.1:${server.address().port}/`;
     try {

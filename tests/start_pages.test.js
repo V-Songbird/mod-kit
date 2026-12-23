@@ -4,6 +4,7 @@
  * modFrom: writes one page's skeleton, contract and test as a mod in a temp folder.
  * check: mod-check on each mod, all at once; it needs the engine's types, so it is skipped where none are found.
  * look: the preview of each, two at a time; it needs Claude Desktop and Claude Code, so it is skipped without them.
+ * long words: the band and the pane again, with words too long for their place and with nothing to list.
  */
 "use strict";
 const { describe, test, before, after } = require("node:test");
@@ -18,21 +19,24 @@ const ROOT = path.join(__dirname, "..");
 const PAGES = path.join(ROOT, "skills", "mod-native-guide", "references");
 const PREVIEW = path.join(ROOT, "scripts", "desktop-preview");
 
+const bandOf = (name) => `const readInfo = async (_: EngineInterface): Promise<Info> => ({ name: '${name}', detail: '2 changed files' })`;
+const paneOf = (items) => [
+  "const EMPTY: Data = { items: [], error: null }",
+  "const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1)}…` : text)",
+  "const summaryOf = (d: Data) => (d.items.length === 0 ? 'No notes' : d.items.length === 1 ? '1 note' : `${d.items.length} notes`)",
+  "const showMore = () => {}",
+  `const readAll = async (_: EngineInterface): Promise<Data> => ({ error: null, items: ${items} })`,
+].join("\n");
+
 const FILL = {
   band: {
     types: "export type Info = { name: string; detail: string }",
-    code: "async function load($: EngineInterface) { await update($, info, () => ({ name: 'main', detail: '2 changed files' })) }",
+    code: bandOf("main"),
     look: ["band"],
   },
   pane: {
-    types: "export type Data = { items: { id: string; label: string; where: string }[]; error: string | null }",
-    code: [
-      "const EMPTY: Data = { items: [], error: null }",
-      "const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1)}…` : text)",
-      "const summaryOf = (d: Data) => (d.items.length === 1 ? '1 note' : `${d.items.length} notes`)",
-      "const showMore = () => {}",
-      "const readAll = async (_: EngineInterface): Promise<Data> => ({ error: null, items: [1, 2, 3, 4, 5, 6].map((n) => ({ id: `n${n}`, label: `Note ${n}`, where: `src/file-${n}.ts:${n}` })) })",
-    ].join("\n"),
+    types: "export type Data = { items: { id: string; label: string; folder: string; file: string }[]; error: string | null }",
+    code: paneOf("[1, 2, 3, 4, 5, 6].map((n) => ({ id: `n${n}`, label: `Note ${n}`, folder: 'src/', file: `file-${n}.ts:${n}` }))"),
     look: ["pane my-pane"],
   },
   footer: { types: "", code: "const countNotes = async (_: EngineInterface): Promise<number | null> => 3", look: ["footer"] },
@@ -82,11 +86,11 @@ describe("the start pages' skeletons", () => {
   const dirOf = (kind) => path.join(tmp, `my-${{ footer: "chip", transcript: "rows" }[kind] ?? kind}`);
 
   /** The page's skeleton, contract and test, with what the page leaves to its reader, as a mod in `dir`. */
-  const modFrom = (kind, dir = dirOf(kind), isFilled = true) => {
+  const modFrom = (kind, dir = dirOf(kind), isFilled = true, code = FILL[kind].code) => {
     const page = fs.readFileSync(path.join(PAGES, `start-${kind}.md`), "utf8");
     const blocks = [...page.matchAll(/```tsx\n([\s\S]*?)```/g)].map((m) => m[1]);
     const contract = page.match(/`(declare module 'claude-code' \{[^`]*\})`/)?.[1];
-    const { types, code, copies = [], holes = [] } = FILL[kind];
+    const { types, copies = [], holes = [] } = FILL[kind];
     assert.strictEqual(blocks[0].match(/'#\.{6}'/g)?.length ?? 0, holes.length, `start-${kind}.md: one color for each hole`);
     for (const hex of isFilled ? holes : []) blocks[0] = blocks[0].replace("'#......'", `'${hex}'`);
     const own = types.match(/type (\w+)/)?.[1];
@@ -98,6 +102,14 @@ describe("the start pages' skeletons", () => {
     if (blocks[1]) fs.writeFileSync(path.join(dir, "tests", "page.test.tsx"), blocks[1]);
     for (const f of copies) if (guide) fs.copyFileSync(path.join(guide, f), path.join(dir, "hooks", f));
     return dir;
+  };
+
+  /** Why nothing can be drawn on this computer, or null. */
+  const cannotDraw = async () => {
+    const { findBrowser } = await load("capture.mjs");
+    const { findAsar } = await load("preview.mjs");
+    try { findBrowser(); await findAsar(); } catch (e) { return e.message; }
+    return noTypes || null;
   };
 
   before(() => {
@@ -115,10 +127,8 @@ describe("the start pages' skeletons", () => {
   });
 
   test("draw in the installed app with nothing refused and no diagnostic", async (t) => {
-    const { findBrowser } = await load("capture.mjs");
-    const { findAsar } = await load("preview.mjs");
-    try { findBrowser(); await findAsar(); } catch (e) { return t.skip(e.message); }
-    if (noTypes) return t.skip(noTypes);
+    const why = await cannotDraw();
+    if (why) return t.skip(why);
     const shots = path.join(tmp, "shots");
     const draw = async (kind) => {
       const r = await run([path.join(PREVIEW, "preview.mjs"), "--plugin", dirOf(kind), "--crop", "--shots", path.join(shots, kind)]);
@@ -141,5 +151,44 @@ describe("the start pages' skeletons", () => {
       refused("faint-theme", (code) => code.replace("muted: '#6a5f50'", "muted: '#d8cdb8'"), /^the mod logged: Theme not set: Desktop won't paint this theme/m),
     ];
     for (let i = 0; i < jobs.length; i += 2) await Promise.all(jobs.slice(i, i + 2).map((job) => job()));
+  });
+
+  // Each of these reached a session that had copied the page: a long name broke the band over three lines, a long path
+  // lost its file name, and an empty pane said twice that it was empty.
+  test("hold long words, and say once that there is nothing", async (t) => {
+    const why = await cannotDraw();
+    if (why) return t.skip(why);
+    const deep = "a-long-folder-name/".repeat(6);
+    /** What each mode drew: every word, and the right edge of the place that holds them. */
+    const drawn = async (kind, name, code) => {
+      const mod = modFrom(kind, path.join(tmp, name, `my-${kind}`), true, code);
+      const shots = path.join(tmp, "shots", name);
+      const r = await run([path.join(PREVIEW, "preview.mjs"), "--plugin", mod, "--crop", "--size", "560x900", "--shots", shots]);
+      assert.strictEqual(r.code, 0, `${name}: ${r.out}`);
+      return ["light", "dark"].map((mode) => {
+        const { texts, region } = JSON.parse(fs.readFileSync(path.join(shots, `preview-${mode}.json`), "utf8"));
+        return { texts, end: region.x + region.w, said: `${name}, ${mode}: ${JSON.stringify(texts)}` };
+      });
+    };
+    const row = (id, folder) => `{ id: '${id}', label: 'Note ${id}', folder: '${folder}', file: 'NotificationPreferences.tsx:12' }`;
+    const [band, pane] = await Promise.all([
+      drawn("band", "long-name", bandOf(deep)),
+      drawn("pane", "long-path", paneOf(`[${row("a", "src/")}, ${row("b", deep)}]`)),
+    ]);
+    const empty = await drawn("pane", "nothing", paneOf("[]"));
+
+    for (const { texts, end, said } of band) {
+      assert.deepStrictEqual(texts.map((x) => x.text.slice(0, 15)), ["a-long-folder-n", "2 changed files", "Refresh"], said);
+      for (const [i, x] of texts.entries()) {
+        assert.ok(x.h < 30 && Math.abs(x.y - texts[0].y) < 2, `the name and its detail share one line. ${said}`);
+        assert.ok(x.w > 40 && x.x + x.w <= (texts[i + 1]?.x ?? end), `nothing is squeezed out, lies over the next or leaves the band. ${said}`);
+      }
+    }
+    for (const { texts, end, said } of pane) {
+      const [short, long] = texts.filter((x) => x.text === "NotificationPreferences.tsx:12");
+      assert.ok(short.x + short.w < end - 100, `after a short folder the file name has room to spare, so it is whole. ${said}`);
+      assert.ok(long.w === short.w && long.x + long.w <= end, `the deep folder gives way, not the file name. ${said}`);
+    }
+    for (const { texts, said } of empty) assert.deepStrictEqual(texts.map((x) => x.text), ["No notes", "Refresh"], said);
   });
 });

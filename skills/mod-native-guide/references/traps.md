@@ -12,7 +12,7 @@ Read before choosing an approach. Each line: what you would expect, what happens
 | 4 | A hover card draws as written | On the band and rail the host strips border, background, padding, size and offsets and paints a native popover | CODE; OBS 2026-11-09 | Plain-ink Text in the card; no reliance on your own chrome there |
 | 5 | `hover.scope` lets several things share one hover | A scoped card is never lifted and never showed on the band. 6.28899 adds a scope-lighting path (`lightsHovers`) that only the dock pane turns on, so a scope may work there; the band still never lifts a scoped card | CODE (re-read 6.28899); OBS 5.11492; the dock case UNVERIFIED | One card per anchor |
 | 6 | `inverseText` on a dark chip reads as a tooltip | The host's card is light: the text vanished | OBS 2026-11-09; HARNESS (white ink on a white card in light) | No `inverseText` in cards |
-| 7 | `bodyColumns` is the width to lay out in | Wrong for the Desktop band (60 columns reported as under 42); right for a pane and in the terminal | OBS 2026-11-07/08 | Desktop band: one wrapping row |
+| 7 | `bodyColumns` is the width to lay out in | Wrong for the Desktop band (60 columns reported as under 42); right for a pane and in the terminal | OBS 2026-11-07/08 | Desktop band: one row that wraps, or whose one long word shrinks (start-band.md) |
 | 8 | A Button draws its `label` | Not when it has children: they draw in its place, in their own colors, and `label` is only the spoken name. Older builds ignored a child's color | HARNESS and CODE 19.39161.7; OBS 2026-11-04 | One or the other; say the state in the glyph or word, not only in color |
 | 9 | `variant="secondary"` is a distinct look | Identical to no variant: a quiet fill (5% black in light, 15% white in dark), no ring, no shadow inside a site | CODE; HARNESS; OBS (live capture: fill `#f2f2f2`, 28 px tall) | Still set it: it states intent and the terminal and future builds read it |
 | 10 | `variant="primary"` draws the native primary | Ink-filled, weight 500, same box as the others | CODE; HARNESS. Not seen in the app (a toast covered the only shot) | Ask for a screenshot the first time a mod uses it |
@@ -56,7 +56,7 @@ Read before choosing an approach. Each line: what you would expect, what happens
 ## Engine load and state
 
 - Every `$` op is spelled literally as `$.noun.event(...)` at the call site. `$.session.surface?.()` and casts refuse to load.
-- A helper in another file that receives `$` must be a `function` declaration, not an arrow.
+- A helper that receives `$` is declared at the top of its file, never inside `register`; in another file it must also be a `function` declaration, not an arrow (OBS 2.1.354).
 - `$.env.get` names are string literals.
 - Atom keys are declared in `types/index.d.ts`; an undeclared key is refused. Bump the `shape` tag when stored fields change.
 - Module variables are lost on reload and may be shared across sessions: state lives in `$.state` atoms.

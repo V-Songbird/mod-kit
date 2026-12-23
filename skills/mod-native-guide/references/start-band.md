@@ -8,17 +8,22 @@ Everything a standard `AbovePrompt` band needs, taken from the recipes, rules an
 - The row is a card the host draws: 48 px tall with one line, 12 px of padding at the sides, 14 px radius, the alpha-1 fill (light `#f3f3f3`, dark `#252525`; HARNESS 19.39161.7). Past 15 lines or half the window it scrolls. Draw no card, border or background of your own.
 - Every Button there is 28 px tall, a `plain` one too; band text stays at the default `body` size (recipe 16).
 - `dimColor` draws the secondary ink there, as elsewhere (HARNESS, OBS 5.11492): use it for labels and values (defaults table in recipes.md).
-- `bodyColumns` is not the band's real width on Desktop (OBS): draw one wrapping row and let the surface wrap it.
+- `bodyColumns` is not the band's real width on Desktop (OBS), so do not cut words by it there: let the one that can be long shrink to an ellipsis, as the skeleton does. That fits a name with its detail and an action. A band with more in it (a meter, chips) is one wrapping row (recipe 16).
 - Hover cards are lifted into native popovers: write plain `Text` in them (rule 7).
 - A row of text then only Buttons, as direct children, is reshaped into the host's notice layout (copy left, actions right). Buttons in their own Box draw as written. A status ribbon uses its own Box (desktop-sites.md, Native notice layout).
 
-## Skeleton (recipe 16, OBS `usage-ribbon`)
+## Skeleton (HARNESS 19.39161.7)
 
 ```tsx
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 const info = atom({ plugin: 'my-band', key: 'info' } as const, null as Info | null, { shape: 'info-1' })   // bump the shape when fields change
+
+async function load($: EngineInterface) {   // here, never inside `register`: the engine refuses to load a mod that hands `$` to a function declared there
+  const next = await readInfo($)
+  await update($, info, () => next)
+}
 
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
@@ -34,9 +39,9 @@ export const register: Register = (on) => {
     if (x === null) return next(e)                   // nothing to show yet
     const { Box, Text, Button } = $.ui.resolve(e)
     return (
-      <Box flexDirection="row" flexWrap="wrap" paddingX={1} columnGap={1} rowGap="xs" alignItems="center">
-        <Text key="name" weight="medium">{x.name}</Text>
-        <Text key="detail" dimColor tabular>{x.detail}</Text>
+      <Box flexDirection="row" paddingX={1} columnGap={1} alignItems="center">
+        <Box key="name" flexShrink={1} minWidth={0}><Text weight="medium" wrap="truncate-end">{x.name}</Text></Box>
+        <Box key="detail" flexShrink={0}><Text dimColor tabular>{x.detail}</Text></Box>
         <Box key="actions" flexDirection="row" flexGrow={1} justifyContent="flex-end" columnGap={1}>
           <Button key="a-refresh" variant="secondary" label="Refresh" onPress={() => load($)} />
         </Box>
@@ -46,7 +51,7 @@ export const register: Register = (on) => {
 }
 ```
 
-`load` writes `info` with `update`; the reading is yours. Export your `Info` type from `types/index.d.ts` and declare the atom beside it: `declare module 'claude-code' { interface PluginState { 'my-band': { info: Shaped<Info | null> } } }`. Leave out the actions Box when the band has no action. For its test, start from `examples/pane.test.tsx` of the bundled `plugin-authoring` skill and mount `component: 'AbovePrompt'` with no `requestId`. Filled in that way, this skeleton passes `mod-check` and draws with no diagnostic (Claude Code 2.1.354, Desktop 19.39161.7).
+`readInfo` is yours, declared beside `load`. Export your `Info` type from `types/index.d.ts` and declare the atom beside it: `declare module 'claude-code' { interface PluginState { 'my-band': { info: Shaped<Info | null> } } }`. Leave out the actions Box when the band has no action. For its test, start from `examples/pane.test.tsx` of the bundled `plugin-authoring` skill and mount `component: 'AbovePrompt'` with no `requestId`. Filled in that way, this skeleton passes `mod-check` and draws with no diagnostic, a long name included (Claude Code 2.1.354, Desktop 19.39161.7).
 
 ## Rules that decide a band's review
 

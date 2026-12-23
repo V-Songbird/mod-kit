@@ -16,12 +16,12 @@ The session panel's section head holds a title in `footnote` `medium`, a muted s
 
 - **Head row first**: the summary in `footnote` `medium`, then the pane's actions at the right in their own Box with `columnGap` (rules 3, 5). A list of a few rows keeps its action there, beside what it acts on.
 - **Pin a footer only for a list that fills the pane** (recipe 17): `minHeight: bodyRows` puts it at the foot of the dock, which for three rows is a screen away from them.
-- **Rows**: the label in body ink with `wrap="truncate-end"` inside `<Box flexGrow={1} minWidth={0}>` (rule 8); a short detail (a count, a time) trails in `footnote` `subtle` `tabular`; a long one (a path, a location) goes on a second line in `footnote` `subtle`, as the sidebar's described row does (codetab-surfaces.md, section 4). A row that does something is a `plain` Button with `hover={{ underline: true }}` (rule 5); a row that does nothing is Text.
+- **Rows**: the label in body ink with `wrap="truncate-end"` inside `<Box flexGrow={1} minWidth={0}>` (rule 8); a short detail (a count, a time) trails in `footnote` `subtle` `tabular`; a long one (a path, a location) goes on a second line in `footnote` `subtle`, as the sidebar's described row does (codetab-surfaces.md, section 4). Desktop always cuts a Text at its end (DOC 2.1.354), where a path has its file name, so draw the folder (`src/`) apart from the file with its line (`a.ts:12`) and let the folder give way first. A row that does something is a `plain` Button with `hover={{ underline: true }}` (rule 5); a row that does nothing is Text.
 - **Group heads** (recipe 6) only when each group holds several rows. A head over every single row doubles the list's height and says nothing (INF).
 - **Cap** at 5 rows, then a `plain dimColor` "Show more" with a hover underline (defaults table in recipes.md; native caps 5, 4, 4).
 - Ink: label plain, values and locations `subtle`, no accent ink for data (rule 1). Color only a state word, with the word (recipe 16).
 
-The whole of this layout has not been seen on a mod on screen: each part has (the head row is recipe 22's, the rows recipe 7's and 8's). Draw it in the Desktop preview before you stop.
+The whole of this layout has not been seen on a mod on screen: its parts have (the head row is recipe 22's, the rows recipe 7's and 8's), but the path in two pieces only in the preview (HARNESS 19.39161.7). Draw it in the Desktop preview before you stop.
 
 ## Skeleton
 
@@ -69,26 +69,27 @@ export const register: Register = (on) => {
           </Box>
           <Box key="actions" flexShrink={0} flexDirection="row" columnGap="xs">{refresh}</Box>
         </Box>
-        <Box key="list" flexDirection="column" gap="xs">
-          {shown.length === 0
-            ? <Text key="empty" color="subtle">No notes</Text>
-            : shown.map((x) => (
-                <Box key={`row-${x.id}`} flexDirection="column">
-                  <Box key={`label-${x.id}`} flexGrow={1} minWidth={0}>
-                    <Text wrap="truncate-end">{isTerminal ? cut(x.label, cols - 1) : x.label}</Text>
-                  </Box>
-                  <Text key={`where-${x.id}`} size="footnote" color="subtle" wrap="truncate-end">{x.where}</Text>
-                </Box>
-              ))}
+        {shown.length > 0 && <Box key="list" flexDirection="column" gap="xs">
+          {shown.map((x) => (
+            <Box key={`row-${x.id}`} flexDirection="column">
+              <Box key={`label-${x.id}`} flexGrow={1} minWidth={0}>
+                <Text wrap="truncate-end">{isTerminal ? cut(x.label, cols - 1) : x.label}</Text>
+              </Box>
+              <Box key={`where-${x.id}`} flexDirection="row">
+                <Box key="folder" flexShrink={10000} minWidth={0}><Text size="footnote" color="subtle" wrap="truncate-end">{x.folder}</Text></Box>
+                <Box key="file" flexShrink={1} minWidth={0}><Text size="footnote" color="subtle" wrap="truncate-end">{x.file}</Text></Box>
+              </Box>
+            </Box>
+          ))}
           {d.items.length > shown.length && <Button key="more" plain dimColor hover={{ underline: true }} onPress={showMore}>Show more</Button>}
-        </Box>
+        </Box>}
       </Box>
     )
   })
 }
 ```
 
-`readAll`, `summaryOf`, `showMore`, `cut` (recipe 7) and `EMPTY` are yours. Export your `Data` type from `types/index.d.ts` and declare each atom beside it: `declare module 'claude-code' { interface PluginState { 'my-pane': { data: Shaped<Data | null>; busy: Shaped<boolean> } } }`. The summary counts what the rows show: test it against them, starting from `examples/pane.test.tsx` of the bundled `plugin-authoring` skill, which mounts a pane and finds its words. Filled in that way, this skeleton passes `mod-check` and draws with no diagnostic (Claude Code 2.1.354, Desktop 19.39161.7).
+`readAll`, `summaryOf`, `showMore`, `cut` (recipe 7) and `EMPTY` are yours. For an empty list `summaryOf` says it ("No notes"), so nothing under it says it again. Export your `Data` type from `types/index.d.ts` and declare each atom beside it: `declare module 'claude-code' { interface PluginState { 'my-pane': { data: Shaped<Data | null>; busy: Shaped<boolean> } } }`. The summary counts what the rows show: test it against them, starting from `examples/pane.test.tsx` of the bundled `plugin-authoring` skill, which mounts a pane and finds its words. Filled in that way, this skeleton passes `mod-check` and draws with no diagnostic, a deep path and an empty list included (Claude Code 2.1.354, Desktop 19.39161.7).
 
 ## Rules that decide a pane's review
 

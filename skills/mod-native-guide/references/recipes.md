@@ -50,7 +50,7 @@ Use the wrapping `plain dimColor` exception only for long sets of actions; two o
 | Section head | Recipe 6 (`plain dimColor` Button with caret in label, count `footnote subtle tabular`) | `OBS` 5.11492 |
 | Row height | Whatever a `plain` Button row draws (20 px pane, 28 px band); do not pad rows with numeric margins | `HARNESS`, `OBS` native |
 | List cap | 5 rows, then a `plain dimColor` "Show more" / "Show less" Button with `hover={{ underline: true }}` | Native caps (4–5) |
-| Empty state | One `subtle` noun phrase without a period, left-aligned under the section head | Recipe 18 |
+| Empty state | One `subtle` noun phrase without a period, left-aligned under the section head, unless the head says it | Recipe 18 |
 | Error state | Whole body failed: plain-ink sentence with remedy + `secondary` "Refresh". Single failed row: `color="error"` | Recipe 18 |
 | `variant="primary"` | Only for actions that commit or send; two neutral actions are both `secondary`. Confirm with a live screenshot (`UNVERIFIED` in app) | Traps row 10 |
 | Narrow band | One `flexWrap="wrap"` row with `rowGap="xs"`; meters keep width and buttons wrap underneath | Recipe 16 |
@@ -383,7 +383,7 @@ on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
 })
 ```
 
-Return `next(e)` when the band has nothing to show. On Desktop, use one wrapping row; in the terminal, branch by `bodyColumns`. (Since engine 2.1.325, Desktop stacks per-plugin bands automatically without wrapping `{await next(e)}`.)
+Return `next(e)` when the band has nothing to show. On Desktop, use one wrapping row (a name with its detail stays on one line: start-band.md); in the terminal, branch by `bodyColumns`. (Since engine 2.1.325, Desktop stacks per-plugin bands automatically without wrapping `{await next(e)}`.)
 
 Composed status band with a word, meter, tooltip, and right-aligned actions:
 
@@ -433,12 +433,12 @@ const isPinned = !isTerminal && card !== undefined
 ```tsx
 if (err !== null) return <Box flexDirection="column" gap={1}><Text>{err}</Text><Box>{refresh}</Box></Box>
 if (data === null) return <Text color="subtle">{t.reading}</Text>
-// empty list, under its head:
+// empty list, under a head that does not say so:
 <Box paddingLeft={2}><Text color="subtle">{t.empty}</Text></Box>
 ```
 
 - **Loading:** one muted line ending in `"…"`, no spinner glyphs.
-- **Empty:** one muted line in place of the list (`"No branches match"`), never a missing section.
+- **Empty:** one muted line in place of the list (`"No branches match"`), never a missing section; when the head already says it, no second line.
 - **Error:** whole-body failure uses wrapping plain ink + a `secondary` Refresh button; a single failed row inside a working view uses wrapping `color="error"`.
 - **Pending:** one dim line, never a colored card before a verdict exists.
 

@@ -2,35 +2,31 @@
 
 ## What was measured, and what is installed now
 
-| Thing | Measured | Where |
+| What | Build | How |
 |---|---|---|
-| Claude Desktop (Code tab) | 6.28899.6 (first read on 5.11492.5) | its renderer bundle, read and drawn on a test page; tokens rebuilt and about 60 engine values re-read on 6.28899 (2026-11-26) |
-| Claude Desktop renderer (code reads only) | 18.19841.1.0 | its renderer bundle: the transcript-row asks (`mounts-and-transcript.md` section 2a), the message ids of the topic index (`native-components.md`), the Workflow, StructuredOutput and `start_session` rows (`agents-and-sessions.md`), and the command list with `/reload-plugins`; nothing drawn or seen on screen |
-| Claude Desktop renderer | 18.57950.1.0, against 18.35363.2.0 and the 6.28899 tables | design tokens and stylesheet selectors compared with `scripts/mod-drift.mjs`'s comparator (2026-12-09): 9 tokens added, the dark `focus-shadow` family lost its `--cds-focus-halo` hook with the same default, 224 selectors added or removed, none named in these references. Each single-hex color row of `desktop-tokens.md` resolved by the build's main stylesheet in Edge, light and dark (HARNESS): on the layer Desktop shows, `text-muted` and dark `text-danger` changed, the rest held, and the base layer now resolves to that layer; those lines carry the new values. The Desktop preview draws the six mod-works mods on this build |
-| Engine inside Desktop | 2.1.330 (first read on 2.1.325) | its binary and its bundled `plugin-authoring` types; themes, validators and limits re-read on 2.1.330; the 2.1.332 types for agents, workflows and transcript rows; the files of one Workflow run of 2.1.334 |
-| Native app and mods on screen | Desktop 4.16336 and 5.11492.5; spot checks on 6.28899.6 and engine 2.1.330 | 51 screenshots, light and dark, measured to the pixel; on 6.28899.6, 11 more for the values the re-measure changed |
-| Desktop preview | Loopback page, drawing and size limits: 6.28899.6, engine 2.1.330 / 2.1.332. Validator refusal rules: read in 18.19841.1.0 code; the preview runs the installed build's own validator, found on 18.19841.1.0, 18.57950.1.0 and 19.9903.1.0. On 19.9903.1.0 (2026-12-11) the preview reproduced the two band preview fixtures pixel for pixel; its tokens and selectors were not compared | the installed app's own code and wire validator on a loopback page, fed live from `claude -p` or JSON ([Desktop preview](desktop-preview.md#desktop-preview)) |
-| Docs pages | 2026-11-24 | the nine mods pages, compared with `plugin-authoring` 2.1.330 (`doc-only.md`) |
+| Colors, control sizes, spacing, `Progress`, Button children and gaps | Claude Desktop 19.39161.7, engine 2.1.354 | resolved and drawn by the installed app's own code and stylesheets, light and dark (HARNESS, 2026-12-22) |
+| The API: elements, props, limits, events | Claude Code 2.1.354 | these pages checked against its bundled `plugin-authoring` guide and types (DOC, 2026-12-22) |
+| Desktop's code | 5.11492 to 19.39161.7 | each CODE line names its build; transcript rows and agent records come from 18.19841 and engine 2.1.332 |
+| On screen | Desktop 4.16336, 5.11492.5 and 6.28899.6 | 62 screenshots, light and dark, measured to the pixel. Nothing newer was seen on screen |
+| Anthropic's mods pages | 2026-11-24 | nine pages, compared with `plugin-authoring` 2.1.330 (`doc-only.md`) |
 
-On 2026-11-24 the installed build was Desktop 6.28899.6 with engine 2.1.330. On 2026-11-26 its code and its test-page drawing were re-measured: the design tokens in full, about 60 engine values, and the test page's 28 trees; changes are marked "6.28899" or "2.1.330" in the references. Screenshots then checked the changed values that a screen can show: the brand fill, the danger ink, a hover card in a dock pane and the terminal's pale meter track all match the code (OBS 6.28899.6 and 2.1.330, each marked where it sits). Every other OBS value keeps its older build. Building one theme added OBS on that build for themes alone: a `Shader` over an `Svg` draws in light and in dark, the Svg's `@media` follows the mode, the glass frosts the chat column, and the shader plays live (`themes.md`). Sound, the click effect and reduced motion stay unseen there. Every px, color and behavior below holds for the build its label names. Check `$.session.version()` (or `claude --version`) and treat a value on a newer build as likely, not certain. Lines marked 18.19841 are CODE reads only: nothing on that build was seen on screen.
+The [Desktop preview](desktop-preview.md#desktop-preview) draws with the installed app, so its picture is never older than the app. A value here holds for the build its label names: on a newer one treat it as likely, and trust the picture. Older lines may name a compact size or a base color layer; both are gone, so those figures are history.
 
 Every claim carries one label. Trust them in this order.
 
 - **OBS**: seen on screen, in a screenshot or a live run.
 - **HARNESS**: drawn by Desktop's own tree builder and stylesheets on a test page, outside the app, and measured. Real code, not the real app.
 - **CODE**: read in the binary of the build named. Re-check after an update.
-- **DOC**: stated by Anthropic's pages, the bundled `plugin-authoring` skill or its engine types (`claude-code.d.ts`), and not measured. Name the build, as in DOC 2.1.332; a claim read only from the types is DOC.
+- **DOC**: stated by Anthropic's pages, the bundled `plugin-authoring` skill or its engine types (`claude-code.d.ts`), and not measured.
 - **MOD**: stated in a community mod's source or README at the commit named, and not measured (`themes.md`, and rule 22 below).
 - **INF**: inferred from code or records.
-- **UNVERIFIED**: inferred, or stated and nobody has seen it where a look rests on it. Never ship a look that rests on one without a screenshot.
+- **UNVERIFIED**: nobody has seen it. Never ship a look that rests on one without a screenshot.
 
-Where these references mention *project checks* or *allow-lists*, read them as `scripts/mod-check.mjs` and your project's approved exception lists (`--exceptions` / `--allow`).
-
-Desktop draws at the comfortable density with the second color layer (neutral grays, alpha inks); every px and color below is that variant unless it says compact or base. Desktop 6.28899 removed the density setting and kept only the comfortable sizes, so a compact figure is history and never applies.
+*Project checks* and *allow-lists* in these pages mean `scripts/mod-check.mjs` and your project's approved exceptions (`--exceptions`, `--allow`).
 
 ## The contract
 
-A mod cannot write CSS, fonts, pixels or DOM. It returns a tree of `Box`, `Text`, `Button`, `Input`, `Select`, `Svg`, `Link`, `Code`, `Markdown`, `Client` with a closed set of props. Desktop turns that tree into its own DOM and styles it with its design tokens; the terminal turns it into cells. So "native" means two things:
+A mod cannot write CSS, fonts, pixels or DOM. It returns a tree of `Box`, `Text`, `Button`, `Input`, `Select`, `Link`, `Code`, `Markdown`, `Progress`, `Svg`, `Image` and `Client`, each with a closed set of props. Desktop turns that tree into its own DOM and styles it with its design tokens; the terminal turns it into cells. So "native" means two things:
 
 1. Pick the tree shape, steps and theme keys that the host maps to its own tokens. Never approximate a native control with glyphs or raw hex when an element or key exists.
 2. Know where the host's mapping breaks, and write around it. `traps.md` is the list.
@@ -44,8 +40,8 @@ A mod cannot write CSS, fonts, pixels or DOM. It returns a tree of `Box`, `Text`
 5. **Space with steps, color with keys, size with roles** (tables below). No raw px, no hex, no all-caps.
 6. **Write every state**: loading, empty, zero, error, narrow, both themes, both surfaces.
 7. **Word it natively**: sentence case, "…", curly apostrophes, the interface language.
-8. **Run the checks** under [Verification](verification-and-probe.md#verification) (`scripts/mod-check.mjs`, one call), and the [Desktop preview](desktop-preview.md#desktop-preview) for a Desktop look. Tests, checks and the preview never prove a look.
-9. **Get screenshots**: Desktop light and dark, and the terminal. Record what was and was not seen.
+8. **Run the checks** under [Verification](verification-and-probe.md#verification) (`scripts/mod-check.mjs`, one call), **and look at the [Desktop preview](desktop-preview.md#desktop-preview)**. A passing check says nothing about the look.
+9. **Get screenshots** of the real app for what the preview cannot show, and of the terminal. Record what was and was not seen.
 
 For a new control, layout or theme look nobody has approved, show three mockups first, or one sheet that compares the options, and let the person choose. Building one theme, the looks nobody asked for were undone, and the ones picked from a mockup or a comparison sheet stayed (OBS 6.28899.6). For a material or a texture, ask for a reference photo before the first draft.
 
@@ -66,13 +62,13 @@ Details per site, both surfaces: `desktop-sites.md`, `terminal.md`.
 
 ## Rules that decide most reviews
 
-1. **Theme keys, not hex.** Each hex needs a reason per value and an entry in your project's list of approved exceptions. On Desktop a key follows light and dark; a hex cannot, since the render event carries no theme. A theme is the exception by nature: its `makeColors` inputs, message colors and `glass.tint` are raw (`themes.md`). In a mod that calls `theme.set(`, the color check lists those as `theme-input` without failing, unless their file also paints a prop by name (`color={x}`); it still fails a raw color given to a painting prop such as `color` or `backgroundColor`, and skips the generated `make-colors.js`.
+1. **Theme keys, not hex.** Each hex needs a reason per value and an entry in your project's list of approved exceptions. On Desktop a key follows light and dark; a hex cannot, since the render event carries no theme. The color check passes the 23 typed keys and four untyped ones that paint everywhere: `userMessageBackground`, `composerSidebarBackground`, `rate_limit_fill`, `rate_limit_empty`. Any other name paints plain ink and says nothing. A theme is the exception by nature: its `makeColors` inputs, message colors and `glass.tint` are raw (`themes.md`). In a mod that calls `theme.set(`, the check lists those as `theme-input` without failing, unless their file also paints a prop by name (`color={x}`); it still fails a raw color given to a painting prop, and skips the generated `make-colors.js`.
 2. **Steps, not numbers, for vertical space.** `xs sm md lg xl` on the parent's `gap` or the block's margin. A number is half a line on Desktop and a whole row in the terminal.
-3. **Give every row of Buttons an explicit `columnGap`** (and `rowGap="xs"` when it wraps). The types promise an automatic gap; Desktop draws 0 px and the Buttons touch (HARNESS, CODE, OBS).
-4. **A Button's state lives in its text and `dimColor`**, never in a child Text's ink: Desktop ignores it on a labelled Button (OBS).
+3. **Give every row of Buttons an explicit `columnGap`** (and `rowGap="xs"` when it wraps). With none, Desktop puts 8 px between Buttons but nothing between `plain` ones, which touch (HARNESS 19.39161.7), and the terminal puts none at all.
+4. **A Button's state shows in its text, not in color alone**: `◉` or `○`, `▾` or `▸`, and `dimColor` when it is off. A child `Text` keeps its own ink; a `label` beside children is then only the spoken name (HARNESS 19.39161.7). Desktop 5.11492 drew the `label` instead.
 5. **An action has a `variant`**: `primary` for the one main action, `secondary` for the others; a Button with no variant draws exactly as `secondary`. `plain` is for text-like controls (rows, toggles, links) and takes `hover={{ underline: true }}`.
-6. **Meters are Boxes**: a thin round track with a fill child, never block glyphs, never `Progress`. Desktop draws `Progress` as a square bar in text ink that no native meter looks like (CODE, HARNESS).
-7. **Tooltips are hover cards**: a visible keyed Box with an absolute `display="none"` Box inside and `hover={{ display: 'flex' }}`. On the band and the rail the host lifts and restyles the card, so write plain `Text` in it. In a dock pane the card draws as written and needs a border, a solid `backgroundColor` and keyed rows (OBS 5.11492; `recipes.md` recipe 5). No hover `scope`.
+6. **A level is a meter of Boxes, a task is `Progress`.** A level, such as usage against a limit, is a thin round track with a fill child, never block glyphs. `Progress` is for a task moving toward done: Desktop draws its label, the percent and a square 6 px blue bar on a gray track (HARNESS 19.39161.7).
+7. **Tooltips are hover cards**: a visible keyed Box with an absolute `display="none"` Box inside and `hover={{ display: 'flex' }}`. On the band and the rail the host lifts and restyles the card, so write plain `Text` in it. In a dock pane the card draws as written and needs a border, a solid `backgroundColor` and keyed rows (OBS 5.11492; `recipes.md` recipe 5). No hover `scope`: only a dock pane answers it (CODE 19.39161.7), and a scoped card on the band never opens (HARNESS 19.39161.7).
 8. **One line, ends in "…"**: `wrap="truncate-end"` inside `<Box flexGrow={1} minWidth={0}>`. On Desktop let rows wrap with `flexWrap`; tier by column count only in the terminal.
 9. **Sentence case, the host's type roles**: `size="footnote"` for secondary lines, `caption` for hints, `weight="medium"` for the selected thing. Never `bold` caps labels. Code markers and acronyms such as TODO or JSON stay in capitals; the look check knows a short list of them.
 10. **Mute with `dimColor`** (band and transcript) or `color="subtle"` (inside a pane). On Desktop both draw the same ink today (HARNESS); they differ in the terminal, so keep the distinction.
@@ -84,9 +80,9 @@ Details per site, both surfaces: `desktop-sites.md`, `terminal.md`.
 16. **Keep brand names, first-party marks and the plugin's name out of UI text.** The host already adds the plugin's name to toasts, status lines and commands, and `Claude`, `Anthropic` and the first-party `✻` mark belong to the app, not a mod.
 17. **Keys on everything in a list**, siblings in a Box (never a fragment), `alt` non-empty on every Svg.
 18. **State in `$.state` atoms**, never module variables; a draft atom behind every Input. A `get` during a render subscribes the site, so a later `set` redraws it.
-19. **Redraw is the mod's job.** Desktop never re-asks a site on a timer. Invalidate on the event that changes the value. A transcript row is re-asked at most once a second; a band or a pane as fast as it invalidates, so throttle there (CODE, `engine-behaviour.md`).
-20. **Stay inside the tree limits**: under 2,000 nodes, depth 32 and 262,144 characters, or Desktop refuses the whole answer and the site clears (CODE, 5.11492 and 6.28899). Desktop 18.19841 bounds a mod's tree more widely: 160,000 entries counted through `children` and 35 levels (function `ke`), and 262,144 characters of text in each child of a top `Box` (function `pt`), both called from `Pt` (CODE 18.19841; [Desktop preview](desktop-preview.md#desktop-preview)). Keep to the 6.28899 figures, which fit inside 18.19841's bounds too (INF). The pages give larger numbers, which are the terminal's (`doc-only.md`, last section). Cap lists at 4 to 6 rows and a "Show more".
-21. **One `hotkey` per Button, unique in the site**: one character `0-9a-z`. It fires only from inside the site, never with Ctrl, Meta or Alt, and never while the person types in a field.
+19. **Redraw is the mod's job.** Desktop never re-asks a site on a timer. Invalidate on the event that changes the value, and fold quick changes yourself: the types cap redraws at ten a second (DOC 2.1.354), and a transcript row is re-asked at most once a second (CODE, `engine-behaviour.md`).
+20. **Stay inside the tree limits**: under 2,000 nodes and depth 32, which every build read so far draws; past its own bound the host refuses the whole answer and the site clears (CODE 5.11492 to 18.19841). Text is never refused: a tree draws its first 100,000 characters and says how much it cut (DOC 2.1.354). Cap lists at 4 to 6 rows and a "Show more".
+21. **One `hotkey` per Button, unique in the site**: one digit, lowercase letter or ASCII punctuation mark (DOC 2.1.354). It fires only from inside the site, never with Ctrl, Meta or Alt, and never while the person types in a field.
 22. **A redraw restarts every animation.** A tree that differs from the last one restarts each `animation`, `transition` and SMIL clock in its Svgs, which shows as a brief flash of the whole picture (MOD, garden's README, 2.1.325; the Desktop preview counts an Svg's clock from the tree's last change, HARNESS 6.28899.6). Keep motion out of a tree that changes on each tool call or tick: redraw only on the events that change the picture, carry each loop's phase in a negative `animation-delay`, and draw a finished picture under `prefers-reduced-motion: reduce`. A theme's scene adds its own limits: `themes.md`, Motion across redraws.
 
 ## Quick tables
@@ -101,7 +97,7 @@ Details per site, both surfaces: `desktop-sites.md`, `terminal.md`.
 | `lg` | 28 px | 16 px | 3 | 1 |
 | `xl` | 40 px | 24 px | 4 | 2 |
 
-Desktop numbers: horizontal `n` is `n ch` (7.5 px each); a vertical margin, padding or gap `n` is `n × 0.5 lh` (10 px each); a `height={n}` is `n` whole lines (20 px each). The step is the contract; a mod never needs the px. The pages say step names need 2.1.299 or later (DOC).
+Desktop numbers: horizontal `n` is `n ch` (7.5 px each); a vertical margin, padding or gap `n` is `n × 0.5 lh` (10 px each); a `height={n}` is `n` whole lines (20 px each). The step is the contract; a mod never needs the px.
 
 ### Text roles (HARNESS: size / line height)
 
@@ -121,7 +117,7 @@ Weights: regular 400, medium 500, semibold 580; `bold={true}` draws as semibold.
 |---|---|---|---|
 | (none) | text-primary | default ink | main text |
 | `dimColor` | text-secondary | `inactive` | secondary text |
-| `subtle` | the same ink as `dimColor` on the color layer (HARNESS) | dark gray | values, counts inside a pane |
+| `subtle` | the same ink as `dimColor` | dark gray | values, counts inside a pane |
 | `suggestion` | text-accent | periwinkle | "on" ink, links, primary Button in terminal |
 | `success` / `warning` / `error` | text-success / text-warning / text-danger | green / yellow / red | state words and marks |
 | `promptBorder` | border-strong | gray | card and track borders |
@@ -136,26 +132,20 @@ The ones that cost the most time. Full list with evidence: `traps.md`. Where the
 
 | The types or docs say | What happens |
 |---|---|
-| Buttons in a gapless row get `xs` between them | No gap on Desktop: they touch (HARNESS, CODE, OBS) |
-| `Progress` is the surface's progress bar | Desktop gets the CLI's lowering: a square bar in text ink, its track invisible on a card (CODE, HARNESS) |
+| Buttons in a gapless row get `xs` between them | Not `plain` ones: they touch (HARNESS 19.39161.7) |
 | A plain sentence stays in the sans face | One Text with a run of two spaces turns its sibling lines mono (HARNESS) |
 | A hover card is what the mod drew | On the band the host strips its border, background, padding and offsets and paints a native popover (CODE, OBS). In a dock pane it draws as written, and without a background it is transparent (OBS 5.11492) |
 | One key for a Box's border and its background gives one flat color | A translucent key doubles where the border lies over the background. Give the ring the surface's key (recipe 2) or put the background on a child (recipe 1) (OBS 5.11492) |
-| `hover.scope` shares a hover | A scoped card never shows on the band (CODE, OBS) |
-| A child Text's color shows in a Button | Ignored on a labelled Desktop Button (OBS) |
+| `hover.scope` shares a hover | A scoped card never opens on the band (HARNESS 19.39161.7) |
 | A toast shows for 4 s | The Code tab shows it at least 6 s (CODE, 5.11492 and 6.28899) |
-| `$.ui.invalidate` is throttled to 10 a second | A Desktop band or pane redraws as fast as it invalidates (CODE, 5.11492 and 6.28899) |
 | `$.session.compact` compacts | Refused as headless; use `$.command.run({ command: 'compact' })` (OBS) |
 | A Button inside a `Client` is a button | Bare text on Desktop whatever its `variant` (OBS) |
 
 ## Themes
 
-The API lives in bundled `look.md`; this section tracks build changes since 2.1.325 (`DOC`). For live Desktop 6.28899.6 `OBS`/`CODE` findings, shader budgeting, sound and a shipping checklist, read `themes.md`. Settle any theme look with real light/dark screenshots and live listening.
+The API lives in the bundled `look.md`; what themes met on Desktop, shader budgets, sound and a shipping checklist are in `themes.md`. Settle any theme look with real light and dark screenshots and live listening.
 
-- History (DOC, interface page): 2.1.319 replaced `$.ui.backdrop` with `$.theme.set` and `$.theme.clear`. Before 2.1.323 a backdrop named `id` instead of `scene`, and `overrideColorScheme` sat in `backdrop` as `colorScheme`. Colors reach the Code tab from 2.1.324.
-- New in the 2.1.330 bundled skill, and not in the 2.1.325 one measured here (DOC): `sound` (`ThemeSound`: an ambience and cues, numbers and never a file), `style` (`ThemeStyle`, `ThemeMessageRule`: the conversation's own rows restyled, plus four message colors that go in `colors.inputs` after `makeColors`), and a `Shader` around a scene with the `ui.pointer` event. Read `look.md`, sections Sound, Style and "A scene that answers the pointer".
-- Gone in 2.1.330: the `{ image }` still ground (`ThemeImage` has no hit in the 2.1.330 types). A ground is a color, gradient or vector, or draw a scene.
-- Stricter in 2.1.330 (DOC): a scene is pure vector with no embedded pictures or fonts, and plain comments; reduced motion draws it with no animation; a refused scene still answers `isDrawn: true`, and only the debug log says why.
-- An older build throws on `sound` or `style`: catch it and set the theme again without them, as `look.md` shows.
-- Third-party providers on Desktop 5.11492.5 or earlier keep the app's colors (DOC). To take colors off: `doc-only.md`, interface.
+- A scene is pure vector, with no embedded pictures or fonts. A refused scene still answers `isDrawn: true`, and only the debug log says why (DOC 2.1.330).
+- An engine before 2.1.330 throws on `sound` or `style`: catch it and set the theme again without them, as `look.md` shows.
+- To take a theme's colors off: `doc-only.md`, interface.
 - Recoloring Claude is for a person who asks for it. Never set a theme as a side effect of another mod's job.

@@ -15,7 +15,7 @@ Everything a standard dock pane needs, taken from the recipes, rules and measure
 The session panel's section head holds a title in `footnote` `medium`, a muted summary at the right, and its actions (native-components.md, Session panel). A row is the label in body ink, truncated, with a trailing detail in `footnote`, muted and tabular.
 
 - **Head row first**: the summary in `footnote` `medium`, then the pane's actions at the right in their own Box with `columnGap` (rules 3, 5). A list of a few rows keeps its action there, beside what it acts on.
-- **Pin a footer only for a list that fills the pane** (recipe 17, OBS in Foreman's pane): `minHeight: bodyRows` puts it at the foot of the dock, which for three rows is a screen away from them.
+- **Pin a footer only for a list that fills the pane** (recipe 17): `minHeight: bodyRows` puts it at the foot of the dock, which for three rows is a screen away from them.
 - **Rows**: the label in body ink with `wrap="truncate-end"` inside `<Box flexGrow={1} minWidth={0}>` (rule 8); a short detail (a count, a time) trails in `footnote` `subtle` `tabular`; a long one (a path, a location) goes on a second line in `footnote` `subtle`, as the sidebar's described row does (codetab-surfaces.md, section 4). A row that does something is a `plain` Button with `hover={{ underline: true }}` (rule 5); a row that does nothing is Text.
 - **Group heads** (recipe 6) only when each group holds several rows. A head over every single row doubles the list's height and says nothing (INF).
 - **Cap** at 5 rows, then a `plain dimColor` "Show more" with a hover underline (defaults table in recipes.md; native caps 5, 4, 4).
@@ -58,7 +58,7 @@ export const register: Register = (on) => {
 
     if (d === null) return <Text color="subtle">Readingâ€¦</Text>                       // recipe 18
     if (d.error !== null && d.items.length === 0)
-      return <Box flexDirection="column" gap="sm"><Text>{d.error}</Text><Box key="err" flexDirection="row">{refresh}</Box></Box>
+      return <Box flexDirection="column" gap="sm"><Text key="why">{d.error}</Text><Box key="err" flexDirection="row">{refresh}</Box></Box>
 
     const shown = d.items.slice(0, 5)
     return (
@@ -88,7 +88,7 @@ export const register: Register = (on) => {
 }
 ```
 
-`readAll`, `summaryOf`, `showMore`, `cut` (recipe 7), `EMPTY` and the `Data` type are yours. Declare each atom in `types/index.d.ts`, as `plugin-authoring` shows: `declare module 'claude-code' { interface PluginState { 'my-pane': { data: Shaped<Data | null>; busy: Shaped<boolean> } } }`. The summary counts what the rows show: test it against them. This skeleton, filled in that way, passes `mod-check` (validate, colors, look, types) on Claude Code 2.1.341.
+`readAll`, `summaryOf`, `showMore`, `cut` (recipe 7) and `EMPTY` are yours. Export your `Data` type from `types/index.d.ts` and declare each atom beside it: `declare module 'claude-code' { interface PluginState { 'my-pane': { data: Shaped<Data | null>; busy: Shaped<boolean> } } }`. The summary counts what the rows show: test it against them, starting from `examples/pane.test.tsx` of the bundled `plugin-authoring` skill, which mounts a pane and finds its words. Filled in that way, this skeleton passes `mod-check` and draws with no diagnostic (Claude Code 2.1.354, Desktop 19.39161.7).
 
 ## Rules that decide a pane's review
 
@@ -97,4 +97,4 @@ Keys on every row and sibling, never a fragment (rule 17); sentence case and "â€
 ## Check and look
 
 1. `node "<plugin root>/scripts/mod-check.mjs" --json <mod>`: validate, your tests, colors, look and types in one call. Do not run them again by hand.
-2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --crop --shots <dir>` draws the pane the mod opens, under the host's head, and prints `diagnostics <mode>: none` or the codes. Look at `<dir>/preview.png` (light and dark side by side) once. A pane opened by a press needs `--press <key>`.
+2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --crop --shots <dir>` draws the pane under the host's head, and every other place the mod draws in. Look at `<dir>/preview.png` (light beside dark), fix what is wrong, and draw it again. A pane that a press opens is drawn as it is before that; `--press <key>` shows it opened.

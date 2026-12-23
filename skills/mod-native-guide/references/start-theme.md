@@ -20,33 +20,36 @@ import type { Register, ThemeSetArgs, ThemeStyle } from 'claude-code'
 import { makeColors } from './make-colors.js'
 
 const PLUGIN = 'my-theme'                       // the name in plugin.json
-const SCENE_NAME = 'calm-mist'                  // a hyphen, like every id in the scene
+const SCENE_NAME = 'corner-scene'               // a hyphen, like every id in the scene
 
-const palette = makeColors({
-  label: 'Calm mist',
-  roles: { accent: '#3f7a72', danger: '#b04a3f', success: '#4f7f4a', warning: '#a8771c', pro: '#6a5a94' },
-  light: { gray: { anchors: { 'surface-0': '#e9eeeb', 'surface-1': '#eff3f0', 'surface-2': '#f6f8f6', 'text-primary': '#1d2925', 'text-secondary': '#3b4944', 'text-muted': '#55635d' } } },
-  dark: { gray: { anchors: { 'surface-0': '#161c1b', 'surface-1': '#1b2220', 'surface-2': '#202826', 'surface-3': '#252e2c', 'text-primary': '#e5ece8', 'text-secondary': '#bdc8c3', 'text-muted': '#97a59f' } } },
-})
+// Each `#......` is a hole: take the color from the subject asked for. makeColors throws while one is left, so the mod
+// does not load. In each mode `page` is the darkest surface, `ink` the strongest text and `muted` the faintest, about
+// 5:1 on the page.
+const LIGHT = { page: '#......', ink: '#......', muted: '#......' }
+const DARK = { page: '#......', ink: '#......', muted: '#......' }
+const ROLES = { accent: '#......', danger: '#......', success: '#......', warning: '#......', pro: '#......' }
 
-// One scene for both modes: it reads the mode itself. Subjects sit in the corners.
+const anchors = (m: typeof LIGHT) => ({ gray: { anchors: { 'surface-0': m.page, 'text-primary': m.ink, 'text-muted': m.muted } } })
+const palette = makeColors({ label: 'My theme', roles: ROLES, light: anchors(LIGHT), dark: anchors(DARK) })   // label: the name people see
+
+// One scene for both modes: it reads the mode itself. The two glows only show where a subject can sit: draw yours there.
 const SCENE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
 <style>
-.mist-ground { fill: #e8eeeb; } .mist-a { stop-color: #b9d6cf; } .mist-b { stop-color: #cdd9ea; }
+.ground { fill: ${LIGHT.page}; } .near { stop-color: ${ROLES.accent}; } .far { stop-color: ${ROLES.pro}; }
 .drift-1 { animation: drift-one 70s ease-in-out infinite alternate; }
 .drift-2 { animation: drift-two 90s ease-in-out infinite alternate; }
 @keyframes drift-one { to { transform: translate(60px, 40px); } }
 @keyframes drift-two { to { transform: translate(-70px, 30px); } }
-@media (prefers-color-scheme: dark) { .mist-ground { fill: #141a19; } .mist-a { stop-color: #23443f; } .mist-b { stop-color: #25304a; } }
+@media (prefers-color-scheme: dark) { .ground { fill: ${DARK.page}; } }
 @media (prefers-reduced-motion: reduce) { .drift-1, .drift-2 { animation: none; } }
 </style>
 <defs>
-<radialGradient id="mist-grad-a"><stop offset="0" class="mist-a"/><stop offset="1" class="mist-a" stop-opacity="0"/></radialGradient>
-<radialGradient id="mist-grad-b"><stop offset="0" class="mist-b"/><stop offset="1" class="mist-b" stop-opacity="0"/></radialGradient>
+<radialGradient id="glow-near"><stop offset="0" class="near" stop-opacity=".3"/><stop offset="1" class="near" stop-opacity="0"/></radialGradient>
+<radialGradient id="glow-far"><stop offset="0" class="far" stop-opacity=".3"/><stop offset="1" class="far" stop-opacity="0"/></radialGradient>
 </defs>
-<rect class="mist-ground" x="-200" y="-200" width="2000" height="1400"/>
-<g class="drift-1"><ellipse cx="180" cy="160" rx="520" ry="420" fill="url(#mist-grad-a)"/></g>
-<g class="drift-2"><ellipse cx="1450" cy="860" rx="560" ry="440" fill="url(#mist-grad-b)"/></g>
+<rect class="ground" x="-200" y="-200" width="2000" height="1400"/>
+<g class="drift-1"><ellipse cx="180" cy="160" rx="520" ry="420" fill="url(#glow-near)"/></g>
+<g class="drift-2"><ellipse cx="1450" cy="860" rx="560" ry="440" fill="url(#glow-far)"/></g>
 </svg>`
 
 const LOOK: ThemeSetArgs = {
@@ -81,12 +84,12 @@ export const register: Register = (on) => {
     if (e.surface !== 'desktop' && e.surface !== 'mobile') return next(e)
     if (e.props.plugin !== PLUGIN || e.props.scene !== SCENE_NAME) return next(e)
     const { Svg } = $.ui.resolve(e)
-    return <Svg source={SCENE} alt="Soft mist drifting slowly in the corners" />
+    return <Svg source={SCENE} alt="Two soft glows drifting in the corners" />
   })
 }
 ```
 
-The palette and the scene are placeholders: choose hues and a subject for what was asked, then keep the shape. In the first sessions run on this page, all 3 themes kept the placeholder palette within a few units. A theme needs no `types/index.d.ts` unless it keeps state. This skeleton, with and without `STYLE`, passes `mod-check` (validate, colors, look, types) on Claude Code 2.1.341, and the Desktop preview draws it with no diagnostic.
+The holes are there on purpose: this page once showed a finished palette, and all 3 themes of the first sessions run on it kept those colors within a few units. `makeColors` fills in the anchors you leave out: add `surface-1`, `surface-2`, `surface-3` or `text-secondary` when the one it chose misses the look, and keep `text-muted`, since without it the app refused a test palette for faint placeholder text. Fix every `problems` line that starts `Desktop won't paint this theme`; the preview prints the first one. The others still paint. A theme needs no `types/index.d.ts` unless it keeps state. Filled in, this skeleton passes `mod-check` and draws with no diagnostic (Claude Code 2.1.354, Desktop 19.39161.7).
 
 ## Message styles
 
@@ -99,4 +102,4 @@ The palette and the scene are placeholders: choose hues and a subject for what w
 ## Check and look
 
 1. `node "<plugin root>/scripts/mod-check.mjs" --json <mod>`: validate, your tests, colors (the palette counts as theme input), look and types in one call. Do not run them again by hand.
-2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --shots <dir>`, without `--crop`, so the picture keeps the backdrop. It prints `diagnostics <mode>: none` or the codes; look at `<dir>/preview.png` once. A refused style rule shows as `THEME_STYLE_CONTRAST_REFUSAL`, a dropped tint as `GLASS_TINT_UNSUITED`.
+2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --shots <dir>` draws a sample conversation over the theme. Look at `<dir>/preview.png` (light beside dark), fix what is wrong, and draw it again. A refused style rule shows as `THEME_STYLE_CONTRAST_REFUSAL`, a dropped tint as `GLASS_TINT_UNSUITED`.

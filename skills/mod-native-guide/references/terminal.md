@@ -1,8 +1,6 @@
-# The terminal side (engine 2.1.325, partly re-read on 2.1.330)
+# The terminal side
 
-CODE: read in the engine modules of 2.1.325 (renderer, validators and tables, themes, sites). OBS lines are screenshots of Windows Terminal.
-
-2.1.330 re-read (2026-11-26): the validators, element tables and Progress lowering are in an engine module, the themes in an engine module. Confirmed there: the 12-element table, the depth, node and character limits, Progress lowering, the toast bounds and default, the band controls. The Ink drawing of each element (Button brackets, Input hint, Select window, Markdown rows, border styles) was not located: the carve was narrow and searched literal glyphs, which the code writes escaped. Those rows stay 2.1.325 readings.
+CODE, read in the engine on 2.1.325. The element table, the limits, `Progress`, the toast bounds and the band's controls were read again on 2.1.330; how each element looks (brackets, hints, borders) was not. OBS lines are screenshots of Windows Terminal. The preview cannot draw a terminal: only a screenshot settles it.
 
 ## Elements
 
@@ -11,7 +9,7 @@ Terminal table: `Box`, `Text`, `Button`, `Input`, `Select`, `Link`, `Code`, `Mar
 | Element | How it draws |
 |---|---|
 | Box | Ink box. Numbers are cells on both axes. Steps: `xs`/`sm` 1 across, **0 down**; `md` 2/1; `lg` 3/1; `xl` 4/2. `height: 0.3` is a full row. A bordered Box is three rows tall |
-| `borderStyle` | `single`, `double`, `round`, `bold`, `classic`, `arrow`, plus `dashed` (`╌ ╎`, no corners) and `quote` (a left `▎` bar). An unknown style is dropped silently |
+| `borderStyle` | `single`, `double`, `round`, `bold`, `classic`, `arrow`, `singleDouble`, `doubleSingle`, plus `dashed` (`╌ ╎`, no corners) and `quote` (a left `▎` bar). An unknown style draws no border, and the debug log says so |
 | Text | `size`, `mono`, `tabular` dropped; `weight` semibold or bold becomes bold. `dimColor` **replaces** `color` with the theme's `inactive`. Default `wrap` is `"wrap"` |
 | Button | not plain: bold `[ label ]`; `variant="primary"` colors it `suggestion`; `secondary` and none look the same. Plain: `1: label` with the hotkey in `suggestion`, or just the label. Focus, pointer or site focus: `inverse`. `dimColor` only at rest. `role` ignored. The hotkey is invisible on a non-plain Button |
 | Input | at rest `label: value` (dim placeholder), one row, truncated. Focused: an editor at least 12 columns wide, then a dim hint ` ⏎ submit` (or the `submitLabel`); several rows add ` · shift+⏎ new line` |
@@ -19,7 +17,7 @@ Terminal table: `Box`, `Text`, `Button`, `Input`, `Select`, `Link`, `Code`, `Mar
 | Link | the label as an OSC 8 link; without support, the label plus the dim URL |
 | Code | measured width, else the site's columns, else 80; `startLine` turns on numbers |
 | Markdown | the CLI's renderer; tables in single box lines, 200 rows at most, then "… N more rows not shown" |
-| Progress | lowered by the engine: a line `label` + dim figure (`valueText`, or a percent clamped to 1..99 between the ends, or "Running…"), then a one-row bar: track `userMessageBackground`, fill `color ?? "suggestion"`. No bar and no animation without a fraction |
+| Progress | lowered by the engine: a line `label` + dim figure (`valueText`, or a percent clamped to 1..99 between the ends, or "Running…"), then a one-row bar: track `userMessageBackground`, fill `color ?? "suggestion"`. With no `value` there is no bar, and a pane draws a spinner (DOC 2.1.354) |
 | Client | a clipped box; elements inside exclude Client, Raster, Image, Progress |
 
 - A long Button label wraps onto a second row: cut it yourself, `cut(title, bodyColumns − reserved)`, with "…".
@@ -69,7 +67,7 @@ Lessons (OBS and CODE):
 | `$.ui.log` | `to` is `transcript` (default) or `debug`; the terminal draws the first 2,000 characters, a remote surface 10,000, the debug log keeps 10,000 (DOC 2.1.330, types; the clipping code was not found). The 120 and 1,000 limits earlier read here belong to `$.ui.notify`: title clipped at 120 on one line, text at 1,000 (CODE 2.1.330) |
 | Status | a pinned low-priority notification line `plugin: text` |
 
-`bodyColumns` is exact in the terminal: tier layouts by it there (the project uses 78 and 42 for the band, 48 and 32 for a pane).
+`bodyColumns` is exact in the terminal: tier layouts by it there (78 and 42 work for a band, 48 and 32 for a pane).
 
 ## The CLI's own conventions
 
@@ -94,7 +92,7 @@ Match these when a mod draws text UI in the terminal.
 | Emphasis | dim for meta and hints, bold for the key noun, `inverse` for the focused row, theme color for state; background colors only for message blocks |
 | Brand mark | `✻` in `claude` for first-party items: not for mods |
 
-Glyphs that break (OBS, Windows Terminal): `❆` is wider than one cell, `❄` renders as an emoji, `☑ ✔` vary by font. Block-glyph meters (`▰▰▰`) read as "terminal", not as Claude: use a Box meter even here. Safe marks the project uses: `● ○ ◉ ▸ ▾ ★ ↑ ↓ │ ┆ ╮ ╭ ╯ ╰ ─ ⋯ ■`.
+Glyphs that break (OBS, Windows Terminal): `❆` is wider than one cell, `❄` renders as an emoji, `☑ ✔` vary by font. Block-glyph meters (`▰▰▰`) read as "terminal", not as Claude: use a Box meter even here. Safe marks: `● ○ ◉ ▸ ▾ ★ ↑ ↓ │ ┆ ╮ ╭ ╯ ╰ ─ ⋯ ■`.
 
 ## Branching pattern
 

@@ -1,6 +1,6 @@
 # Render sites on Desktop (5.11492.5.0, engine 2.1.325; re-read on 6.28899.6)
 
-CODE unless marked: engine chunk a Desktop bundle file, Code-tab sites a Desktop bundle file, and, as DOC 2.1.325, the types and `reference.md`. OBS lines are from screenshots of the running app. The CODE values were re-read in 6.28899 on 2026-11-26; about twelve held as written, and the changes are marked "6.28899".
+CODE unless marked, read in Desktop's engine and Code tab on 5.11492 and again on 6.28899; a later change names its build. OBS lines are from screenshots of the running app.
 
 ## AbovePrompt (the band)
 
@@ -8,14 +8,14 @@ What the host does to a tree there:
 
 - **One row per plugin** (2.1.325): the hook is asked once per plugin (`e.plugin`), and the rows are stacked in a column with `gap sm` (6.28899: no `AbovePromptList` string is left; the band component's shaper splits the column on its `part` children and restacks it the same way; the per-plugin ask was not re-read). Another mod's answer or invalid tree cannot blank yours. A hook with nothing to show returns `next(e)`. The older rule "compose the band with `await next(e)`" is stale for this build, but harmless.
 - Props: `hasSurvey`, `isWorking`, `maxRows: 12`, `bodyColumns`, `scroll`, `view` (and `isCollapsed` in the types). Return `next(e)` untouched when `hasSurvey`.
-- Row: a card with 8 px padding, 10 px radius and the alpha-1 fill; min height 40 px, max `11lh + 40px` (CODE; 40 px and the fill measured on owner shots, light `#f3f3f3`, dark `#252525`). In 6.28899 the card class lives in a shared chunk the engine imports; the values are the same. The band body and its close control sit 5 px apart.
+- Row (HARNESS 19.39161.7): a card 48 px tall with one line, 14 px of padding above and below and 12 px at the sides, 14 px radius, the alpha-1 fill (light `#f3f3f3`, dark `#252525`). It grows to 15 lines (348 px) or half the window, whichever is less, then scrolls with a fade at its edge (CODE 19.39161.7). The band body and its close control sit 5 px apart. Older builds held it to 40 px with one line and to 11 lines.
 - Ink: `--engine-dim-ink` is `var(--muted-as-secondary, text-muted)` there (CODE: the band's own `:host` rule; where no site sets the variable, `dimColor` falls back to text-secondary). The color layer Desktop ships sets `--muted-as-secondary` to the secondary ink, so `dimColor` text measures the same as elsewhere (60% black, 57% white: HARNESS, and OBS 5.11492 in dark); it is the lighter muted ink only on the base colors; `--engine-button-dim-ink` is text-secondary.
 - Controls use the `--sm` token set and are centered on the text line: every Button is 28 px tall with 10 px side padding, 7 px radius and 14 px text (HARNESS 5.11492; the CSS values are unchanged in 6.28899, and compact no longer exists).
 - 6.28899: the shaper can move `dimColor` Buttons and the host action into a "more" menu Button. It does so only when `keepsButtonsInView` is set, and the Code tab sets it only for `cc-plugin-you-should-know@builtin` (CODE). A third-party band is not affected.
 - A **plain Button is forced to that same control shape** on the band (28 px tall, 10 px padding, `min-height: 0`). It no longer hugs its text.
 - Input, Select and submit: `1lh` tall, `pad-sm`; a textarea grows to 12 lines.
 - Hover cards are lifted to native popovers (see `desktop-elements.md`).
-- On screen (OBS 5.11492, dark): the row is 40 px on `#252525`, as wide as the composer and 8 px above it; text and controls start 15 to 16 px inside the card; `dimColor` text is `#a1a1a1` (57% white over the fill); a hovered `plain` Button is 28 px high with a shade of about 7% white.
+- On screen (OBS 5.11492, dark): the row is as wide as the composer and 8 px above it; `dimColor` text is `#a1a1a1` (57% white over the fill); a hovered `plain` Button is 28 px high with a shade of about 7% white.
 - `bodyColumns` is not the band's real width on Desktop (OBS, 2026-11-07/08: a band about 60 columns wide laid out as if under 42). Draw one `flexWrap="wrap"` row with `rowGap="xs"` and let the surface wrap.
 
 **Native notice layout.** The host reshapes a tree into its own notice only when it has one of two shapes:
@@ -25,7 +25,7 @@ What the host does to a tree there:
 
 Then: copy goes left, actions go right with `gap-sm`, a `role="dismiss"` Button becomes the close X at the band's trailing edge, and a first-child Box with `flexShrink={0}` in a two-child column becomes the lead slot. Buttons wrapped in their own Box with props do not match, and the tree draws as written. Use the shape when the band is a notice with actions; a status ribbon is drawn as written.
 
-- The host's "Turn off" Button and "Plugin turned off / Undo" toast apply only to `@builtin` plugins: the resolver returns an id only for `<name>@builtin` (CODE, the resolver in the Code-tab chunk). A third-party mod's band never gets it.
+- The host adds its own quiet "Turn off <name>" Button to the row of a mod installed as `<name>@<marketplace>` that the session says can be turned off (CODE 19.39161.7, not seen on screen; older builds did so only for `@builtin` plugins).
 - A tree with a Box (a meter, a keyed tooltip anchor) between the text and the Buttons does not match either shape, so it is drawn as written: Buttons stay where the tree puts them and no close control appears. That is the case for a status ribbon with a meter.
 - A band that sits under a host card can touch it (OBS, 2026-11-03, cause not diagnosed).
 - Redraw on a clock when the band shows time: `$.clock.every(ms, () => $.ui.invalidate('ui.render'))`.
@@ -37,14 +37,14 @@ Then: copy goes left, actions go right with `gap-sm`, a `role="dismiss"` Button 
 | Seat | Frame | Hover cards |
 |---|---|---|
 | `dock` | a tile beside the chat, `h-full w-full p-lg` (16 px); a tab row "Plugin panes" when several are open | drawn in place |
-| `rail` | a section of the session panel, `w-full px-xs py-1`, at most `min(rows ?? 12, 24)` lines (6.28899 adds a `max-h` of that many lines plus padding) | lifted |
+| `rail` | a section of the session panel, `w-full px-sm py-1` (8 px at the sides), at most `min(rows ?? 12, 24)` lines, then it scrolls (CODE 19.39161.7) | lifted |
 | `widget` (`placement: 'widget'`) | a minimized small form; clicks may not reach it | not checked |
 
 How a seat is picked, by build:
 
 - **18.19841** (CODE, read from code, nothing seen on screen): the seat follows the `placement` of the pane's entry in the engine's pane list (`uiPanes`, stored unchanged by `setRoster`). An entry with `rail` is seated in the session panel by `EngineRailPane` (`lu` and `cu`), which asks `ui.render` with `placement: "rail"`. An entry with `widget` joins the tile layout at height 0, as a minimized tile, and a later list that still holds it has its `widget` placement cleared. Every tile, that one included, asks with `placement: "dock"` (`Hg`). No ask carries `widget` or `anchoredEdges`: the Pane props builder (`zg`) drops the edges it is handed, and `anchoredEdges` appears nowhere in the bundle.
 - **6.28899** (CODE): the rail seat asks with `placement: "rail"` as well.
-- **2.1.332 types** (DOC): `placement` is `dock`, `inline` or `widget`, any other value to be read as `dock`, so a mod reads the 18.19841 rail ask as a dock. They put a `widget` with `anchoredEdges` `[]` in the session rail, and one with edges in a corner of the chat; `$.ui.open` takes only `placement: 'widget'`. Which `placement` and edges a 2.1.332 engine lists, and so which seat 18.19841 gives its panes, is UNVERIFIED.
+- **Types** (DOC 2.1.354): `placement` is `dock`, `inline`, `widget` or `full`, any other value to be read as `dock`, so a mod reads the 18.19841 rail ask as a dock. They put a `widget` with `anchoredEdges` `[]` in the session rail, and one with edges in a corner of the chat; `$.ui.open` takes `placement: 'widget'` or `'full'`. Which `placement` and edges a 2.1.332 engine lists, and so which seat 18.19841 gives its panes, is UNVERIFIED.
 - The Desktop preview, under `--plugin`, draws a listed pane at the `rail` site when its entry is `rail`, and every other entry, a `widget` included, as a dock tile, as 18.19841 asks one. Under `--test`, which reads the mount's props by the 2.1.332 types, it draws the `rail` site for `rail` and for `widget` with `anchoredEdges` `[]`, and does not draw any other `widget`.
 
 - Dock pane on screen (OBS 5.11492, dark): it shares the page color `#191919` with the session panel (317 px wide), behind a 1 px line `#303030`. The host's head is 44 px to its hairline `#353535`, with the title in primary ink and an expand icon and a close X at the right. Content starts 16 px in and rows end 24 px before the right edge, where a 6 px scrollbar thumb lives. A hover card there is see-through unless it has a `backgroundColor`.
@@ -54,7 +54,7 @@ How a seat is picked, by build:
 - `e.props.bodyColumns` tracked a drag of the pane's width (OBS). `e.props.scroll.bodyRows` counts the same row unit a Box `height` does: `minHeight: bodyRows` pins a footer to the foot; `height: bodyRows` with a `flexGrow:1, minHeight:0, overflow:'hidden'` list clips the list when a card is open (OBS).
 - `columns` is typed for the terminal dock. Whether Desktop honors it is UNVERIFIED.
 - An unasked pane needs 144 terminal columns (110 once the person opened it before). On Desktop it opens when asked.
-- A title must not be a word the host uses for its own sections ("Context", "Changes", …): `check-mod-look` holds the list.
+- A title must not be a word the host uses for its own sections ("Context", "Changes", …): `mod-check` holds the list and fails one.
 - Inside a pane, mute with `color="subtle"`; rows are `plain` Buttons with `hover={{ underline: true }}`; sections follow the session panel (`native-components.md`).
 
 ## SessionMode (footer)
@@ -83,20 +83,20 @@ A native info toast: `<plugin>: <text>`, cut at 240 characters (CODE, re-read in
 
 ## Transcript rows
 
-- No surface CSS: `dimColor` is text-secondary there. Frame `max-height: 70vh`. A withheld row shows "…" after 5 s.
+- No surface CSS: `dimColor` is text-secondary there. In the Code tab a reply's frame has no height limit; the frame of a tool's row, its result or a group is `max-height: 70vh` and scrolls (CODE 19.39161.7). A withheld row shows "…" after 5 s.
 - `AssistantMessage` on Desktop gets only `text` and `isFirstOfReply` (OBS). Wrapping it with `next(e)` puts added content under the reply.
 - A plain dim line is easy to miss; a bordered `round` Box gives a result weight. A pending state is one dim line, never a colored card: a green card read as a verdict before there was one (OBS).
 - Spinner site: `1lh`, `nowrap`.
 
-## Sites added in the 2.1.325 types (DOC 2.1.325; not used by the project yet: UNVERIFIED on screen)
+## Sites added in the 2.1.325 types (DOC 2.1.325; UNVERIFIED on screen)
 
 - `Placed`: a row in the conversation, from `$.ui.place({ id })`.
 - `Backdrop`: a scene behind the chat (`absolute inset-0 -z-10`, inert), with blur, tint and opacity for the glass over it.
-- `Theme`: `$.theme.set({ colors, backdrop, overrideColorScheme })` with `makeColors` (bundled `look.md`, `make-colors.js`). A look never reaches the terminal. Re-coloring Claude is the opposite of blending in: only on the owner's explicit request.
+- `Theme`: `$.theme.set({ colors, backdrop, overrideColorScheme })` with `makeColors` (bundled `look.md`, `make-colors.js`). A look never reaches the terminal. Re-coloring Claude is the opposite of blending in: only when the person asks for a theme.
 
 ## Not mounted or not drawn in the Code tab
 
-`PromptHint` (Cowork only), `$.prompt.suggest` (reported shown, not drawn, on 4.16336; the 5.11492 code paints it, unseen: `engine-behaviour.md`), `$.ui.selection`, `Raster`, `Image`, `ToolProgress`, `TurnDuration`, `InfoNotice` (terminal only). CODE, 4.4212; re-check before relying on any of them.
+`$.prompt.suggest` (reported shown, not drawn, on 4.16336; the 5.11492 code paints it, unseen: `engine-behaviour.md`). Terminal only (DOC 2.1.354): `Raster`, `CodeBlock`, `ToolProgress`, `TurnDuration`, `InfoNotice`, `Welcome`, `StatusLine`, `Placeholder`, `Underlay`. `PromptHint`, `Image` and `$.ui.selection` do work on Desktop now.
 
 ## Host additions to remember
 

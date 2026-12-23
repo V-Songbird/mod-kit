@@ -12,16 +12,17 @@
   - **Windows (verified):** Microsoft Store installs of Claude Desktop are discovered automatically. Pass `--asar <path to ion-dist.asar>` for non-Store installs.
   - **macOS (auto-detected, unverified):** checks `/Applications/Claude.app/Contents/Resources/ion-dist.asar`; pass `--asar <path>` for other locations.
   - **Linux / custom installs:** pass `--asar <path to ion-dist.asar>`.
+- **Claude Code:** `--plugin` and `--test` use the copy that runs the session (`CLAUDE_CODE_EXECPATH`, OBS 2.1.354), so they work in the app with no `claude` on `PATH`; anywhere else, the one on `PATH`.
 - **Optional:** `ffmpeg` on `PATH` for `--video`.
 - **Preflight check:** run `node "<plugin root>/scripts/desktop-preview/preview.mjs" --preflight` (add `--json` for structured output; exits `0` ready, `1` blocked) to verify Desktop archive, cache, browser, Claude CLI, and `ffmpeg`.
 
 ### Common commands
 
 ```bash
-# Live mod or theme (0 model tokens):
+# Every place a mod draws, and its theme (0 model tokens):
 node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin ./my-mod --cwd . --crop --shots <dir>
 
-# Interactive flow (open pane from footer chip, filter input, hover button):
+# One state (open the pane from its chip, filter it, hover a button):
 node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin ./my-mod --cwd . --press git-toggle --input search=auth --hover Refresh --crop --shots <dir>
 
 # Every tree and session trigger mounted by a test file (0 model tokens):
@@ -35,22 +36,40 @@ node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin ./my-mod --sit
 node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin ./my-mod --site transcript --rows rows.json --shots <dir>
 ```
 
+### What a run looks at, and what it says
+
+`--plugin` alone asks the mod for the band, the footer, a sample reply and tool row, the cell beside the prompt, each open pane, each pane whose hook names a fixed id, and its theme. It never presses a button by itself, because a press does what the mod wired to it. A flag that names one place (`--site`, `--pane`, `--props`, `--hover`) or plays one (`--timeline`, `--times`, `--step-frames`, `--frames`, `--click`, `--measure`) draws that one alone.
+
+| Line | What it means |
+|---|---|
+| `looked at band` | It is drawn, and in the picture. `as it draws before anything opens it` marks a pane that was still closed: the `next:` line names the buttons that may open it, and a press does whatever the mod wired to it |
+| `FAILED band: its hook threw …`, `FAILED the mod did not load: …` | The app shows this place as if the mod were not there. The engine answers a failed hook as if the mod had passed the ask on, and only its debug log tells the two apart, so the run reads that log (OBS 2.1.354) |
+| `nothing to see in footer: …` | The mod was asked and drew nothing this time, drew an empty tree, or left the sample row as it was |
+| `not looked at: CodeBlock: …` | The mod draws there and this run cannot, with the reason |
+| `next: …` | The flags that show what this run did not |
+| `status line, read as text: "…"`, `toast, …` | Text the app draws itself, so no picture shows it |
+| `the mod logged: …` | What the mod's own `$.ui.log` said, the first five lines. The bundled `make-colors.js` uses it to say why it set no theme |
+| `diagnostics light footer: none` | What the page measured of that place in that mode; codes below |
+| `NOTHING TO LOOK AT, so no picture was saved: …` | No place drew anything |
+
+`preview.png` has one row per place, light beside dark; `preview-2.png` starts when a row would take it past 2,000 px. Each place is also saved alone with its JSON report: the first as `preview-<mode>`, the others as `place-<site>-<id>-<mode>`. A theme with a backdrop comes first and is never cropped. A run first removes the pictures and reports an earlier run left in that folder, so none of them passes for this one's. Exit 1 means a hook failed, the mod did not load, there was nothing to look at, a picture or report is missing, or a diagnostic is an `error`: Desktop refused what the mod gave it. `--json` carries the same as `places`, `not_looked_at`, `failures`, `mod_log` and `next`.
+
 ### Modes and flags
 
 | Flag | Behavior |
 |---|---|
-| `--plugin <dir>` | Copies mod to a temp folder, runs `claude -p` over `stream-json` with `--setting-sources project` and no user message (0 turns, 0 tokens), attaches as `desktop`, runs `session.start` / `session.attach`, auto-discovers open panes, hooked sites, and standing `Theme` (`CODE`/`HARNESS`, CLI 2.1.332+, Desktop 6.28899.6+). Note: `session.start` carries `surface: null, isInteractive: false` (`HARNESS` 2.1.341), so panes gated on `e.surface === 'desktop'` or `e.isInteractive` will not auto-open (`start-pane.md` opens unconditionally). |
-| `--cwd <dir>`, `--pane <id>`, `--props <json\|file>` | Set workspace for read-only mods, select a specific pane, or override site input props. |
-| `--settle <ms>`, `--no-shader` | Re-polls async-loading mods every 250 ms until unchanged for 500 ms (max `--settle`, default `3000`, `0` takes first draw; recorded in `report.live.settle`). `--no-shader` renders a `Shader` theme's still SVG. |
+| `--plugin <dir>` | Copies the mod to a temp folder, runs `claude -p` over `stream-json` with `--setting-sources project` and no user message (0 turns, 0 tokens), attaches as `desktop` and runs `session.start` / `session.attach` (`CODE`/`HARNESS`, CLI 2.1.332+, Desktop 6.28899.6+). Note: `session.start` carries `surface: null, isInteractive: false` (`HARNESS` 2.1.341), so panes gated on `e.surface === 'desktop'` or `e.isInteractive` will not auto-open (`start-pane.md` opens unconditionally). |
+| `--cwd <dir>`, `--pane <id>`, `--props <json\|file>` | `--cwd` is the project folder the mod runs in; without it the mod runs in an empty one, so a mod that reads the project draws nothing or its empty state. `--pane` picks one pane, and `--props` overrides the site's input props. |
+| `--settle <ms>`, `--no-shader` | Asks again every 250 ms until the drawing stays the same for 500 ms, or for as long as the session took to start. It also waits while a `$.process.run` of the mod runs (OBS 2.1.354), while a place has drawn nothing, and while one says something like "Loading…". The limit is 3 s, up to 12 s on a busy computer, or `--settle`, at most 60 s (`0` takes the first draw). A `next:` line says when the mod may still be loading. Recorded in `report.live.settle`. `--no-shader` renders a `Shader` theme's still SVG. |
 | `--press <key>`, `--input <k=v>`, `--submit <k[=v]>`, `--select <k=v>`, `--pointer <x,y>` | Repeatable in `argv` order with `--plugin`; drives real hooks (`ui_press`, `ui_input`, `ui_select`, `ui_message`) before capture. Add `--step-frames` to save `frame-0000`, `frame-0001`, … across steps. Actions and outputs record under `report.live`. |
-| `--site <site>` | `pane` (dock, default for `--tree`), `rail` (317 px session rail, `liftsHoverCards: true`), `band` (`AbovePrompt`, `liftsHoverCards: true`), `footer` (`SessionMode`), `message` (`AssistantMessage`), `tool` (`ToolUse`), `theme` (conversation specimen, auto-picked for theme-only mods), `transcript`, or `beside` (`BesidePrompt`: `--plugin` only; reports `hooked`/`drawn by` and any `Client` modules, draws no PNG, exits 0; `CODE` 18.57950). |
-| `--hover <key\|text\|selector>` | Moves pointer onto the target, waits 80 ms + 2 frames (`--cds-dur-fast` is 60 ms), and re-measures `hoverCards` and `buttons` (`HARNESS` 6.28899.6). |
+| `--site <site>` | `pane` (dock, default for `--tree`), `rail` (317 px session rail, `liftsHoverCards: true`), `band` (`AbovePrompt`, `liftsHoverCards: true`), `footer` (`SessionMode`), `message` (`AssistantMessage`), `tool` (`ToolUse`), `theme` (conversation specimen), `transcript`, or `beside` (`BesidePrompt`: `--plugin` only; reports `hooked`/`drawn by` and any `Client` modules and draws no PNG; `CODE` 18.57950). |
+| `--hover <key\|text\|selector>` | Moves the pointer onto the target, waits for the 60 ms change to end, and measures `hoverCards` and `buttons` again. A Button's key or text works, and so does the key of a Box that lights or opens a card. A miss exits `1` and lists what in this drawing reacts to the pointer. |
 | `--crop [padPx]` | Crops each PNG to the rendered site (plus open popovers and dock pane header) with `padPx` padding (default `24`). |
-| `--shots <dir>`, `--modes <list>`, `--size <WxH>` | Captures each mode (default `light,dark`, `1628x1348`; respects `overrideColorScheme` when `--modes` is omitted) and exits. Single-shot two-mode runs also write side-by-side `preview.png`. Without `--shots`, serves `http://127.0.0.1:4173/preview.html`. |
+| `--shots <dir>`, `--modes <list>`, `--size <WxH>` | Captures each mode (default `light,dark`, `1628x1348`; respects `overrideColorScheme` when `--modes` is omitted) and exits. Without `--shots`, serves `http://127.0.0.1:4173/preview.html`. |
 | `--tree <file>`, `--theme <file>`, `--settings user` | Renders saved tree JSON, merges a `$.theme.set` JSON over `--plugin`, or mirrors local Desktop settings (mode, font, contrast, language, active theme palette—never account ids or tokens). |
-| `--timeline <file>`, `--times <ms,...>`, `--reduced-motion`, `--video` | Pauses all CSS and SMIL animations at exact frame timestamps (`t` ms), writes `frame-<n>-<mode>.png` + `frames.json`, and joins frames into `video-<mode>.mp4` with `--video` (`ffmpeg`). `--reduced-motion` sets `prefers-reduced-motion: reduce`. Non-interactive SVGs are drawn in sandboxed frames during timeline capture so clocks can pause (`HARNESS`); timeline frames omit `Shader`. |
-| `--shader <mod>` | Plays a `Shader` in Desktop's own worker; supports `--frames <n,...>`, `--click <x,y,tMs[,holdMs[,upX,upY]]>`, or `--measure <ms>` (real-clock `msPerFrame`, `fps`, `sharpness`, `rests`, `stops` alongside `claude plugin validate`). |
-| `--preflight`, `--json` | `--preflight` checks local prerequisites (exit `0`/`1`). `--json` emits one structured JSON result on stdout (or `{ ok: false, error: { code, message, fix_hint } }`). Exit codes: `0` ok, `1` runtime/capture failure, `2` CLI usage/input error. |
+| `--timeline <file>`, `--times <ms,...>`, `--reduced-motion`, `--video` | Pauses all CSS and SMIL animations at exact frame timestamps (`t` ms), writes `frame-<n>-<mode>.png` + `frames.json`, and joins frames into `video-<mode>.mp4`, 10 minutes at most, with `--video` (needs `ffmpeg`, `--shots` and `--timeline`, `--times` or `--step-frames` with a step). None of them works with `--site beside`. `--reduced-motion` sets `prefers-reduced-motion: reduce`. Non-interactive SVGs are drawn in sandboxed frames during timeline capture so clocks can pause (`HARNESS`); timeline frames omit `Shader`. Every frame's report is judged: a code in some frames is named with the first one, and a frame Desktop refuses fails the run. |
+| `--shader <mod>` | Plays a `Shader` in Desktop's own worker; supports `--frames <n,...>`, `--click <x,y,tMs[,holdMs[,upX,upY]]>`, or `--measure <ms>` (real-clock `msPerFrame`, `fps`, `sharpness`, `rests`, `stops` alongside `claude plugin validate`). With `--plugin` the three play the mod's own `Shader`, and fail when it draws none. |
+| `--preflight`, `--json` | `--preflight` checks local prerequisites (exit `0`/`1`). `--json` emits one structured JSON result on stdout (or `{ ok: false, error: { code, message, fix_hint } }`). A wrong command exits `2`. |
 
 Dock panes drawn under `--plugin` include a plain stand-in header (title from `$.ui.open`, close `×`, hairline: 44 px tall, `#e0e0e0` light / `#353535` dark, 14 px primary title at 20 px inset; `OBS` 5.11492, omitting the expand icon).
 
@@ -72,15 +91,13 @@ Use `--plugin <dir> --site transcript` with either `--rows <file>` or `--from-js
   - `--rows <file>`: array or `{ "rows": [...] }` of `{ component, requestId?, props }` (`UserMessage`, `AssistantMessage`, `ToolUse`, `ToolResult`, `ToolGroup`) or `{ native, text? }` (`narration`, `hookNotice`, `compaction`, `queued`—rows Desktop never asks mods for; `mounts-and-transcript.md` section 2a).
   - `--from-jsonl <session.jsonl>`: converts saved transcript records using `scripts/transcript-rows.mjs` rules (prompts -> `UserMessage`, text -> `AssistantMessage`, tool calls -> `ToolUse` + lone `ToolResult` or batched `ToolGroup` as `group:<first id>`; plain hook notices after tool runs roll up and do not count toward `--last`, `CODE` 18.19841). Synthetic `requestId`s (`<uuid>-<block>`) may differ from Desktop's internal ids (`UNVERIFIED`).
 - **Row states (`CODE` 18.19841 / 18.57950):**
-  - `drawn`: any valid tree except `{ type: 'engine', ref: 0 }` (rendered in Desktop's frame: unbounded `eS` for messages, `70vh` `gS` for `ToolResult`/`ToolGroup`; empty `ToolResult`/`ToolGroup` frames with no ink hide). Returning `next(e)` reaches the wire as ref `1` (`OBS` 2.1.341) and renders as `drawn` in the native slot. Hide a row by returning an empty `Box`.
+  - `drawn`: any valid tree except `{ type: 'engine', ref: 0 }` (rendered in Desktop's frame: no height limit for a reply, `70vh` for `ToolUse`, `ToolResult` and `ToolGroup`, `CODE` 19.39161; empty `ToolResult`/`ToolGroup` frames with no ink hide). Returning `next(e)` reaches the wire as ref `1` (`OBS` 2.1.341) and renders as `drawn` in the native slot. Hide a row by returning an empty `Box`.
   - `native`: unhooked component or `{ type: 'engine', ref: 0 }`, keeping original props.
   - `withheld`: `UserMessage`, `AssistantMessage`, or `ToolResult` that timed out (`5 s`), errored, or failed wire validation after an earlier hooked row (`data-engine-withheld`, text replaced with `"…"`). `ToolUse` and `ToolGroup` have no withheld state and fall back to `native`. After two consecutive unanswered rows with no prior accepted answer, Desktop stops querying that component until invalidated (`CODE` 18.19841).
   - `not asked`: native-only row kinds (`narration`, `hookNotice`, `compaction`, `queued`).
-- **Stand-ins & privacy:** native rows render as plain stand-ins (heights differ from Desktop's React providers). `--from-jsonl` reads only the named file, sending row text to local `claude -p`, `127.0.0.1`, PNGs (banded at <= 4,096 px), and `preview-<mode>.json`; review outputs before sharing.
+- **Stand-ins & privacy:** native rows render as plain stand-ins (heights differ from Desktop's React providers). `--from-jsonl` reads only the named file, sending row text to local `claude -p`, `127.0.0.1`, PNGs (banded at <= 4,096 px, or at the window's height when a row holds an interactive `Svg`, which the browser paints only while it is in sight), and `preview-<mode>.json`; review outputs before sharing.
 
 ### Diagnostics and wire check in `preview-<mode>.json`
-
-Inspect stdout's `diagnostics <mode>:` line and `preview-<mode>.json` on every run before judging pixels.
 
 #### Wire validation (`report.wire`)
 
@@ -88,7 +105,7 @@ Runs the installed Desktop's own `ui_render` validator (`Pt` on 18.19841, `DW` o
 
 - `WIRE_TREE_REFUSED` (error): Desktop's validator rejected the tree (e.g., `div`/`span`/`b` nodes, duplicate node reference, `> 160,000` entries, depth `> 35`, serialized size `> 2,280,000`, prop depth `> 99`, or child text `> 262,144` chars; `CODE` 18.19841). Desktop clears the site (`report.drawn: false`) or treats transcript rows as unanswered.
 - `TREE_LIMIT_EXCEEDED` (warn/error): exceeds 6.28899.6 soft limits (warn when the installed validator accepted it; error when refused or when `report.wire.unavailable` says no validator ran).
-- `WIRE_NODE_DEGRADED` (warn): Desktop degraded a node to a fragment (e.g., `Svg` missing `alt`, having `children`, or extra props; `> 500` `Select` options; `Link` `href > 2,048`; `Svg` `source > 131,072`; `CODE` 18.19841).
+- `WIRE_NODE_DEGRADED` (error): Desktop does not draw a node and keeps only its children (e.g., `Svg` missing `alt`, having `children`, or extra props; `> 500` `Select` options; `Link` `href > 2,048`; `Svg` `source > 131,072`; `CODE` 18.19841).
 - Note: `Client` module renders enforce separate bounds (`Nd`/`Md`/`Dd`, `CODE` 18.19841): `<= 262,144` chars, `<= 20,000` typed nodes, depth `<= 32`, generic nodes limited to `Box`/`Text`, and strict `blur` composition rules (max 4 blur Boxes, `0..4`, not nested, banned in `AskUserQuestion`/`BesidePrompt`/`Theme`).
 
 #### Layout, contrast, and theme diagnostics (`report.diagnostics`)
@@ -109,6 +126,10 @@ Runs the installed Desktop's own `ui_render` validator (`Pt` on 18.19841, `DW` o
 | `THEME_STYLE_INVALID` | Rejected `ThemeStyle` schema/rule |
 | `THEME_STYLE_CONTRAST_REFUSAL` | `ThemeStyle` rule fell under 3:1 contrast and reverted to app colors (`themeStyle.refused` names offending rules; `CODE` 18.57950) |
 | `LEAF_NOT_DRAWN` | `Code` or `Markdown` leaf shown as raw source text (`leaves` lists type/key); verify formatting in real Desktop |
+| `CLIENT_NOT_DRAWN` | A `Client` module's place in the PNG is empty (the message names its key and module); look at it in real Desktop |
+| `SVG_NOT_LOADED` | An `Svg` with `isInteractive` did not load within 10 s, so its place in the PNG is empty |
+| `MORE_BELOW` | The drawing is taller than its place or runs past the window's end, where a person scrolls, so the PNG lacks the rest. When a taller window shows more, the message names that `--size` |
+| `CUT_AT_TOP` | (error) `--size` is too short for the place, so its top is above the PNG; the message names a height that fits |
 
 ### What the preview proves (and omits)
 

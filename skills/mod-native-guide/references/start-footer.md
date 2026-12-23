@@ -8,9 +8,9 @@ Everything a standard `SessionMode` chip, `$.ui.status` line and `$.ui.toast` ne
 - The chip is a small inline pill: one line at most, 4 px radius, the neutral fill, a hover fill, no hotkey cue (CODE 5.11492). On screen the chip "Git" is 23 × 13 px, fill `#252525`, text `#a1a1a1` while off, 16 px before the model name (OBS 5.11492, dark). The strip is body text in the secondary ink, one line, at most 24ch: one short word fits.
 - **The status line.** `$.ui.status(text)` pins one line per plugin under the prompt until the next call; `undefined` removes it (DOC 2.1.341). Desktop draws it as a footnote in the muted ink with your plugin's name before it in caption size, cuts each line at 32ch when several crowd, and puts the overflow behind a `+N` button titled "Plugin status lines" (CODE 5.11492, desktop-sites.md, Status lines).
 - **The toast.** `$.ui.toast(text)` draws a native info toast, `<plugin>: <text>`, cut at 240 characters, on screen at least 6 s and at most 60 s whatever `timeoutMs` says; one live toast per plugin, so a new one replaces it, and only while the session is visible (CODE 5.11492 and 6.28899, desktop-sites.md, Toast). `$.ui.notify` answers `no-surface` in a Desktop session (CODE 4.4212): use the toast.
-- `place: 'bar'` with a `key` and a `priority` puts a toast on the notification bar by the prompt, without the plugin's name (DOC 2.1.341). How Desktop draws it was never read or seen: UNVERIFIED.
+- `place: 'bar'` with a `key` and a `priority` puts a toast on the terminal's notification bar, without the plugin's name. Desktop has no such bar: it is sent the text with the name, as any toast (DOC 2.1.354).
 
-## Skeleton (recipe 15, OBS `git-pane` and Foreman's Roadmap chip)
+## Skeleton (recipe 15, OBS `git-pane`)
 
 ```tsx
 import { atom, read, update } from 'claude-code'
@@ -64,9 +64,9 @@ export const register: Register = (on) => {
 }
 ```
 
-`countNotes` is yours, and so is the pane: draw it from [start-pane.md](start-pane.md). A chip that toggles a mode instead of a pane keeps the same shape, with the mode in the atom. Declare the atoms in `types/index.d.ts` with no `import` (the validator refuses one): `declare module 'claude-code' { interface PluginState { 'my-chip': { applies: Shaped<boolean>; isOpen: Shaped<boolean> } } }`. This skeleton, with a pane and the test below, passes `mod-check` (validate, test, colors, look, types) on Claude Code 2.1.341, and the Desktop preview draws the chip, and the pane after a press, with no diagnostic.
+`countNotes` is yours, and so is the pane: draw it from [start-pane.md](start-pane.md). A chip that toggles a mode instead of a pane keeps the same shape, with the mode in the atom. Declare the atoms in `types/index.d.ts` with no `import` (the validator refuses one): `declare module 'claude-code' { interface PluginState { 'my-chip': { applies: Shaped<boolean>; isOpen: Shaped<boolean> } } }`. This skeleton, with the test below, passes `mod-check` and draws with no diagnostic (Claude Code 2.1.354, Desktop 19.39161.7).
 
-A test answers each engine call the mod makes; these shapes pass the kit and `tsc` on 2.1.341:
+A test answers each engine call the mod makes:
 
 ```tsx
 import { expect, test } from 'claude-code/testing'
@@ -100,5 +100,5 @@ The full list: builds-and-rules.md, "Rules that decide most reviews".
 ## Check and look
 
 1. `node "<plugin root>/scripts/mod-check.mjs" --json <mod>`: validate, your tests, colors, look and types in one call. Do not run them again by hand.
-2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --crop --shots <dir>` draws the footer strip with your chip and prints `diagnostics <mode>: none` or the codes. Look at `<dir>/preview.png` (light and dark side by side) once. Add `--press <chip key>` to draw the pane the chip opens.
-3. Status lines and toasts are not drawn: the same run lists them in `<dir>/preview-light.json` under `live.statuses` and `live.toasts`. Read the text there, and pin it in a test as above.
+2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --crop --shots <dir>` draws the footer strip with your chip, and the pane as it is before the press; `--press <chip key>` shows it opened. Look at `<dir>/preview.png` (light beside dark), fix what is wrong, and draw it again.
+3. Status lines and toasts are text the app draws itself: the same run prints each one (`status line, read as text: …`). Read them there, and pin them in a test as above.

@@ -1,8 +1,8 @@
-# What the types say about behaviour: events, state, limits, test kit (engine 2.1.325, anchors re-found in 2.1.330)
+# What the types say about behaviour: events, state, limits, test kit
 
-DOC 2.1.325: the rest of `types/claude-code.d.ts` (24,261 lines) and `reference.md` lines 1-149, read on 2026-11-14. "D:n" is a line of the types file, "R:n" of `reference.md`. In 2.1.330 the types file has 28,577 lines and `reference.md` 367, restructured. About twenty of the anchors below were found again with the same wording on 2026-11-26; those now give the 2.1.330 number (D:49, 1051, 3309, 4153, 4174, 6944, 7759, 8787, 11128, 14718, 18160, 18813, 21723, 22655; R:97, 122). Every other D: or R: number, and the coverage ranges, are 2.1.325 lines. This file holds what changes what a mod shows beyond elements, props and sites.
+DOC, read in the engine's types file (`types/claude-code.d.ts`) and its `reference.md` on 2.1.325 and 2.1.330; a later reading names its build. "D:n" and "R:n" are line numbers of those old files and have moved since: search your build's file by name. This page holds what changes what a mod shows beyond elements, props and places.
 
-Every line here is a **promise in the types** (DOC 2.1.325, or DOC 2.1.330 for the anchors line 3 says were re-found there), not something seen on a surface. A look that rests on one is UNVERIFIED on Desktop unless `traps.md` or `engine-behaviour.md` says otherwise.
+Every line here is a **promise in the types**, not something seen on a surface. A look that rests on one is UNVERIFIED on Desktop unless `traps.md` or `engine-behaviour.md` says otherwise.
 
 Coverage: read in full D:1-99, 140-705, 760-890, 1230-1440, 1830-2395, 2900-3145, 3420-4040, 4440-5160, 5380-5690, 6470-6515, 7345-7700, 7800-7960, 8115-8330, 8850-8980, 9005-9095, 9603-9683, 10160-10230, 11816-12045, 12154-12374, 12444-12485, 12631-12661, 13015-13120, 13147-13280, 13454-13500, 13870-14050, 14673-14768, 15004-15110, 15185-15330, 15383-15535, 15700-15805, 16810-17320, 17380-17855, 18140-18400, 18455-18505, 18815-18895, 24160-24261. Skimmed by keyword only: the gaps between those ranges up to 18400. Not read: most of D:18895-24160 (the built-in tools' input schemas, about 5,000 lines with no bearing on a mod's tree).
 
@@ -48,14 +48,14 @@ Coverage: read in full D:1-99, 140-705, 760-890, 1230-1440, 1830-2395, 2900-3145
 - `$.state` is host-held, versioned and survives hot reload. A `get` during `ui.render` **subscribes** that instance: a later `set` redraws it "at the redraw rate" with no `invalidate`. A `set` during a render is refused. Only the owner plugin writes (D:4174 area).
 - `$.state` is not stated to survive a process restart: "Persist through `$.store`". `$.store` is a JSON file in the Claude config directory, 4 MiB, values round-trip through JSON (D:4153).
 - An atom's `shape` tag: a reload that names another tag finds the value absent (D:761, 13258). The bundled example test asserts the pane then shows its empty line. So a mod's empty state is also its "state shape changed" state.
-- Hot reload cancels pending timers and runs `register` again; saves during a turn reload at turn end (D:3674 2.1.325; R:122 in 2.1.330 says the old `$.clock.every` timers stop). "A lone save reloads in about 0.25 s" was not re-found in 2.1.330.
-- A failed load leaves the previous version loaded (R:97: "At a reload, the previous version stays loaded instead").
+- Hot reload cancels pending timers and runs `register` again; saves during a turn reload at turn end (D:3674 2.1.325; R:122 in 2.1.330 says the old `$.clock.every` timers stop). A lone save reloads within a quarter second (DOC 2.1.354).
+- A failed reload may leave the previous version loaded (R:97), but not in every form (`doc-only.md`): read the transcript's line or the debug log.
 
 ## Limits that reach the screen
 
 | Bound | Value | Line |
 |---|---|---|
-| Hook time | 10,000 ms, 1,000 ms for a catch, 5,000 ms linger; the clock stops during `next` and `$` calls | D:5466 |
+| Hook time | 10,000 ms, 1,000 ms for a catch, 5,000 ms linger; the clock stops during `next` and `$` calls, but a `$.clock` wait counts, and on `ui.render` and `tool.list` `$` calls may hold the hook 30 s in all, then it fails | D:5466; DOC 2.1.354 |
 | `session.end` | the whole chain shares 1.5 s by default | D:14718 |
 | Names (agent, command, tool) | 64 characters | D:489, 1967, 15226 |
 | `$.session.messages` | newest 4,096 only | D:3309 |
@@ -66,7 +66,7 @@ Coverage: read in full D:1-99, 140-705, 760-890, 1230-1440, 1830-2395, 2900-3145
 
 ## Language and accessibility
 
-- The types have **no** locale, interface-language, timezone or reduced-motion API. The only `language` is `Code`'s highlighter id (D:1702).
+- The types have **no** locale, interface-language or timezone API, and only a `Shader` sees Reduce Motion (uniform `still`, DOC 2.1.354). The only `language` is `Code`'s highlighter id (D:1702).
 - `$.settings.read({ key })` reads any settings key by name, but no key is documented for language or theme (D:3826). How a mod finds the interface language is not settled: see `traps.md`, trap 24.
 - Accessibility in the types: the desktop Button's accessible name is its label (D:1184); `Progress` has a label (D:8788); the band hint is read as a screen reader reads it (D:11345). Nothing else. `engine-behaviour.md` has what the Desktop code adds (roles, `aria-describedby` on hover anchors, focus ring).
 
@@ -169,7 +169,7 @@ test('a compaction changes the look', async ($, on) => {
 })
 ```
 
-A transcript row: a reply after a tool call shows the count. The preview lists the `tool.call` step as `no visible effect`, and draws the `ui.render` step as a transcript column with the reply under "1 tool call". The call names `Read`, which every platform has: the types the CLI 2.1.341 bundles on Windows declare `PowerShell` and no `Bash`, so a `Bash` call fails `tsc` there (DOC 2.1.341, checked with `tsc` on Windows). The test with `Read` passed in `claude plugin test` on a mod with only the `tool.call` and `AssistantMessage` hooks above (OBS 2.1.341); it was not drawn again.
+A transcript row: a reply after a tool call shows the count. The preview lists the `tool.call` step as `no visible effect`, and draws the `ui.render` step as a transcript column with the reply under "1 tool call". The call names `Read`, which every platform's types have: 2.1.341 on Windows declared no `Bash`, and 2.1.354 declares both `Bash` and `PowerShell`. The test passed in `claude plugin test` on a mod with only the `tool.call` and `AssistantMessage` hooks above (OBS 2.1.341).
 
 ```tsx
 import { expect, test } from 'claude-code/testing'
@@ -188,7 +188,7 @@ test('a reply after a tool call shows the count', async ($, on) => {
 })
 ```
 
-The trigger table, with what Desktop delivers for each, is in `SKILL.md`, Triggers a test can fire.
+The trigger table, with what Desktop delivers for each, is in [desktop-preview.md](desktop-preview.md).
 
 ## Promises worth a look on Desktop (none tested)
 

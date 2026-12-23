@@ -38,7 +38,7 @@ Read the bundled `plugin-authoring` `look.md` first for the API, `makeColors`, s
 
 - **Guard ownership and surface.** Check `e.props.plugin`, the scene name, and `e.surface` (`Backdrop` fires on both `desktop` and `mobile`), passing everything else to `next(e)` (`DOC` 2.1.330).
 - **Answer immediately from a cached string.** Building the SVG in event hooks (persisting snapshots in `$.state` across reloads) and returning a cached string synchronously avoids frozen animations that late async answers can trigger (`MOD`, 2.1.325; `DOC` examples are async).
-- **Stay well below 131,072 characters.** Desktop silently drops any scene above that limit (`DOC`, `look.md`). Trim elements below ~122 KB dynamically, and run-length-encode adjacent same-color pixels into merged `<path>` runs instead of emitting hundreds of `<rect>` nodes (`MOD`).
+- **Stay well below 131,072 characters.** Desktop rewrites the markup, which grows it, and silently drops a scene that passes the limit: plain long paths fit up to about 110,000 characters, many short tags or CSS up to about 55,000 (`DOC` 2.1.354, `look.md`). Trim to that, and run-length-encode adjacent same-color pixels into merged `<path>` runs instead of emitting hundreds of `<rect>` nodes (`MOD`).
 - **Hyphenate every SVG `id` and keep `href` local.** Desktop strips ids that match built-in page names (`open`, `clear`), breaking gradients and masks; a hyphen guarantees safety (`DOC`). Reuse shapes with `<use href="#my-id">`; non-fragment `href` values freeze the scene (`MOD`, 2.1.325).
 
 ## Motion across redraws
@@ -90,7 +90,7 @@ Run `claude plugin validate` before and after every shader edit and watch four f
 
 ## Sound
 
-- **Put sound in `$.theme.set`, not `$.audio.play`.** On Windows, engine 2.1.330 logs `"no audio player on windows; not played"` and stays silent (`CODE`).
+- **Put sound in `$.theme.set`, not `$.audio.play`.** A Windows terminal plays nothing; an app showing a Windows session may be handed the clip, a PCM WAV of at most 1 MiB (`DOC` 2.1.354).
 - **Keep cues soft, sparse, and brief.** Draw notes from one pentatonic scale or filtered noise, drop `ask` cues quickly so they never sound like system chimes, and keep frequent `tool` cues near ambience volume (`DOC`). Share one sound spec between light and dark twins so switching modes keeps ambience seamless (`DOC`).
 - **Sync click visuals to release, not press.** `click` cues play across the entire bare backdrop (they cannot be restricted to one hit box) and fire on pointer-up; triggering visual feedback when `gone` begins aligns motion and audio (`OBS` 6.28899.6).
 
@@ -117,7 +117,7 @@ Patterns refined on Loom (Desktop 6.28899.6, `OBS`) that `makeColors` alone does
 - [ ] `isDrawn: false` on `session.start` is not surfaced as an error.
 - [ ] `sound` and `style` each have an isolated fallback retry without them.
 - [ ] `Backdrop` checks `e.props.plugin`, scene name, and `surface`, returning a cached string.
-- [ ] Worst-case SVG stays under 131,072 characters; every `id` contains a hyphen; all `href`s are `#id`.
+- [ ] Worst-case SVG stays under 110,000 characters, or 55,000 with many short tags; every `id` contains a hyphen; all `href`s are `#id`.
 - [ ] Redraws preserve animation phase; no timed switch is shorter than 400 ms.
 - [ ] `prefers-reduced-motion: reduce` shows a complete resting picture; shader still SVGs share constants with the shader and contain no CSS/SMIL animations.
 - [ ] Click targets exceed 1/64 backdrop step; holds check `down === 1 && gone === 0`; column framing waits for non-zero `composer`.

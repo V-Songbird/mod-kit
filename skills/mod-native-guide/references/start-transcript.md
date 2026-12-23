@@ -5,11 +5,11 @@ Everything a standard addition to a reply or a tool row needs, taken from the co
 ## What the host does
 
 - **Which rows are asked.** `AssistantMessage` (props `text` and `isFirstOfReply` only), `ToolUse` (`tool_use_id`, `tool`, `input`, `isRunning`, `isErrored`, `isInterrupted`, and `output` once it ends), `ToolResult` (only once the call has ended with output; props rewrites only), `UserMessage`, and `ToolGroup` (a footer after the group's own line). Narrations, thinking, hook notices, compaction lines and a send still queued are never asked (CODE 18.19841, mounts-and-transcript.md section 2a).
-- **`next(e)` is the app's own row.** Put it in your tree and the app draws its row in that place; what follows it draws under the row. A tree without it replaces the row: an empty `Box` removes a tool header (CODE 18.19841).
+- **`next(e)` is the app's own row.** Put it in your tree and the app draws its row in that place; what follows it draws under the row. A tree without it replaces the row: an empty `Box` blanks a tool header (CODE 18.19841) and leaves a gap of about 15 px (OBS).
 - **Answer at once.** A message row with no answer after 5 s shows the app's row with "…" as its text; a `ToolUse` row keeps its native header until an answer comes (CODE 18.19841). Never wait on a command or a file in the render.
 - **A row is asked again**, at most once a second (rule 19), and a running call is asked with `isRunning: true` (CODE 18.19841). So what a row shows comes from its props, or from an atom an event hook filled, keyed by the row's id: `tool_use_id` for a call. A count of "the turn so far" read at render time changes under old rows.
-- **The frame.** No surface CSS: `dimColor` is the secondary ink. A row's frame is at most 70vh tall and scrolls on its own (CODE 5.11492, desktop-sites.md, Transcript rows).
-- **`output`** is the tool's own result. The types give `{ stdout, stderr }` for `Bash` only as an example (DOC 2.1.341), and mounts-and-transcript.md section 2a reads a string `output` on Desktop: check its shape before you read it (UNVERIFIED which one the app sends).
+- **The frame.** No surface CSS: `dimColor` is the secondary ink. A tool's row, its result and a group are each at most 70vh tall and scroll on their own; a reply has no limit (CODE 19.39161.7, desktop-sites.md, Transcript rows).
+- **`output`** is the tool's own result, `BuiltinToolResults[tool]` in the types (`{ stdout, stderr, … }` for `Bash`), or the text the model read when the call failed, was refused or was cut short (DOC 2.1.354). Check its shape before you read it.
 
 ## Skeleton (HARNESS: no shipped mod draws a transcript row; drawn by the preview on Desktop 18.57950)
 
@@ -55,9 +55,9 @@ export const register: Register = (on) => {
 }
 ```
 
-`tookNote` and `readingNote` are yours: plain functions that return `null` when there is nothing to add, exported so a test can call them. Keep only the hooks you need, and cap what an atom keeps (200 here). Declare the atom in `types/index.d.ts` with no `import`: `declare module 'claude-code' { interface PluginState { 'my-rows': { took: Shaped<Record<string, number>> } } }`. This skeleton, with "Took 2.4 s" from a second up and a reading time from 300 words up, passes `mod-check` (validate, test, colors, look, types) on Claude Code 2.1.341, and the preview draws both rows with no diagnostic.
+`tookNote` and `readingNote` are yours: plain functions that return `null` when there is nothing to add, exported so a test can call them. Keep only the hooks you need, and cap what an atom keeps (200 here). Declare the atom in `types/index.d.ts` with no `import`: `declare module 'claude-code' { interface PluginState { 'my-rows': { took: Shaped<Record<string, number>> } } }`. This skeleton, with "Took 2.4 s" from a second up, passes `mod-check` with the test below and draws with no diagnostic (Claude Code 2.1.354, Desktop 19.39161.7).
 
-A test fires the event, then renders the row. The types list only the tools of the machine they were laid on (`PowerShell` and no `Bash` on Windows, DOC 2.1.341), so a test that type-checks everywhere calls `Read`; the test kit has no `setTimeout` type, so time moves with `mock.clock`:
+A test fires the event, then renders the row. Call a tool every machine has, such as `Read`, so the test type-checks anywhere; the test kit has no `setTimeout` type, so time moves with `mock.clock`:
 
 ```tsx
 import { expect, mock, test } from 'claude-code/testing'
@@ -92,7 +92,7 @@ The full list: builds-and-rules.md, "Rules that decide most reviews".
 
 1. `node "<plugin root>/scripts/mod-check.mjs" --json <mod>`: validate, your tests, colors, look and types in one call. Do not run them again by hand.
 
-The usual `--plugin <mod> --crop` look draws one sample reply, which a row hook that passes it on leaves blank. Look with one of these instead:
+A plain `--plugin <mod> --crop` look asks for one sample reply and one sample tool row, and draws only what the mod adds to them. To see your lines among real rows, use one of these:
 
 2. **Rows that need an event first** (an atom, as above): draw your test, `node "<plugin root>/scripts/desktop-preview/preview.mjs" --test <mod>/tests/<file>.test.tsx --shots <dir>`. Each `ui.render` step draws the transcript so far; look at `<dir>/contact-sheet.png` once.
 3. **Rows drawn from their props alone**: write them to `rows.json`, then `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --site transcript --rows rows.json --shots <dir>` (no `--crop`: this site refuses it), and look at `<dir>/preview-light.png` and `preview-dark.png` once:

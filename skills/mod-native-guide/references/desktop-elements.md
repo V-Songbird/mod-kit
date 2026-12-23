@@ -1,16 +1,13 @@
-# What each element becomes on Desktop (5.11492.5.0; re-read on 6.28899.6)
+# What each element becomes on Desktop
 
-CODE unless marked: read in the mod engine chunk a Desktop bundle file (248 KB). Re-read in 6.28899 on 2026-11-26: about 36 values held as written; the changes are marked "6.28899". The tree is validated against a schema, turned into DOM inside a shadow root, and styled by one engine stylesheet that only uses `--cds-*` tokens. OBS lines come from screenshots of the running app.
+CODE unless marked, read in Desktop's engine on 5.11492 and again on 6.28899; a later change names its build. The tree is validated against a schema, turned into DOM inside a shadow root, and styled by one engine stylesheet that only uses `--cds-*` tokens. OBS lines come from screenshots of the running app.
 
 ## The frame every tree lives in
 
 - Shadow-root host: `font-family` sans, weight regular, color text-primary, `isolation:isolate`, `contain:paint`. `b` is semibold. Scrollbars are thin.
 - Site region: `min-h-0 min-w-0 text-body text-primary`. The root Box's vertical margins are zeroed on every site.
-- Schema accepts only (6.28899.6; 18.19841 refuses `div`, `span` and `b`, CODE 18.19841, `SKILL.md` Desktop preview): `Box`, `Text` (and `div`, `span`, `b`), `Button`, `Input`, `Select`, `Link`, `Code`, `Markdown`, `Svg`, `Client`. **`Progress` is not in it**, and does not need to be: the CLI lowers a `Progress` to Box and Text before the tree reaches Desktop (CODE, engine). What that draws is a square bar that matches no native meter: `harness-measurements.md`, Progress.
-
-Sizes in this file were read from the CSS at the compact density, which 6.28899 removed. Desktop runs comfortable with the second color layer; the measured boxes, inks and gaps of every element are in `harness-measurements.md` and win where the two differ.
-- Limits: more than 2,000 nodes, depth over 32, or over 262,144 characters, and the tree is refused; the host draws without the mod (CODE, 5.11492 and 6.28899). Transcript tool groups: 1,500 nodes, 196,608 characters. 6.28899 adds a third count, refused past 66 (CODE; what it counts was not traced). Desktop 18.19841 refuses a mod's tree past 160,000 entries or 35 levels, or with more than 262,144 characters of text in one child of a top `Box` (CODE 18.19841, functions `ke` and `pt` called from `Pt`; `engine-behaviour.md`, section 4).
-- 6.28899: the element validators moved to their own chunk (a Desktop bundle file); the accepted set is unchanged and `Progress` is still not in it.
+- Schema accepts only (18.19841 dropped `div`, `span` and `b`, CODE): `Box`, `Text`, `Button`, `Input`, `Select`, `Link`, `Code`, `Markdown`, `Svg`, `Image`, `Client`. **`Progress` is not in it**, and does not need to be: the CLI lowers it to Box and Text before the tree reaches Desktop (CODE, engine). It draws a label, the percent and a blue bar on a visible track (HARNESS 19.39161.7): use it for a task, and a Box meter for a level.
+- Limits: a mod's tree is refused past 160,000 entries, 35 levels or 262,144 characters of text in one child of a top `Box`, and the host draws without the mod (CODE 18.19841). Older builds stopped at 2,000 nodes and 32 levels. More: `engine-behaviour.md`, section 4.
 - `paint` containment clips anything a mod draws past its region, including a focus glow at the top edge (OBS: an Input's glow was cut; start its row `0.4` lower).
 
 ## Box
@@ -27,7 +24,7 @@ A `div`, always `display:flex; box-sizing:border-box`, row by default.
 | vertical number | `calc(N * var(--engine-row-unit, .5lh))`: one unit is half a line |
 | horizontal number | `N ch` |
 | `top/left/right/bottom` | integers, `lh` and `ch` |
-| `borderStyle` (any) | `border:1px solid var(--cds-border)`, radius `--cds-radius`, **plus padding `pad-md pad-lg`** (12 × 16 px on Desktop; 8 × 12 compact) |
+| `borderStyle` (any) | `border:1px solid var(--cds-border)`, radius `--cds-radius`, **plus padding `pad-md pad-lg`** (12 × 16 px) |
 | `borderStyle="round"` | radius `calc(var(--cds-radius) + .25rem)`: the native card radius |
 | `borderStyle="bold"` / `"double"` | 2 px / 3 px double |
 | `borderColor` | that color; `borderDimColor` mixes it to 60% |
@@ -60,7 +57,7 @@ A `span`.
 
 - A truncating Text needs a parent that can shrink: `<Box flexGrow={1} minWidth={0}>` or `flexShrink={1} minWidth={0}`. Without it the row grows past the pane (OBS).
 - **Auto-mono grid**: non-wrapping Texts stacked in a column that look like a table (box-drawing characters, `---`, or two or more multi-space gaps), or one multi-line grid Text, are switched to the mono font. Aligning columns with spaces therefore changes the font. In 6.28899 one gap of three or more spaces is enough, and one matching line of a multi-line Text is enough (CODE; INF that this is looser than before, since the 5.11492 rule was not kept). Mono turns ligatures off.
-- `overflowX="scroll"` (6.28899, Box and Text): children keep their width and scroll sideways together. Use rows of Boxes with fixed widths instead.
+- `overflowX="scroll"` (6.28899, on a Box): children keep their width and scroll sideways together. Use rows of Boxes with fixed widths instead.
 - `dir` and `lang` are dropped (CODE, 4.4212); mixed-direction text follows the Unicode algorithm.
 - `~~strike~~` inside a bold line drew with no strike (OBS, 4.16336).
 - Nested Text for mixed ink in one line works (OBS).
@@ -73,22 +70,22 @@ A `button`. Props in the schema: `key`, `label`, `hotkey`, `action`, `plain`, `d
 |---|---|
 | base | body size, regular, `inline-flex`, inner gap 6 px, `nowrap`, `width:fit-content; max-width:100%`, label in one span with ellipsis |
 | default and `variant="secondary"` | height `h-control`, padding `0 pad-md`, radius, `fill-secondary`; hover `fill-secondary-hover`. Identical: only `primary` has a rule of its own |
-| edge | `var(--engine-button-edge, inset 0 0 0 1px fill-secondary-ring, 0 1px 2px rgb(0 0 0/.05))`. Generic site hosts set `--engine-button-edge:none`, so **there the secondary Button has no ring or shadow**, only its faint fill |
+| edge | none: **a secondary Button has no ring or shadow**, only its faint fill |
 | `variant="primary"` | `fill-primary` with `on-primary` ink, medium weight, no shadow; hover `fill-primary-hover`. Black in light, white in dark |
-| `plain` | `min-height:1lh` (20 px), padding `0 pad-xs` (6 px; 4 compact), radius − 2 px (6 px), no fill; hover `fill-ghost-hover` |
+| `plain` | `min-height:1lh` (20 px), padding `0 pad-xs` (6 px), radius 6 px, no fill; hover `fill-ghost-hover` |
 | `dimColor` | ink `var(--engine-button-dim-ink, dim ink)`; primary ink on hover and focus |
 | `role="dismiss"` | a close X, `h-control` square, muted |
 | `hotkey` | a key cap: `1em + 6px` square, 1 px border at 20%, radius 4 px, caption size, uppercase, muted; drawn first in a plain Button |
 | focus | `--cds-focus-shadow` |
 | transitions | `dur-fast ease-out`; none under reduced motion |
 
-- Children are flattened into the label span. With a `label`, the label is what draws and a child Text's ink is ignored (OBS). Carry state in the glyph's shape (`◉`/`○`, `▾`/`▸`) and in the Button's own `dimColor`.
-- A plain Button's text starts 6 px in from its row (its padding; 4 px compact). Rows under a head need `paddingLeft` to line up (OBS).
-- **No gap is added between adjacent Buttons.** No adjacency rule exists in the engine stylesheet and nothing inserts `gap` in the 2.1.325 engine. Set `columnGap`.
+- Children draw in the `label`'s place, each Text in its own ink; a `label` beside them is only the spoken name (HARNESS and CODE 19.39161.7; DOC 2.1.354). Carry state in the glyph's shape (`◉`/`○`, `▾`/`▸`) and in the Button's own `dimColor`, so it reads without color.
+- A plain Button's text starts 6 px in from its row. Rows under a head need `paddingLeft` to line up (OBS).
+- **Plain Buttons touch.** With no gap in the row the host puts 8 px between filled Buttons and nothing between `plain` ones (HARNESS 19.39161.7): set `columnGap` for those.
 - A Button draws at its natural width on one line. To truncate its label, wrap it: `<Box flexGrow={1} minWidth={0}><Button …/></Box>` (OBS).
-- A Button with `hover` must sit inside a keyed, visible Box (engine refusal otherwise).
+- A Button with `hover` needs a keyed, visible Box around it or a `scope` (engine refusal otherwise).
 
-States as the engine's stylesheet writes them (CODE, engine chunk, values from the color layer of the token table). The dark hover values were also measured under a real pointer in the harness (HARNESS: 21.6% white, `#d7d7d7`, 7.5% white, and `dimColor` turning to the full ink); the fill moves over 60 ms (`transition: background-color, box-shadow, color .06s`), so a reading taken at once is mid-way. None seen in the app:
+States as the engine's stylesheet writes them (CODE; the dark hover values also HARNESS, under a real pointer). The fill moves over 60 ms, so a reading taken at once is mid-way:
 
 | Form | Rest, light / dark | Hover, light / dark | Focus | Pressed |
 |---|---|---|---|---|
@@ -97,7 +94,7 @@ States as the engine's stylesheet writes them (CODE, engine chunk, values from t
 | `plain` | none | 5% black / 7.5% white behind the text | same | no rule |
 | `dimColor` | the dim ink | the plain ink (also on focus) | | |
 | `primary` with `dimColor` | ink at 70% | full ink | | |
-| close control (`role="dismiss"`, band) | `var(--muted-as-secondary, text-muted)`: the secondary ink on the color layer Desktop ships, the lighter muted ink on the base colors; a 28 × 28 px box (`h-control`), no fill | 5% / 7.5% fill, plain ink | same | no rule |
+| close control (`role="dismiss"`, band) | the secondary ink in a 28 × 28 px box, no fill | 5% / 7.5% fill, plain ink | same | no rule |
 
 - A native Button has the same rest and hover fills; the native pressed and menu-open fill (10% black, 15% white) has no counterpart on a mod Button. Show a press through what the mod redraws (the word, the `primary` variant moving, a toast), never by expecting a pressed look.
 - `button:disabled{opacity:.4;pointer-events:none}` exists in the stylesheet, but the schema has no `disabled` prop: a mod cannot disable a Button. Draw an unavailable action as `dimColor` text with the reason beside it or in its hover card, or do not draw it.
@@ -121,18 +118,18 @@ A `form[data-engine-input]`, `inline-flex`, gap `xs`.
 
 ## Select
 
-Not a native `select`. A combobox Button (height `h-control`, padding `0 pad-sm 0 pad-md`, a 14 px caret) and a popover list: min width 128 px, max `min(320px, 100vw − 16px)`, max height 20 rem, padding `pad-xs`, `surface-3` with ring and `shadow-popover`; option rows with a 12 px check on the chosen one; typeahead resets after 600 ms; at most 500 options. It matches the native menu popup. No mod in the project uses it yet: UNVERIFIED on screen.
+Not a native `select`. A combobox Button (height `h-control`, padding `0 pad-sm 0 pad-md`, a 14 px caret) and a popover list: min width 128 px, max `min(320px, 100vw − 16px)`, max height 20 rem, padding `pad-xs`, `surface-3` with ring and `shadow-popover`; option rows with a 12 px check on the chosen one; typeahead resets after 600 ms; at most 500 options. It matches the native menu popup. UNVERIFIED on screen.
 
 ## Link
 
-`text-accent`, underline on hover, radius 3 px. For a mod (a "remote" author) only public `https:` hosts are live; anything else draws as text. Inside a `Client` it draws nothing (CODE, 4.4212).
+`text-accent`, underline on hover, radius 3 px. For a mod (a "remote" author) only public `https:` hosts are live; anything else draws as text. It draws inside a `Client` too (CODE 19.39161.7).
 
 ## Svg
 
 An `img` with a data URI, or a sandboxed, scriptless iframe when `isInteractive`.
 
 - The host injects its ink and the system font, so `currentColor` follows the theme. Use `currentColor` with `fill-opacity`/`stroke-opacity` for neutral shapes: divider `.06`, lanes `.32`, dashed ends `.2`, hollow dot `.6` (OBS).
-- `alt` must be non-empty after a trim, or the Svg is refused (OBS, on a build before 18.19841). Desktop 18.19841 requires an `alt` string but sets no minimum length, so an empty or whitespace-only `alt` draws and a missing one degrades the Svg; it also degrades an Svg with children or with a prop its schema does not list (CODE 18.19841, the Svg schema of the app's code). Write a real `alt` on every Svg anyway (`SKILL.md`, rule 17).
+- Write a real `alt` on every Svg (rule 17). A missing one degrades the Svg, and so do children or a prop the schema does not list (CODE 18.19841); builds before that one also refused an empty `alt` (OBS).
 - Source at most 131,072 characters; width and height at most 4,096.
 - A press never reaches the mod from inside an Svg. Keep the Button beside it.
 - Text inside an Svg draws in the system font: keep text out.
@@ -143,11 +140,11 @@ An `img` with a data URI, or a sandboxed, scriptless iframe when `isInteractive`
 
 - `Code format="diff"` uses the native diff renderer.
 - Markdown from a mod: public `https:` links only; images may draw. Control characters are refused in Text and Markdown: strip everything except tab and newline from external text before drawing.
-- Both draw nothing inside a `Client` (CODE, 4.4212).
+- Both draw inside a `Client` too (CODE 19.39161.7).
 
 ## Client
 
-A mod-owned component with its own frame clock. Desktop caps its tree at the same 2,000 nodes (CODE, 5.11492 and 6.28899). On 18.19841 a `Client` module's render answer has bounds of its own: refused past 262,144 characters (function `Nd`), or past 20,000 objects with a `type` key, 32 typed levels or nesting 98 (function `Md`); a `Box` with `blur` adds the composition check of function `Dd` (CODE 18.19841; `SKILL.md`, Desktop preview). These apply to the `Client` module's answer only, not to the mod's `ui.render` tree.
+A mod-owned component with its own frame clock. Its module's answer has bounds of its own, not the mod's `ui.render` tree's: refused past 20,000 nodes, 32 levels or 100,000 characters in all (DOC 2.1.354).
 
 - Elements inside: no `Progress`, no nested `Client`.
 - Absolute layers with `width/height="100%"` fill the whole region and draw one solid block (OBS). Keep meters in plain flow there.
@@ -165,7 +162,7 @@ A mod-owned component with its own frame clock. Desktop caps its tree at the sam
   - places it above or below the anchor with 8 px margins;
   - shows it on pointer enter or focus, hides it 150 ms after leave, closes on Escape;
   - makes the anchor focusable (`tabindex=0`, `aria-describedby`).
-- In a dock pane the card draws in place, exactly as the mod wrote it: there the mod owns border, background, padding and position, and the card can be clipped by the pane. Seen on 5.11492 (OBS): a card with a `round` border and no `backgroundColor` is transparent, so the rows under it read through its text; unkeyed rows inside it draw on top of each other. With `backgroundColor="composerSidebarBackground"` and keyed rows it covers what is under it (HARNESS; OBS 5.11492 in dark after the fix in `git-pane`: opaque `#191919`, ring `#474747`). `recipes.md` recipe 5 has the form.
+- In a dock pane the card draws in place, exactly as the mod wrote it: there the mod owns border, background, padding and position, and the card can be clipped by the pane. Seen on 5.11492 (OBS): a card with a `round` border and no `backgroundColor` is transparent, so the rows under it read through its text; unkeyed rows inside it draw on top of each other. With `backgroundColor="composerSidebarBackground"` and keyed rows it covers what is under it (OBS 5.11492, both themes). `recipes.md` recipe 5 has the form.
 - The lifted card on screen (OBS 5.11492, dark): 360 px with its ring, fill `#1f1f1f`, ring `#282828`, left edge on the anchor's left edge, 4 px above a 28 px Button.
 - The lifted card looks like a native popover (light in light mode), not like the native Tooltip, which is dark in both modes. A mod cannot get the native Tooltip.
 - Known results (OBS, 2026-11-09): `inverseText` in a lifted card vanished; moving across adjacent anchors leaves a stair of cards for 150 ms each; a card with a hover `scope` never showed; the card anchors at the keyed Box and ignores `left`/`right`.

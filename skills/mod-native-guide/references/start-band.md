@@ -5,7 +5,7 @@ Everything a standard `AbovePrompt` band needs, taken from the recipes, rules an
 ## What the host draws
 
 - **One row per plugin**, stacked with the other mods' rows; your hook is asked once for your plugin. A hook with nothing to show returns `next(e)`, and so does one asked while `e.props.hasSurvey` is true (desktop-sites.md, AbovePrompt).
-- The row is a card the host draws: 8 px padding, 10 px radius, the alpha-1 fill, at least 40 px tall (light `#f3f3f3`, dark `#252525`, OBS 5.11492). Draw no card, border or background of your own.
+- The row is a card the host draws: 48 px tall with one line, 12 px of padding at the sides, 14 px radius, the alpha-1 fill (light `#f3f3f3`, dark `#252525`; HARNESS 19.39161.7). Past 15 lines or half the window it scrolls. Draw no card, border or background of your own.
 - Every Button there is 28 px tall, a `plain` one too; band text stays at the default `body` size (recipe 16).
 - `dimColor` draws the secondary ink there, as elsewhere (HARNESS, OBS 5.11492): use it for labels and values (defaults table in recipes.md).
 - `bodyColumns` is not the band's real width on Desktop (OBS): draw one wrapping row and let the surface wrap it.
@@ -46,14 +46,14 @@ export const register: Register = (on) => {
 }
 ```
 
-`load` writes `info` with `update`; the `Info` type and the reading are yours. Declare the atom in `types/index.d.ts`, as `plugin-authoring` shows: `declare module 'claude-code' { interface PluginState { 'my-band': { info: Shaped<Info | null> } } }`. Leave out the actions Box when the band has no action. This skeleton, filled in that way, passes `mod-check` (validate, colors, look, types) on Claude Code 2.1.341.
+`load` writes `info` with `update`; the reading is yours. Export your `Info` type from `types/index.d.ts` and declare the atom beside it: `declare module 'claude-code' { interface PluginState { 'my-band': { info: Shaped<Info | null> } } }`. Leave out the actions Box when the band has no action. For its test, start from `examples/pane.test.tsx` of the bundled `plugin-authoring` skill and mount `component: 'AbovePrompt'` with no `requestId`. Filled in that way, this skeleton passes `mod-check` and draws with no diagnostic (Claude Code 2.1.354, Desktop 19.39161.7).
 
 ## Rules that decide a band's review
 
 - One line of facts: the main word plain or `medium`, the rest `dimColor`, numbers `tabular` (rules 9, 10).
 - Color a word only for a state that is `success`, `warning` or `error`, and pair it with the word (recipe 16, rule 1). No accent ink for data, no hex.
 - Buttons in their own Box with `columnGap` (rule 3), each with a `variant` (rule 5).
-- A meter is a thin round Box track with a fill child, never glyphs or `Progress` (rule 6, recipe 1).
+- A level is a thin round Box track with a fill child, never glyphs (recipe 1); a task moving toward done is `Progress` (rule 6).
 - A tooltip is a hover card (rule 7, recipe 4); one that cannot be pressed says what it shows.
 - Sentence case and "…" (rule 9); keys on every sibling, no fragment (rule 17); state in `$.state` atoms (rule 18); a band that shows time redraws on a clock (`$.clock.every`).
 - Do not repeat what Desktop already shows beside the composer (rule 14): look the topic up in native-components.md, "What Desktop already shows, by topic".
@@ -63,4 +63,4 @@ The full list: builds-and-rules.md, "Rules that decide most reviews".
 ## Check and look
 
 1. `node "<plugin root>/scripts/mod-check.mjs" --json <mod>`: validate, your tests, colors, look and types in one call. Do not run them again by hand.
-2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --crop --shots <dir>` draws the band and prints `diagnostics <mode>: none` or the codes. Look at `<dir>/preview.png` (light and dark side by side) once.
+2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --crop --shots <dir>` draws the band, and every other place the mod draws in. Look at `<dir>/preview.png` (light beside dark), fix what is wrong, and draw it again.

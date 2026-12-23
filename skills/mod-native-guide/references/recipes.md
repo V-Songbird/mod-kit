@@ -11,7 +11,7 @@ const { Box, Text, Button } = ui
 
 const TEXT = 'text'                   // plain ink
 const EMPTY = 'promptBorder'          // meter track, card and tooltip borders
-const BLUE = 'rate_limit_fill'        // meter fill (a fill token, not an ink)
+const BLUE = 'rate_limit_fill'        // meter fill, never an ink; untyped, and the color check accepts it
 const RED = 'error'                   // danger ink for figures
 const ORANGE_FILL = '#fab219'         // warning meter fill (raw hex; requires an allow-list entry)
 const RED_FILL = '#d03b3b'            // danger meter fill (raw hex; requires an allow-list entry)
@@ -22,7 +22,7 @@ const cells = CELLS                   // narrow further on tight terminals
 const fillWidth = (pct: number) => `${Math.max(8, Math.round(Math.min(100, pct)))}%`   // never thinner than 8%
 ```
 
-Every raw hex or untyped `ThemeKey` requires an explicit entry in the mod's color allow-list (`--exceptions` in `mod-check.mjs`); typed `ThemeKey`s need none.
+A raw hex needs an approved entry in the mod's color exceptions (`--exceptions` in `mod-check.mjs`). A typed `ThemeKey` needs none, and neither do `rate_limit_fill` and `composerSidebarBackground`.
 
 ## Which `Button` form
 
@@ -42,10 +42,10 @@ Use the wrapping `plain dimColor` exception only for long sets of actions; two o
 | Choice | Default | Basis |
 |---|---|---|
 | Meter height | `0.3` (6 px, shipped standard); `0.2` (4 px) matches native thin meters but is unseen on a mod | `OBS` shipped; `OBS` native 4 px |
-| Meter fills | `rate_limit_fill`; warning/danger use allow-listed `#fab219` / `#d03b3b` or blue fill + `warning`/`error` word | Color allow-list |
+| Meter fills | `rate_limit_fill`; for warning and danger `warning` and `error`, which read well in both modes, or the brighter `#fab219` / `#d03b3b` with an approved entry | `HARNESS` 19.39161.7 |
 | Used vs. left | Match the native twin (`{n}% used` natively, or clearly label `{n}% left`). Never mix in one mod | `OBS` |
 | Value ink | Band: `dimColor` for label and value. Pane: plain label, `footnote subtle tabular` value | Rule 10, recipe 8 |
-| Dock-pane hover card | Drawn in place: `borderStyle="round"`, `borderColor="promptBorder"`, `backgroundColor="composerSidebarBackground"`, `paddingX={1}`, keyed rows (allow-list entry required for the untyped background key) | `CODE` (lifting); `OBS` 5.11492 (transparent without bg) |
+| Dock-pane hover card | Drawn in place: `borderStyle="round"`, `borderColor="promptBorder"`, `backgroundColor="composerSidebarBackground"`, `paddingX={1}`, keyed rows | `CODE` (lifting); `OBS` 5.11492 (transparent without bg) |
 | Hover card text | One sentence, plain ink, no heading, no second block | Recipe 4 |
 | Section head | Recipe 6 (`plain dimColor` Button with caret in label, count `footnote subtle tabular`) | `OBS` 5.11492 |
 | Row height | Whatever a `plain` Button row draws (20 px pane, 28 px band); do not pad rows with numeric margins | `HARNESS`, `OBS` native |
@@ -90,7 +90,7 @@ const tone = (col?: string) => (col ? { color: col } : { dimColor: true })
 
 - At 6 px tall the meter is too thin to hover: wrap it in a keyed `<Box height={1} alignItems="center">` for tooltips.
 - Inside a `Client` (where absolute children fill the region), use flow layout: `<Box width={CELLS} height={tall} alignSelf="center" flexDirection="row" overflow="hidden" backgroundColor={TRACK}><Box width={fill} height={tall} backgroundColor={col} /></Box>`.
-- Never use `Progress` on Desktop (renders square with an invisible track) or block glyphs (`▰`).
+- A task moving toward done is `Progress`; this meter is for a level, such as usage. Never use block glyphs (`▰`).
 
 ## 2. Segmented summary bar (square seams, round ends)
 
@@ -179,7 +179,7 @@ const legend = !isTerminal ? (
 ```
 
 - Place `legend` as the last child inside the section head's keyed anchor `<Box key="head-…">` (the hidden card itself stays unkeyed).
-- Without `backgroundColor="composerSidebarBackground"`, a dock-pane hover card is transparent and underlying rows bleed through (`OBS` 5.11492). With it, the card matches the pane surface (`#191919` dark / white light) with a 1 px `promptBorder` ring (`HARNESS` + `OBS` 5.11492). Because `composerSidebarBackground` is untyped, add an approved entry in your color allow-list.
+- Without `backgroundColor="composerSidebarBackground"`, a dock-pane hover card is transparent and underlying rows bleed through (`OBS` 5.11492). With it, the card matches the pane surface (`#191919` dark / white light) with a 1 px `promptBorder` ring (`HARNESS` + `OBS` 5.11492). It is right in every theme, while `inverseText`, which looks the same today, follows a color a theme can change.
 - Dock cards are not lifted and clip to the pane: keep legends short and near the top. A bordered Box adds 12 px vertical padding.
 
 ## 6. Section head
@@ -221,7 +221,7 @@ const legend = !isTerminal ? (
 
 ```tsx
 <Box key={`card-${key}`} flexDirection="row" justifyContent="space-between" gap={1}>
-  <Text size="footnote" dimColor>{label}</Text>
+  <Text size="footnote">{label}</Text>
   <Text size="footnote" color="subtle" wrap="truncate-end">{value}</Text>
 </Box>
 ```
@@ -260,7 +260,7 @@ Open the card directly beneath the selected row so actions wrap cleanly down to 
 <Button key={`o-${key}`} plain dimColor={!on} onPress={flip}>{`${on ? '◉' : '○'} ${label}`}</Button>
 ```
 
-Encode state in the glyph shape (`◉`/`○`) and `dimColor`, because Desktop ignores child `Text` color inside a labelled Button. Give glyph-only toggles a hover card on Desktop and pad with spaces in the terminal (`` ` ${glyph} ` ``, using `suggestion` ink when on).
+Encode state in the glyph shape (`◉`/`○`) and `dimColor`, so it reads without color. Give glyph-only toggles a hover card on Desktop and pad with spaces in the terminal (`` ` ${glyph} ` ``, using `suggestion` ink when on).
 
 ## 11. Explain-on-press
 
@@ -284,10 +284,10 @@ Keep a `key` on the enclosing row (required for `hover`) and end generated expla
 const action = (key: string, label: string, text: string) => (
   <Button key={key} plain dimColor onPress={() => fill($, text)}>{label}</Button>
 )
-const row = (key: string, children) => (
+const row = (key: string, children: JSX.Element[]) => (
   <Box key={key} flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">{children}</Box>
 )
-const fill = async ($, text) => {
+const fill = async ($: EngineInterface, text: string) => {
   const box = await $.prompt.read()
   await $.prompt.fill({ text: draftWith(text, box.text, await read($, lastFill)), mode: 'replace' })
   await update($, lastFill, () => text)
@@ -338,10 +338,10 @@ Keep `Input` alone on its row (`0.4` top margin keeps the focus glow inside the 
 
 `isTerminal ||` must come first (`'Svg' in ui` is true in the terminal too, traps row 46). Because theme keys cannot reach SVG fills, each literal fill in `SWATCH` needs a color allow-list entry and should match the section's bar and row-dot color.
 
-Hairline divider (Desktop only; native hairline is 5% `currentColor`):
+Hairline divider (Desktop only; the app's own `border` is 8% black in light and 4% white in dark, HARNESS 19.39161.7):
 
 ```tsx
-const DIVIDER = '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="1" viewBox="0 0 4096 1" preserveAspectRatio="none"><rect width="4096" height="1" fill="currentColor" fill-opacity=".05"/></svg>'
+const DIVIDER = '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="1" viewBox="0 0 4096 1" preserveAspectRatio="none"><rect width="4096" height="1" fill="currentColor" fill-opacity=".06"/></svg>'
 {!isTerminal && 'Svg' in ui && <ui.Svg source={DIVIDER} alt={t.divider} width={4096} height={1} />}
 ```
 

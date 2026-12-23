@@ -1,93 +1,65 @@
-# Engine mounts, transcript framing, density wiring
+# Engine mounts and transcript framing
 
-Where Desktop mounts mod drawings (Code tab and Cowork), how a transcript row is asked, framed, withheld and refused, which prompt-side APIs have a host, how density and the color layer are chosen, and what the host adds to a mod's band row. Sections 0 to 5 were read on Desktop 5.11492.5.0, the 6.28899 update inside section 4 on Desktop 6.28899, and section 2a on Desktop 18.19841.1.0 with the engine 2.1.332 types.
-
-How to read it:
-
-- Read in the Desktop app's renderer code. Every line here is CODE: read in the code, not seen on screen.
-- "unit N" is the Nth top-level statement of a code file (Cowork mounts, Code-tab mounts, engine).
-- Section 4's conclusion (comfortable, all three color-layer parts) was confirmed against two owner screenshots: `harness-measurements.md`. One correction there: `--cds-h-control` at comfortable is 2rem on touch and **1.75rem (28 px) with a mouse**; the "toolbar" reading below is that media block.
-
-## 0. Which chunks touch the engine chunk (task 1, first part)
-
-CODE: only THREE files import a Desktop bundle file: a Desktop bundle file (Cowork mounts), a Desktop bundle file (Code-tab mounts), a Desktop bundle file (leaf renderers for code/image/link). Grep `grep -l 'a Desktop bundle file'` over v1/*.js.
-CODE: the other renderer files do not import the engine and contain none of `liftsHoverCards`, `--engine-`, `ui.render`, `PromptHint`, `AbovePrompt` (grep result: `liftsHoverCards` and `--engine-` appear only in a Desktop bundle file and a Desktop bundle file; `ui.render` only in a Desktop bundle file; `PromptHint` only in a Desktop bundle file and a Desktop bundle file). a Desktop bundle file only has a popover `density:` prop; a Desktop bundle file is the design-system root (section 4). a Desktop bundle file has one hit: `{component:"AssistantMessage",requestId:t.id}`, a helper that names the component for a timeline item; it is not a mount.
-CODE: the mounts are loaded lazily behind two loader ids, both `tier:"T3"`, `fetchBeforeImport:()=>!0`:
-- `engine_surface_mounts` in a Desktop bundle file: `import("./a Desktop bundle file").then(t=>t.ENGINE_MOUNTS)` (Code tab).
-- `engine_surface_cowork_mounts` in a Desktop bundle file: `import("./a Desktop bundle file").then(t=>t.COWORK_ENGINE_MOUNTS)`.
-Both ids also sit in a list of "unobservable" ids in a Desktop bundle file (`...engine_surface_mounts.engine_surface_cowork_mounts...`), next to `codeRouteTags:["code_web","epitaxy"]`. INF: they are rollout-flag ids (default state not readable from the bundle).
-CODE (per-session gate for Cowork): a Desktop bundle file exports a check that is true when the session list holds an entry for this session with `servesUiSurface` true and a second function that asks the served state; a Desktop bundle file the mount gate feeds it to the mounts selector, which returns the mounts only when the session is served ("resident"). So a mod tree is only mounted for a session whose CLI declares it serves the UI surface.
+Where Desktop mounts mod drawings (Code tab and Cowork), how a transcript row is asked, framed, withheld and refused, and which prompt-side APIs have a host. Every line is CODE, read in the app's renderer and not seen on screen, unless it says otherwise. Section 2a was read on Desktop 18.19841 and the rest on 5.11492; the mounts, the asked components, the withheld rows and `onlyRewrites` below were found again in 19.39161.7.
 
 ## 1. Mount table
 
-| Mount | Component served | Product area | Where in the code |
-|---|---|---|---|
-| EngineAboveBand.Band | AbovePrompt | Code tab, above composer | a Desktop bundle file; consumed a Desktop bundle file inside two wrappers, key `${t}:plugin-band` |
-| EngineRailPane / PluginPane.Tile / PluginPaneOpener | Pane (rail, dock, tile) | Code tab | a Desktop bundle file; a Desktop bundle file builds rail panes `{id,title,plugin,body:EngineRailPane,onClose}`; a Desktop bundle file Opener |
-| EngineFooterStrip | SessionMode footer chips, status lines | Code tab footer | a Desktop bundle file: `<span data-engine-footer-strip class="flex min-w-0 flex-1 basis-0 items-center justify-end gap-sm">`; consumer a Desktop bundle file |
-| EngineNoticeView, EngineNoticesBridge | toasts / notices (`ui.notify` host) | Code tab composer area | a Desktop bundle file `EngineNoticeView{sessionId}` |
-| EngineComposerHost, EngineDraftPaint | prompt.edit / suggest / fillDraft + decorations | Code tab composer | a Desktop bundle file; a Desktop bundle file |
-| EngineSelectionHost | selection API (`ui.selection`) | Code tab | a Desktop bundle file `EngineSelectionHost{sessionId,regionRef}` |
-| EngineBackdrop.Layer | Backdrop/Theme scene | Code tab page | a Desktop bundle file; a Desktop bundle file |
-| EnginePageViewport, EngineAttachment (viewport probes) | grid size for mods | Code tab | a Desktop bundle file; a Desktop bundle file `EngineAttachment{sessionId,scrollRef,isScrollerMounted,scrollKey}` |
-| EngineSpinnerAsker | Spinner | Code tab | a Desktop bundle file; a Desktop bundle file |
-| EngineQuestionCards (Docked / Inline) | AskUserQuestion banner (`ui.ask` host) | Code tab | a Desktop bundle file; consumer a Desktop bundle file |
-| epitaxyEngineAssistantText / FoldedText / UserBubble / ToolRow / FramedToolRow / ToolResult, EngineToolGroupDrawing | AssistantMessage, UserMessage, ToolUse, ToolResult, ToolGroup | Code tab transcript | a Desktop bundle file export; consumer a Desktop bundle file |
-| EngineHostBridge, EngineUnhookedCarry | housekeeping, draw nothing | Code tab | a Desktop bundle file |
-| CoworkEngineSites | AbovePrompt-like band, status lines, PromptHint, chip, footnote lines | Cowork session | a Desktop bundle file; mounted by a Desktop bundle file |
-| CoworkPaneSeat | Pane | Cowork session, right side | a Desktop bundle file; a Desktop bundle file |
-| coworkEngineReplyBlock, FoldedLine, TimelineBlock, UserMessage, StatusLine, StatusRow, QuestionBanner, ToolGroupDrawing, ThemeColors, coworkShownText | AssistantMessage, ToolUse/ToolResult, ToolGroup, UserMessage, Spinner, AskUserQuestion | Cowork transcript | a Desktop bundle file `COWORK_ENGINE_MOUNTS`; consumers a Desktop bundle file, a Desktop bundle file, a Desktop bundle file, a Desktop bundle file |
-| leaves (code, image, link) | Code, Svg-adjacent image, Link inside any tree | all of the above | a Desktop bundle file |
+| Mount | Component served | Where on screen |
+|---|---|---|
+| EngineAboveBand.Band | AbovePrompt | Code tab, above the composer |
+| EngineRailPane, PluginPane.Tile, PluginPaneOpener | Pane (rail, dock, tile) | Code tab; panes are `{id, title, plugin, body, onClose}` |
+| EngineFooterStrip | SessionMode chips, status lines | Code tab footer, aligned to its end |
+| EngineNoticeView, EngineNoticesBridge | toasts and notices | Code tab composer area |
+| EngineComposerHost, EngineDraftPaint | prompt edit, suggest, fill and decorations | Code tab composer |
+| EngineSelectionHost | `$.ui.selection` | Code tab |
+| EngineBackdrop.Layer | Backdrop, theme scene | Code tab page |
+| EngineSpinnerAsker | Spinner | Code tab |
+| EngineQuestionCards (Docked, Inline) | AskUserQuestion | Code tab |
+| EnginePromptHint | PromptHint | Code tab composer (19.39161.7) and Cowork |
+| The transcript rows | AssistantMessage, UserMessage, CommandOutput, ToolUse, ToolResult, ToolGroup | Code tab and Cowork transcripts |
+| CoworkEngineSites | band, status lines, PromptHint, chip, footnote lines | Cowork composer |
+| CoworkPaneSeat | Pane | Cowork, right side |
 
-NOT FOUND: any mount for a popout window, a mobile bridge, or plain Chat (non-session) pages. Searched: the three importers above, `COWORK_ENGINE_MOUNTS`, `ENGINE_MOUNTS`, `engine_surface_`, `servesUiSurface`, `data-engine-`. INF only: `client-shell-v1.html` carries the comment "epitaxy-popout-safe" (CODE, the file) and a Desktop bundle file / a Desktop bundle file copy `data-density`, `data-mode`, `data-theme`, `data-dframe` etc. from `<html>` into another window (CODE), so a popped-out transcript inherits the same attributes; no separate mount seen.
+No mount was found for a popout window, a mobile bridge or a plain chat. A Cowork session mounts mods only when its CLI declares that it serves the UI surface (`servesUiSurface`).
 
-### 1a. Cowork sites region (a Desktop bundle file)
-CODE: one wrapper `<div ref data-engine-cowork-sites="shown|idle" data-composer-block-stack ...>` with class `relative w-full` plus one more class when shown and `in-data-cds-dock-masked:bg-page` when shown; the attribute reads `shown` when any site drew (band, status line, chip, hint, footnote), else `idle`. Children in order: the theme colors, the composer seats (PromptHint + prompt editor bridge), the band (passed `onDrawnChange`), the foot log line, the status chip + hint, the status in `data-engine-cowork-status`.
-CODE: when the band is idle the container still renders, class `hidden` for the chip group, else `flex min-w-0 items-center gap-sm px-md text-footnote text-muted-as-secondary`.
-CODE: footnote lines use `line-clamp-2 min-w-0 px-md text-footnote text-muted-as-secondary [overflow-wrap:anywhere]` in a `div[data-engine-log-line]`.
-CODE: PromptHint: `{surface:"desktop",component:"PromptHint",requestId:"prompt-hint",props:{isDraft,isWorking,hint:""}}`; the ask is re-sent after a 300 ms debounce; draws a hidden measuring `<span data-engine-hint>` styled with a `1lh` size style plus `overflow:hidden,display:inline-flex,maxWidth:100%,alignItems:center,whiteSpace:nowrap`; visible wrapper `div[data-engine-cowork-hint]` with `flex min-w-0 items-center gap-sm px-md text-footnote text-muted-as-secondary`; a tail `<span class="truncate">` from `props.tail`/`props.hint` (max 512 chars, whitespace collapsed, `keepLegibilityJoiners`). Wrapped in a Tooltip whose content is the same text if either measured element is truncated. Empty/refused: `hidden`, `onShownChange(false)`.
-CODE: every Cowork site is wrapped in error boundaries with `fallback:null` (`CoworkFootLines`, `CoworkComposerSeats`, `CoworkEngineSites`): a failing mod draws nothing.
-CODE: no `liftsHoverCards` and no `idleClassName` in a Desktop bundle file (grep: none); the band there is the generic band call with `onDrawnChange` only. INF: hover cards are not lifted in Cowork.
+### 1a. Cowork
 
-### 1b. Cowork pane seat
-CODE: the seat renders `<div data-cowork-pane-seat="beside|over" class="contents | absolute inset-y-0 end-0 flex" style={width:min(100%, Npx), zIndex}>`; width = stored store default 400, resizable, `minWidth 280`, `maxWidth max(280, min(640, available))`; below 280 px available it switches to "over" (overlays). Body: `<div class="epitaxy-root text-body break-words text-primary h-full min-h-0 w-full">` (the same `.epitaxy-root` class the Code tab uses) with tabs bar when more than one pane; label "Plugin panes". Available width is rounded to floor((w-320)/16)*16. Closing on Escape if `closeOnEscape`.
-CODE: the host also measures the terminal-ish viewport through a hidden probe `span[data-engine-viewport-probe]` with `font-mono text-code` and two size helpers to tell the mod columns/rows (inner width divided by a cell of width 8, height 16).
+- The composer region draws, in order: theme colors, composer seats (PromptHint and the prompt editor), the band, a footnote line, the status chip and hint, the status. Footnotes clamp at two lines.
+- Every Cowork site sits in an error boundary that draws nothing: a failing mod leaves no trace there. Hover cards are not lifted (INF: the flag is absent).
+- A pane sits beside the chat, 400 px wide by default, resizable from 280 to 640 px; with less than 280 px free it lies over the chat. More than one pane adds tabs. Escape closes it when the pane asked for `closeOnEscape`.
+- PromptHint is asked again 300 ms after the draft changes. Its text is cut at 512 characters and to one line, with a tooltip for the rest.
 
-### 1c. Code-tab regions (hosts around Band, Pane, footer)
-CODE (new here, not in the first pass): the band is mounted at a Desktop bundle file as `EngineAboveBand.Band` with `sessionRef`, inside two wrappers (a scope-store provider and a session wrapper) keyed `${t}:plugin-band`, only when the engine mounts are loaded, beside a second element drawn with `chrome:"band"` and `className:"empty:hidden"`, enabled by a flag. The band component (a Desktop bundle file unit around 25000) returns null if the session is not local-or-owned or the hook says it is not hooked for `AbovePrompt`.
-CODE: band tree reshaping (a Desktop bundle file): for the built-in plugin `cc-plugin-you-should-know@builtin` it appends the "antOnly" mark and a second "more options" label; for any other plugin whose id resolves it appends a host `Button{label:"Turn off",dimColor:true}` (`onHostPress` -> toast "Plugin turned off" with Undo). **Only built-in plugins resolve** (the resolver was re-read twice): it takes the single plugin id found in the tree and returns `<plugin id>@builtin` only when the session's plugin list holds that id, or the one installed plugin named by it has that id as its `source`; otherwise null, and no Button is added. A third-party mod's band row never gets "Turn off".
-CODE: rail pane seat classes (a Desktop bundle file): `w-full px-xs max-h-[calc(var(--engine-rail-rows)*1lh+var(--spacing)*2)]`, and the same plus `py-1`; the empty placeholder `<p role=status class="animate-placeholder-reveal px-xs py-1 text-footnote text-muted-as-secondary">`.
-CODE: a Desktop bundle file defines a class constant, Tailwind `data-see-through:...:has-[[data-engine-site-drawn]]:bg-transparent` and `...shadow-none`: when a site is drawn (`[data-engine-site-drawn]`), a see-through (glass) surface drops its own background and shadow.
+### 1b. Code tab
+
+- The band returns nothing when the session is not this computer's or no mod hooks `AbovePrompt`.
+- The host adds a quiet "Turn off <name>" Button to the band row of a plugin installed as `<name>@<marketplace>` that the session reports as `can_disable` (CODE 19.39161.7, not seen on screen; older builds did so only for `@builtin` ones).
+- A rail pane is capped at the host's row count and scrolls inside. While empty it shows the host's placeholder.
+- When a site draws, a see-through surface under it drops its own background and shadow.
 
 ## 2. Transcript sites
 
-CODE (engine `withEngineMessageRow(Component, spec)`): one HOC for every transcript row (Code tab uses it through wrappers, Cowork through wrappers).
-- Asks the hook for `t.inputOf(props)` = `{surface:"desktop", component, requestId, props}`; no ask when the session is not hooked, so the row stays native (`data-engine-native`, `display:contents`).
-- While waiting for the first answer the native row is rendered hidden: style `{display:"contents",visibility:"hidden"}` (space reserved, nothing visible).
-- After 5 s without an answer the row is shown as WITHHELD: `div[data-engine-withheld]` with the component re-rendered with text `"\u2026"` (`t.withText(a,"\u2026")`). This is what "withheld" rows show: the native row with its text replaced by an ellipsis.
-- Drawn: `div[ref=frameRef style=frame hidden ...(data-engine-row-instance=requestId)] > div[ref=containerRef data-plugin-drawn="<Component>"]`, then the leaves (`engine slot`). Default frame is the frame helper with max height `none`; that helper gives `{contain:"paint",maxHeight:<max height>,minWidth:0,overflowY:"auto"}`; the hidden variant adds `display:"none"`.
-- `frame` option used by hosts: Code tab and Cowork use the same frame: the 70vh frame plus `overflowX:"hidden", paddingInline:1, marginInline:-1` and a 1px custom property: max height 70vh with its own vertical scroll, 1 px side bleed so focus rings are not clipped. Where `frameInkOnly:true`, the frame applies only when the drawn tree has real ink (any Button/Input/Select/Svg/Client/Code, non-empty Markdown, non-empty text).
-- `onlyRewrites:true` (ToolResult, UserMessage, CommandOutput): the tree is accepted only when it reparses (`t.parse(p.props)`) as the documented prop shape; if the mod returned a different shape the host logs "a ui.render hook answered a message row with props outside the documented shape; its tree was refused" and the row stays native.
-- `keepsPlace:true` (AskUserQuestion banner) keeps the native card slot while the drawing is an "engine placeholder".
-- A row that returns nothing (`inputOf` null) is just native.
+One wrapper (`withEngineMessageRow`) serves every message row, in the Code tab and in Cowork:
 
-CODE (Code tab, a Desktop bundle file, consumer a Desktop bundle file):
-- AssistantMessage: `{component:"AssistantMessage",requestId:e.id,props:{text,isFirstOfReply}}`; only for text items with `text!==""`, not channel-backed and not a skipped item. Command output is a separate `CommandOutput` (`{command,args,text,isErrored}`). Folded text uses the same HOC with `frame` set to the Code-tab frame and `frameInkOnly:true`; display names `epitaxyEngineAssistantText(...)`, `epitaxyEngineFoldedText`.
-- UserMessage: `{component:"UserMessage",requestId,props:{text,origin,isExpanded:true}}`; only for user author, not synthetic/derived, not queued/agent/held/failed; text rewrites only (`withText`). Withheld user bubble becomes text `"\u2026"` with `as:"withheld"|"replaced"|"rewritten"|"sent"`.
-- ToolUse: `{tool_use_id,tool,input,isRunning,isErrored,isInterrupted,output}`; coalesced runs are asked as one array (one ask per call in the run). Rows asking for AskUserQuestion that are running/awaiting approval are not owned. Rewrites can change `name`, `input`, `output`. The cell class strips the native `-my-pad-xs` when the engine slot starts with it (`has-[>*>[data-plugin-drawn]>[data-engine-slot]>.-my-pad-xs]:-my-pad-xs`, `[&>*>[data-plugin-drawn]>[data-engine-slot]>.-my-pad-xs]:!my-0`).
-- ToolResult: `{tool_use_id,tool,output,isErrored}`, asked only when the tool is not running and output exists; the Code-tab frame, `frameInkOnly`, `onlyRewrites`.
-- ToolGroup: key = `id:status:output-length` for every tool joined with `|`; the ask is rebuilt only when that key changes (the "state" is stored in `useState` and compared, so streaming token growth does not re-ask). The group ask is built by an engine export (`component:"ToolGroup", requestId:"group:<first tool id>"`, props built from the tools) and is NOT asked when any tool awaits approval/question. Mounted through the engine group mount: `div[data-engine-group-drawing]` with a hidden frame (the shared 70vh frame style), container `data-plugin-drawn="ToolGroup"`, `hidden` unless the tree has ink.
-- All wrapped in error boundary components (`EngineCloudSession`, `EngineFooterStrip`, ...) with `fallback:null`.
-CODE (Cowork, a Desktop bundle file): the same shapes, with differences: AssistantMessage props `{text,isFirstOfReply}` where the requestId is `<messageUuid>-c${segmentIndex}-t${index}` (reply) or `<messageUuid>-r${index}` (tool-timeline text); UserMessage `{text,origin,isExpanded:true}` only for finished human messages (not pending/failed/editing/awaiting); ToolUse same fields; ToolResult from its own builder; ToolGroup key `rowId:tool_use_id:awaitsUser:isRunning:isErrored:outputLength`; Spinner rewrites the status words (none when the spinner stands by, else its message; the label only when shown), phase `thinking|requesting|responding`, trailing ellipsis stripped, applied only when the mod word's `kind` is not "native". `coworkRowGuarded` wraps each row in an error boundary whose fallback is the native component and clears the lift callback (context).
-CODE: transcript text hooks `coworkShownText.prompt/reply` and `epitaxy ... promptAsShown/replyTextAsShown/replyTextHooked` return the text actually shown after the mod's rewrite (a Desktop bundle file; a Desktop bundle file).
+- It asks with `{ surface: "desktop", component, requestId, props }`. A session no mod hooked is not asked, and the row stays native.
+- While the first answer is awaited the native row keeps its space, invisible. After 5 s the row shows as **withheld**: the native row with its text replaced by "…".
+- A drawn row sits in a frame at most 70vh tall with its own vertical scroll, and 1 px of side bleed so focus rings are not cut. Only a reply in the Code tab's conversation (`AssistantMessage`) has no height limit; its text folded into a run of work does (CODE 19.39161.7). Where the spec says `frameInkOnly`, the frame shows only when the tree has real ink: a Button, Input, Select, Svg, Client or Code, or text.
+- `onlyRewrites` rows (`ToolResult`, `CommandOutput`, some `UserMessage`) accept only the documented props back. Any other tree is refused, the host logs "a ui.render hook answered a message row with props outside the documented shape; its tree was refused", and the row stays native.
 
-NOT SETTLED: how often a drawn row redraws beyond "when the ask key changes" (the cache/redraw policy is inside the row drawing component, engine unit, not read in full); wrapper margins relative to native blocks other than the `-my-pad-xs` rule above; the "budget numbers" (rows/height budget) for transcript rows besides `70vh` and the 5 s withhold timer. A helper (engine) converts a pixel size to cells as max(1, floor(size/cell)); the viewport probe uses it.
+What each row sends in the Code tab:
+
+- **AssistantMessage**: `{ text, isFirstOfReply }`, for text items that are not empty.
+- **UserMessage**: `{ text, origin, isExpanded: true }`, for the person's own prompts; not for queued, held, failed or synthetic ones. Only the text can be rewritten.
+- **ToolUse**: `{ tool_use_id, tool, input, isRunning, isErrored, isInterrupted, output }`. A run of calls folded into one line is asked once per call. A question tool that is running or waiting for approval is not asked. A rewrite may change the name, `input` or `output`.
+- **ToolResult**: `{ tool_use_id, tool, output, isErrored }`, only once the tool has ended with output.
+- **ToolGroup**: asked again only when a tool's id, status or output length changes, so streaming text does not ask again; never while a tool waits for approval.
+
+Cowork sends the same shapes, with these differences: `requestId` is `<message uuid>-c<segment>-t<index>` for a reply and `<message uuid>-r<index>` for text in a tool timeline; `UserMessage` only for finished prompts; `Spinner` may rewrite the status words, with phase `thinking`, `requesting` or `responding`. A failing row falls back to the native one.
 
 ## 2a. Which transcript rows reach a mod (Desktop 18.19841.1.0)
 
-Every claim in this section is CODE: read in the renderer bundle of Desktop 18.19841.1.0 and in the 2.1.332 engine types (DOC, HARNESS or a later build where it says so), and not seen on screen. The Code tab is meant unless a line names Cowork. It replaces nothing above; where section 2 differs, this section holds for 18.19841.
+Read on Desktop 18.19841 with the engine 2.1.332 types. The Code tab is meant unless a line names Cowork. Where section 2 differs, this section holds.
 
-"Asked" means the host sends a `ui.render` event for the row, so a hook can answer. The closed set of components the 18.19841 mounts ask on a transcript or its edges is: `AssistantMessage`, `UserMessage`, `CommandOutput`, `ToolUse`, `ToolResult`, `ToolGroup`, `AskUserQuestion`, `Placed` and `AgentRow`, with `Spinner`, `Pane`, `AbovePrompt`, `BesidePrompt`, `SessionMode`, `PromptHint`, `ContextMenu` and `Theme` outside the transcript. The bundle also asks `CommandRow` (not traced); the 2.1.332 `RenderComponent` type lists neither it nor `Theme`.
+"Asked" means the host sends a `ui.render` event for the row, so a hook can answer. The components asked on a transcript or its edges are `AssistantMessage`, `UserMessage`, `CommandOutput`, `ToolUse`, `ToolResult`, `ToolGroup`, `AskUserQuestion`, `Placed`, `AgentRow` and `CommandRow`, with `Spinner`, `Pane`, `AbovePrompt`, `BesidePrompt`, `SessionMode`, `PromptHint`, `ContextMenu` and `Theme` outside it. 19.39161.7 asks the same set. The engine's `RenderComponent` type lists all but `Theme` (DOC 2.1.354).
 
 | Row kind | Asked as | Rewrite on 18.19841 |
 |---|---|---|
@@ -101,93 +73,52 @@ Every claim in this section is CODE: read in the renderer bundle of Desktop 18.1
 | Queued command (a send whose delivery state is "queued") | never asked while queued; asked as `UserMessage` once delivered | none while queued |
 | Narration (item kind `narration_summary`) | never asked | none |
 | Compaction line (item kind `compacted`) | never asked | none |
+| Thinking | never asked | none |
 
-NOT FOUND: any ask for the hook notice, queued, narration or compaction rows. Searched: every bundle chunk that builds a `surface: "desktop"` input (the Code-tab mounts, the Cowork mounts, the engine chunk and the shared answer store, the only ones that do), where the component literals are the list above; the transcript row switch, which turns `hook_notice` into a notice row, `compacted` into a compaction row and `narration_summary` into a plain text row, none of them through an engine mount; and `RenderComponent` in the 2.1.332 types, which has no component for any of the four. Thinking rows are not asked either.
+No component in the types stands for the rows marked "never asked", and no code that builds an ask names them.
 
 ### Assistant text
 
-CODE: asked for a text item with non-empty text that is not channel-backed, not a client-sent id, not a spoken-aloud id and has no host stamp. Desktop sends `text` and `isFirstOfReply` and never sets the engine type's `isSummary`, so a hook cannot tell a summary row from a reply. The 2.1.332 type marks the field optional (`isSummary?: true`), so its absence agrees with the type (DOC 2.1.332).
+Asked for a text item with text that is not channel-backed, not spoken aloud and carries no host stamp. Desktop never sets the type's optional `isSummary`, so a hook cannot tell a summary row from a reply.
 
 ### Narration
 
-CODE: a thinking block counts as narration when its signature, a protobuf field, decodes to the word `narration`; both the finished-message builder and the streaming builder use that test and build a `narration_summary` item from it. The row model turns that item into a markdown text row flagged `narrationSummary`. The text row component asks the engine only for a row that is a text item, outside the detail placement and not flagged `narrationSummary`, so a narration row is drawn natively and no hook sees it. The Code tab's default grouping policy has `foldNarration: "never"`, so no narration is folded into a step that the `NarrationRowFrame` slot would ask as `AssistantMessage`; a registered policy can replace the default (not traced). Cowork asks only blocks whose type is `text` and not hook-notice text, and a thinking block is neither; whether Cowork draws a narration from a thinking block was not traced.
-
-On 6.28899 the same result came from a code read (2026-11-30); on 18.19841 it holds again by the checks above. Any fold rule built on what a mod receives must count text rows only and must not expect narrations; a replay that counts only text blocks does not see them either, so check the screen for loose rows that no hook answered.
+A thinking block counts as narration when its signature, a protobuf field, decodes to the word `narration`; the app turns it into a text row of its own kind and never asks a mod for it. Any fold rule built on what a mod receives must count text rows only and must not expect narrations: check the screen for loose rows that no hook answered. The Code tab folds no narration by default (`foldNarration: "never"`). Which engine setting writes that signature was not found.
 
 ### What an empty answer does
 
-An empty answer here means a tree with no `engine` node (no `next(e)` inside it) and no ink: a `Box` with no children, or an empty string. A mod has no pass either: an answer that is exactly `next(e)` unchanged, or the literal `{ type: "engine", ref: 0 }`, reaches the wire as an `engine` node with reference 1 (OBS 2.1.341, in a live `claude -p` session over stream-json, which sent reference 0 only for a component no hook took), and Desktop counts any reference but 0 as drawn (CODE 18.57950, `sN`). The row is then drawn in its frame, with the native row in the slot where that node sits, so it looks native; a row whose spec sets `frameInkOnly` (`ToolResult`'s does; of the two `UserMessage` specs, one does) hides that inkless frame and keeps the native row in place (CODE 18.57950, `S8`). Whether the frame adds space in the app is UNVERIFIED.
+An empty answer here means a tree with no `engine` node (no `next(e)` inside it) and no ink: a `Box` with no children, or an empty string. A mod has no pass either: an answer that is exactly `next(e)` unchanged, or the literal `{ type: "engine", ref: 0 }`, reaches the wire as an `engine` node with reference 1 (OBS 2.1.341, in a live `claude -p` session over stream-json, which sent reference 0 only for a component no hook took), and Desktop counts any reference but 0 as drawn (CODE 18.57950, `sN`). The row is then drawn in its frame, with the native row in the slot where that node sits, so it looks native; a row whose spec sets `frameInkOnly` hides that inkless frame and keeps the native row in place (CODE 18.57950, `S8`). Whether the frame adds space in the app is UNVERIFIED.
 
-- **ToolUse.** CODE: any answer but an `engine` node with reference 0 counts as drawn. Once a drawn answer exists and every call of the row is answered, the native row is no longer rendered. Its only way back is the engine slot: the host renders the native row (with rewritten props) into the slot where the tree places an `engine` node, and a tree with none gives the slot null, so nothing draws it. An empty `Box` therefore removes the native tool header. It leaves the cell's `section` and an unhidden empty frame in the layout; its pixel height was not measured (UNVERIFIED). A coalesced run keeps its native rows until at least one call has drawn and every call has answered, then stays hidden. A row awaiting approval, or a question tool's row with no answer yet, is not asked, so its native row stays. A running row is asked, with `isRunning: true`. Only the `ToolResult` ask skips a running call.
-- **ToolUse and the result.** CODE: when the answer holds no `engine` node and the call is finished, the host also mounts a hosted slot for the call's `ToolResult` ask under it, hidden unless that answer has ink. Whether the native result block is part of the removed native row was not traced.
-- **ToolGroup.** CODE: the drawing is a footer, rendered after the group's own line, which is drawn whatever the answer is. The footer's frame is hidden unless the tree has ink (a `Button`, `Input`, `Select`, `Svg`, `Client`, `Code`, non-empty `Markdown` or text, a `Box` with a string `backgroundColor` or a non-empty `borderStyle`, a `Text` with a string `backgroundColor` or `inverse`, or another node whose `style` survives the host's style sanitizer; a `fragment` counts only its children, and a `Link` only its text); an `engine` node counts as no ink. An empty answer draws nothing and leaves the native group line in place. The footer returns nothing for an expanded group or one whose calls cannot be converted. NOT SETTLED: which group shapes reach the branch that asks `ToolGroup`; the footer has separate branches by the mix of steps, and a group of calls of one kind with other steps asks a framed `ToolUse` row instead. The group props are built with `isExpanded: false`, and Desktop applies no rewritten prop, so only the tree matters.
-- **AssistantMessage.** CODE: an empty tree with no `engine` node is drawn instead of the native row (the native row is not rendered), in a frame with no content. The frame is hidden only when a tree that does hold an `engine` node has no ink (`frameInkOnly`, set on folded text and on `ToolResult`).
+- **ToolUse.** Any answer but an `engine` node with reference 0 counts as drawn. Once a drawn answer exists and every call of the row is answered, the native row is no longer rendered: its only way back is the slot where the tree places an `engine` node. An empty `Box` therefore removes the native tool header, and leaves an empty frame about 15 px tall (OBS). A coalesced run keeps its native rows until one call has drawn and every call has answered. A row awaiting approval, or a question tool's row with no answer yet, is not asked. A running row is asked, with `isRunning: true`.
+- **ToolUse and the result.** When the answer holds no `engine` node and the call is finished, the host also mounts the call's `ToolResult` ask under it, hidden unless that answer has ink.
+- **ToolGroup.** The drawing is a footer after the group's own line, which draws whatever the answer is. The footer is hidden unless the tree has ink (a `Button`, `Input`, `Select`, `Svg`, `Client`, `Code`, non-empty `Markdown` or text, a `Box` with a background or a border, a `Text` with a background or `inverse`); an `engine` node counts as no ink. It returns nothing for an expanded group. Which group shapes ask it is NOT SETTLED: a group of calls of one kind with other steps asks a framed `ToolUse` row instead.
+- **AssistantMessage.** An empty tree with no `engine` node is drawn instead of the native row, in a frame with no content.
 
 ### What a missing or refused answer does
 
 A row has no answer when the hook gives none before the 5 s timer, when the CLI refuses the ask, when the answer holds no tree, and when Desktop's wire validator refuses the tree, a string at the root included.
 
-- **The store.** CODE: the validator `Pt` returns null for a refused tree, and the ask reads a refused reply as null too. The answer store keeps a null answer as unanswered while the session is known to be hooked for the component, and asks such a row once more; otherwise it counts the component toward unhooked, and after two unanswered rows sets it not hooked. Each answer it accepts sets the component's hooked flag from the answer (functions `xi`, `ci` and `si`). That a refused reply comes through as null, rather than as an error, is INF from the transport code.
-- **A component given up.** CODE 18.19841: once the store sets a component not hooked, it asks none of that component's later rows that have no answer yet (the ask, `xi`, returns before sending). An invalidate that names one of its rows clears that flag (`Ri`, called from the invalidate `zi`), so its rows can be asked again.
-- **Message rows.** CODE: `AssistantMessage`, `UserMessage` and `ToolResult` (and `CommandOutput`) rows go through `withEngineMessageRow` (`cS`). A row that mounts while its component is hooked and has no answer hides its native row; after 5 s (`sS`) it shows the native row with "…" as its text, in a `data-engine-withheld` wrapper. A row that mounts while the component is not known to be hooked shows its native row and stays so.
-- **ToolUse and ToolGroup.** CODE: `ToolUse` rows (`Ow` and `xw`) have no timer and no withheld state: the native header stays until a drawn answer arrives. The `ToolGroup` footer (`Fw`) draws nothing for a missing answer and the native group line stays.
-- **Order.** INF: a component is known to be hooked from the answers of earlier rows, so in a live session an unanswered message row after an answered one of the same component is withheld, while rows that mount before any answer, as a reopened session's do, show their native rows. The Desktop preview settles rows this way, in order.
+- **The store** keeps a null answer as unanswered while the session is known to be hooked for the component, and asks such a row once more; otherwise, after two unanswered rows, it sets the component not hooked.
+- **A component given up.** Once it is not hooked, the store asks none of its later rows. An invalidate that names one of its rows clears that, so its rows can be asked again.
+- **Message rows** (`AssistantMessage`, `UserMessage`, `ToolResult`, `CommandOutput`): one that mounts while its component is hooked and has no answer hides its native row, and after 5 s shows it with "…" as its text. One that mounts while the component is not known to be hooked shows its native row and stays so.
+- **ToolUse and ToolGroup** have no timer and no withheld state: the native header, or the native group line, stays until a drawn answer arrives.
+- **Order.** INF: a component is known to be hooked from the answers of earlier rows, so an unanswered message row after an answered one is withheld, while rows that mount before any answer, as a reopened session's do, show their native rows. The Desktop preview settles rows this way, in order.
 
-UNVERIFIED, for the owner on 18.19841 with a mod whose `AssistantMessage` hook answers one reply with a tree and a later one with a string root (or waits past 5 s): look whether the later row shows "…", and whether a `ToolUse` hook that does the same leaves the native header. Record the screenshots and the build.
+## 3. Prompt-side APIs and their hosts
 
-### Switch for narrations
+| API | Desktop host | What it does |
+|---|---|---|
+| `prompt.suggest` | Code tab and Cowork | Accepted only when the composer is empty and the session is not busy. How it paints: `engine-behaviour.md` section 1 |
+| `prompt.edit`, `prompt.fill` with decorations | Code tab and Cowork | Writes the draft; decorations are painted over it (`engine-behaviour.md` section 2). Cowork answers `filled` or `refused` |
+| `ui.ask` | Question cards | At most 4 questions with up to 4 options each, of kind `choice`, `text` or `number` |
+| `ui.notify` | Notices | Not drawn in Desktop sessions (traps row 15) |
+| `ui.selection` | Code tab only | What the person has selected |
+| `ui.open` | Pane seats | A pane and a view are the same host |
 
-NOT FOUND: the setting that makes the engine write a narration signature. The name `CLAUDE_CODE_THINKING_DISPLAY_UPDATES` appears in neither the 18.19841 bundle nor the 2.1.332 types, and no engine source was read, so this page does not name a switch. UNVERIFIED: which engine setting turns a thinking block into a narration.
+## 4. Density and the second color layer are gone
 
-### Live probe (not run)
+Older builds switched sizes with `data-density` and colors with `data-cds-fizzy-lake`. In 19.39161.7 neither name exists in the app: the comfortable sizes and the second layer's colors are the root's own, and one set of tokens is left. Read them in [desktop-tokens.md](desktop-tokens.md).
 
-UNVERIFIED, for the owner on 18.19841 with a mod that answers `ToolUse` with an empty `Box` and `ToolGroup` with an empty `Box`: run any tool and look for a header; run a mixed set of tool calls and look for the native group line; run a turn that produces narrations and look whether a hook for `AssistantMessage` logs their ids (the ids of narration rows end in `-ns` and a number). Record the screenshot and the build.
+## 5. The built-in band
 
-## 3. PromptHint, prompt.suggest, prompt.edit, ui.ask, ui.notify, ui.selection, ui.view
-
-NOT FOUND: the literal strings `prompt.suggest`, `ui.ask`, `ui.notify`, `ui.selection`, `ui.view` anywhere in v1/*.js (grep -l, zero hits). That is about the literal API names only: the Desktop side uses component and host names instead, listed below. How the suggestion is painted, left "not settled" in the table, was read later and is in `engine-behaviour.md` section 1, which wins where the two differ.
-
-| API | Desktop host | Where | CODE detail |
-|---|---|---|---|
-| PromptHint | Cowork only | a Desktop bundle file | see 1a. NOT FOUND in a Desktop bundle file (grep: absent); so the Code tab has no PromptHint site. |
-| prompt.suggest | both | Cowork: a suggest wrapper and its handler: accepted only when the composer is empty and the session not busy, text sanitised, cleared when busy; Code tab: the suggest method (a Desktop bundle file): accepted when the editor exists and is empty, the session is not busy and a session check passes. The store (a Desktop bundle file `suggest/suggestionOf/subscribe`). | Ghost-text style display not read in detail (NOT SETTLED how it is drawn). |
-| prompt.edit / fillDraft + decorations | both | Code tab `fillDraft(text,mode,{decorations})` -> a draft write guarded by a document check (a Desktop bundle file 127); drawn by `EngineDraftPaint` (onPaint callback, in a Desktop bundle file). Cowork: `fillDraft` returns "filled"/"refused", `quietCautionBand`, `programmaticWrite`, TipTap editor plugins registered per mod. | The visual form of "virtual text" is implemented through the ProseMirror plugins the mod supplies (`addProseMirrorPlugins`) and the paint callback; NOT SETTLED beyond that. |
-| ui.ask | AskUserQuestion banner/cards | Code tab `EngineQuestionCards.Docked/Inline`; Cowork `coworkEngineQuestionBanner` | Cowork: its spec `{component:"AskUserQuestion", keepsPlace:true}` with the Cowork frame; question props max 4 questions, up to 4 options each (schemas), kinds `choice|text|number`, plus `isConcealed` rewrites; wrapper `div[style=display:contents] inert` while concealed. a Desktop bundle file draws `data-engine-confirm-body` for the confirm body (a native confirm card the engine reuses). |
-| ui.notify | Notices | Code tab `EngineNoticeView{sessionId}` + `EngineNoticesBridge` | Toast text goes through `t.toasts.addSuccess` for the host's own "Plugin turned off" toast with an Undo button (CODE); the mod notice view itself NOT SETTLED. |
-| ui.selection | `EngineSelectionHost{sessionId, regionRef}` (+ a helper) | Code tab only (a Desktop bundle file) | Not found in Cowork mounts. |
-| ui.view | PluginPane (`Tile`, `Opener`), PluginPaneOpener | Code tab pane roster; Cowork `CoworkPaneSeat` | Pane and view are the same host: panes with `{id,title,plugin,body,onClose}`. |
-
-## 4. Density and color-layer wiring
-
-**6.28899 update (CODE, 2026-11-26):** density is gone. The root tag of `index.html` has no `data-density`; the main stylesheet has no `data-density` selector; `densityOverride` survives only in a Desktop bundle file (INF: the retired-keys list). The sizes `.cds-root` sets are the comfortable ones below. The color-layer gate is unchanged: `location.pathname.startsWith("/mobile/")||<embedded>||<user agent>?[]:<parts>` in a Desktop bundle file, and the root still ships `data-cds-fizzy-lake="color panels type"`. The rest of this section is the 5.11492 reading.
-
-CODE, the document: R\ion\index.html root tag is
-
-`<html data-... data-color-version="v2" ... data-cds-fizzy-lake="color panels type" data-document-variant="full" data-entry-document="app" lang="en" data-theme="claude" data-mode="system" data-density="comfortable" class="cds-root h-screen antialiased motion-safe:scroll-smooth">`
-
-`harness.html`: `<html class="cds-root" lang="en" data-theme="claude" data-color-version="v2" data-platform="desktop">`. `client-shell-v1.html`, `frame-connect/manage/shell.html`: plain `<html>`/`<html lang="en">`, no density attribute.
-So the page ships with `data-density="comfortable"` and the fizzy-lake parts `color panels type` as static attributes, and `<html>` itself is a `.cds-root`.
-
-CODE, density value: a Desktop bundle file (design-system root): the parts come from the fizzyLake setting, the inherited density from context, the override falls back to the inherited density, the density falls back to `comfortable`, and it renders the root `div` with `"data-density":E,"data-mode":..., "data-platform":..., "data-font":..., "data-cds-fizzy-lake":C, "data-page-bg":..., className:"cds-root ..."`, then wraps children in a provider of the override (so nested roots inherit) and a provider of the density. Contexts: the density context (default "comfortable"), the override context. Portals re-emit `data-density=<ctx>`, `data-cds-fizzy-lake`, `data-mode`, etc. on `div[data-cds-portal]`. A helper step table `{compact:2, comfortable:4}`, so the two density names are `compact` and `comfortable`.
-CODE: the string `densityOverride` occurs exactly twice in the whole bundle: the line above in a Desktop bundle file, and a Desktop bundle file inside the list `"LSS-antTools:densityOverride,LSS-appearance:sidebarDensity,..."` which is under `"retired-storage-keys-swept"`: the code removes each listed key. So those two localStorage keys are RETIRED (swept), i.e. the former user setting is gone from this build. No caller passes `experimental:{densityOverride}`: the app roots pass `experimental:{fizzyLake:...}` only (a Desktop bundle file `{fizzyLake: ...}`; a Desktop bundle file `{theme, fizzyLake, automaticDelayedBusy}`). No `setAttribute("data-density"...)` anywhere: the only files with `data-density` are CSS (frame-shell-chrome, frame-window), the DS root and portal (a Desktop bundle file), a copy-to-other-window list (a Desktop bundle file, a Desktop bundle file: `["lang","data-cjk-order","data-theme","data-density",...]`), a feature probe (a Desktop bundle file looks for `.cds-root[data-font="anthropic"][data-density="comfortable"]` and "compact"), a tile (a Desktop bundle file), and a doc string (a Desktop bundle file "Density ... remapped by [data-density]").
-INF (high): in the desktop app and the Code tab density is always `comfortable`; `compact` exists in the CSS and the probe but nothing in this bundle selects it. Evidence level: CODE for default and absence of setter in the bundle; INF for "always".
-CODE, what "comfortable" sets (a Desktop bundle file): `.cds-root[data-density=comfortable]{--cds-radius:.5rem; --cds-radius-composer:.875rem; --cds-h-control:2rem; --cds-h-control-nested:1.375rem; --cds-icon:1.25rem; --cds-pad-xs:.375rem; --cds-pad-sm:.5rem; --cds-pad-md:.75rem; --cds-pad-lg:1rem; ...}` and (control sizes) `--cds-h-control--xs:1.5rem, --sm:1.75rem, --lg:2.5rem`, `--cds-font-size-body--own:.875rem`; toolbar block: `--cds-h-control:1.75rem` in its own scope; all multiplied by `var(--cds-rem-scale,1)`. The compact defaults are the same selectors without the attribute (`.cds-root{--cds-h-control:1.5rem; ...}`).
-
-CODE, `data-dframe`: a Desktop bundle file sets `documentElement.setAttribute("data-dframe","")` when `isClaudeApp` (desktop frame), plus `data-color-version=v2`, `--toast-top-offset: 56px` (92px with window-controls overlay), `data-mac-lights=right`. CSS such as `:root[data-dframe] .epitaxy-root ...` (a Desktop bundle file) keys Code-tab styling off it. So "epitaxy" = Code tab root class `.epitaxy-root` and "dframe" = the desktop-app frame flag (CODE: names, INF: meaning).
-
-CODE, fizzy-lake parts decision (a Desktop bundle file): `parts = location.pathname.startsWith("/mobile/") || <embedded test> || <user-agent test> ? [] : ["color","panels","type"]` where the user-agent test is: the user agent does not include " Electron/" but includes " Claude/", then a wrapper returns `{fizzyLake:{parts}}` or undefined when empty. There is NO flag lookup, so the default (no flag) is all three parts; the embedded test is an imported predicate (source chunk not traced; INF: embedded/mobile detection). The panels geometry check additionally needs `!dataset.embedded && !dataset.host && !matchMedia("(max-width: 768px)").matches && parts.includes("panels")`. The root merges the context parts with the passed parts: a sorted union of the space-separated sets (a Desktop bundle file). The CSS `.cds-root:is([data-cds-fizzy-lake~=panels],[data-cds-fizzy-lake~=panels] *)[data-density=comfortable]{--cds-menu-gutter:.375rem; --cds-panel-radius:0rem; --cds-toolbar-pad-block:.5rem; ...}` and `~=color` / `~=type` blocks (font weights, `--cds-fizzy-lake-color-composer-ring`) live in frame-shell-chrome.
-Note: a Desktop bundle file and a Desktop bundle file each have a caller that produces `{fizzyLake:...}`; their bodies were not read (they may be re-exports of the parts wrappers). INF that they are wrapper-call style.
-Conclusion: Desktop-app Code tab = density `comfortable`, `data-cds-fizzy-lake="color panels type"` (all three layers) unless on a `/mobile/` path, a context where the imported predicate holds, or a ` Claude/` non-Electron user agent. Evidence: CODE for the static html, the default and the sweep; INF for the predicate's meaning and for the absence of any runtime override (searched all v1/*.js by string; a dynamically built attribute name could escape the grep).
-
-## 5. Built-in (Anthropic-authored) mod UI
-
-CODE: exactly one `@builtin` plugin id appears (the other `@builtin` hits are Monaco/Prism tokenizer grammars, not plugins): `cc-plugin-you-should-know@builtin` (a Desktop bundle file). The host special-cases it: it never gets the host "Turn off" Button when the user preference is set, and gets `moreLabel`/`antOnlyMark` extras (`moreOptions`, `antOnly`, label text " (ant only)" form `\` ${antOnly}\``). Plugin id form is `<name>@builtin` (the resolver checked against `plugins` in the session init message or the installed list).
-CODE: the engine restyles its band row: the engine has a label map `{"\u2726 You should know \u00B7 ":"You should know","\u2726 Heads up \u00B7 ":"Heads up"}` and a restyle function (a Desktop bundle file): when a Box's flattened text equals one of those two exact prefixes (including the `\u2726` sparkle and `\u00B7` middle dot and trailing space), the engine replaces it with a `div` styled `display:flex; flex-wrap:wrap; align-items:center; column-gap:gap.xs` holding a `span` (`color: text.primary; white-space:nowrap; font` from the shared style) with the label ("You should know" / "Heads up" without the sparkle or dot) and, when hover cards are present, a second pill `span` for `t.antOnlyMark` (height `h.control.nested`, `padding 0 pad.sm`, `border-radius: h.control.nested/4`, `background: bg.neutral`, `color: text.secondary`, `font-size: caption`, `line-height: round(1.25em,1px)`, `white-space:nowrap`). The remaining children (the `hover` ones) stay as the card list. The row builder then builds the band row through the band-row builder with `title`, `hostAction`, `moreLabel`, otherwise the generic row (lead row + group + actions).
-a Desktop bundle file also contains "Heads up" but as ordinary UI copy (not read further).
-NOT FOUND: any built-in mod tree JSON/JS shipped in the bundle (the tree itself comes from the CLI plugin, not the bundle). Searched `@builtin`, "You should know", "Heads up", `component:"` literals.
-
-## Not found (summary)
-- Popout-window mount, mobile-bridge mount, Chat-page mount: no importer or `data-engine-*` site outside Code tab and Cowork.
-- Literal API names `prompt.suggest`, `ui.ask`, `ui.notify`, `ui.selection`, `ui.view`, `ui.render` (except in the engine): not in any chunk except `ui.render` in a Desktop bundle file.
-- Any non-default density (`compact`) selector and any setter of `data-density`.
-- Flag names controlling fizzy-lake parts: none (the rule is path/UA based).
+One built-in plugin draws a band, `cc-plugin-you-should-know@builtin`. The host matches it by its id and gives it a treatment of its own, so its look is not one a mod can ask for.

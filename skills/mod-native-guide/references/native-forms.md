@@ -1,18 +1,16 @@
-# Native form pieces, Counter, Spinner and the class merger (Desktop 5.11492.5.0)
+# Native form pieces, Counter and Spinner
 
-CODE: read in the Desktop app's renderer code on 2026-11-14.
-
-All px are the comfortable density with the second color layer. `h-control` is 32 px in the token table; with a mouse it is **28 px** (the pointer media block, `harness-measurements.md`), so every "control" below is 28 px with a mouse and 32 px on touch. The nested control height (22 px) and radius (8 px) do not change with the pointer.
+CODE, read in Desktop's renderer on 5.11492; tokens checked again on 19.39161.7. Sizes are with a mouse; on touch a control is 32 px.
 
 A mod cannot draw any of these. They are here so a mod's `Input`, `Select`, counts and loading states can be judged against them.
 
 ## Size scopes
 
-`data-size` rebinds the control tokens for a subtree (CSS, `.cds-root [data-size=xs]{--cds-h-control:var(--cds-h-control--xs);…}`; a helper in the renderer writes the attribute).
+A `data-size` attribute re-sets the control tokens inside it.
 
 | Token | base | xs | sm | lg |
 |---|---|---|---|---|
-| control height (touch) | 32 | 24 | 28 | 40 |
+| control height | 28 | 24 | 28 | 40 |
 | nested control height | 22 | 18 | 20 | 28 |
 | radius | 8 | 6 | 7 | 10 |
 | icon | 20 | 16 | 16 | 24 |
@@ -20,100 +18,59 @@ A mod cannot draw any of these. They are here so a mod's `Input`, `Select`, coun
 | pad-sm | 8 | 6 | 8 | 12 |
 | pad-xs | 6 | 4 | 6 | 8 |
 
-## The shared field recipe (TextInput, NumberInput, DateInput)
-
-- Frame: `h-control ps-md rounded bg-fill-field shadow-field-ring data-[invalid]:shadow-field-invalid font-sans text-body font-normal text-primary transition duration-fast`.
-- Inner input: `cds-input cds-reset min-w-0 flex-1 h-full bg-transparent border-0 p-0 outline-none … placeholder:text-muted disabled:opacity-disabled`. It draws no focus ring of its own.
-- Box variant (TextArea): `rounded … px-md py-sm` with `focus-within:shadow-focus`.
+## The shared field recipe (text, number and date fields)
 
 | State | What draws |
 |---|---|
-| Rest | control height, 12 px side padding, radius 8, 14/20 weight 400; fill `--cds-fill-field` (`#ffffff80` light, 5% white dark); 1 px inset ring `--cds-fill-field-ring` (CSS) |
-| Hover | ring becomes `--cds-fill-field-hover-ring`, falling back to `border-strong`; only when not focused, not invalid, not disabled |
-| Focus | `shadow-focus`: 1 px page-colored inset, 1 px accent ring, 6 px soft glow |
+| Rest | control height, 12 px side padding, radius 8, 14 on 20 px text at weight 400; fill `--cds-fill-field` (5% ink), with no ring to see since 19.39161 |
+| Hover | a 1 px inset ring in `border-strong`, only when not focused, not invalid, not disabled |
+| Focus | 1 px page-colored inset, 1 px accent ring, 6 px soft glow |
 | Invalid | 1 px inset ring in `fill-danger`; focused, the danger twin of the focus shadow |
-| Disabled | opacity .4, no pointer events, no hover ring |
-| Placeholder | `text-muted` |
+| Disabled | opacity .4, no hover ring |
+| Placeholder | muted ink |
 
-NumberInput root adds `pe-md`, an 8 px gap and `pe-6` when a stepper is present.
+A text area has the same look with 12 × 8 px of padding.
 
-What this means for a mod: the engine's `Input` and `Select` use the same tokens (`engine-behaviour.md`, Select and Input), so a mod field already matches at rest, hover, focus and disabled. A mod has no invalid state: say the error in a line under the field, in `error` ink.
+What this means for a mod: the engine's `Input` and `Select` use the same tokens (`engine-behaviour.md`, section 7), so a mod field already matches at rest, hover, focus and disabled. A mod has no invalid state: say the error in a line under the field, in `error` ink.
 
-## DateInput (`data-cds="DateInput"`)
+## Date field and calendar
 
-- Frame: the field recipe with `px-0`; the merger drops `ps-md`, and the padding moves to an inner div (`ps-md flex h-full min-w-0 flex-1 cursor-text items-center whitespace-nowrap`, plus `pe-md` when there is no calendar button).
-- Calendar button slot: a square of the control height holding a ghost icon-only Button (`Calendar` icon, no tooltip) sized to the nested control height: 22 × 22, radius 3.
-- Segments: `rounded-chip px-[1px] tabular-nums … focus:bg-fill-accent focus:text-on-accent … data-[placeholder]:text-muted`. A focused segment is a solid accent chip with white text; an empty one is muted; separators are in the secondary ink. `rounded-chip` is a quarter of the nested height (5.5 px, CSS).
-
-## Calendar popup (`data-cds="Calendar"`)
-
-- Popup: the popover surface (`rounded-card bg-surface-3 shadow-panel`), padding 8 px, offset 6 px, aligned to the field's start.
-- Header: `pb-sm flex items-center justify-between`: previous, title, next. Nav buttons are ghost, `xs`, icon-only (`CaretLeft`, `CaretRight`), no tooltip. Title `text-body font-medium text-primary`.
-- Weekday cell: a control-sized square, `text-caption`, muted, narrow weekday names.
-- Day cell: a control-sized square button, `rounded`, `text-body font-normal text-primary`. Rows are 2 px apart (`gap-y-0.5`). Seven cells make the grid: 196 px with a mouse, 224 px on touch.
+- The field holds segments: the focused one is a solid accent chip with white text, an empty one is muted, separators are in the secondary ink. A 22 px ghost calendar button sits at the end.
+- The popup is a popover with 8 px of padding, 6 px below the field, aligned to its start. Its head has the previous month, the title in body `medium`, and the next month.
+- Weekday names are `caption`, muted. A day is a square of the control height; rows are 2 px apart; seven cells make 196 px.
 
 | Day state | Look |
 |---|---|
-| Hover | `fill-ghost-hover` (5% ink) |
-| Today, not selected | `font-semibold text-accent` |
-| Selected endpoint | solid `fill-accent` square under the number, `text-on-accent` |
-| Inside a range | a band in `bg-accent` (12% accent on the color layer) from first to last selected column of the week |
-| Disabled or unavailable | `text-disabled`, no hover |
+| Hover | `fill-ghost-hover` |
+| Today, not selected | semibold, accent ink |
+| Selected endpoint | solid `fill-accent` square under the number, white ink |
+| Inside a range | a band in `bg-accent` from the first to the last selected column of the week |
+| Unavailable | `text-disabled`, no hover |
 | Keyboard focus | the focus shadow |
-| Outside the month | not drawn at all: an empty cell. There is no dimmed outside-month look |
+| Outside the month | not drawn at all: an empty cell |
 
-`Calendar.Range` was not read (INF: same cells).
+## Counter
 
-## Counter (`data-cds="Counter"`)
-
-`inline-flex shrink-0 items-center justify-center align-middle h-control-nested min-w-[var(--cds-h-control-nested)] rounded-full … font-sans text-caption font-medium proportional-nums`.
-
-- A pill 22 px high, at least 22 px wide (a circle for one digit); two or more digits get side padding of 30% of the height (6.6 px). Text 12/17, weight 500. Size scopes: 18, 20, 22, 28 px.
-- Caps at `99+` by default; hidden at zero unless `showZero`; nothing for a non-finite value.
-- Dot mode: `size-2 rounded-full`, 8 × 8, `aria-hidden`.
-
-| Variant | Pill | Dot |
-|---|---|---|
-| neutral | `bg-neutral text-secondary` (5% ink) | `bg-fill-control` |
-| accent | `bg-fill-accent text-on-accent` | `bg-fill-accent` |
-| success | green fill, white text | `bg-fill-success` |
-| warning | `bg-fill-warning`, dark text (`text-on-warning`) | `bg-fill-warning` |
-| danger (the default) | `bg-fill-danger text-on-danger` | `bg-fill-danger` |
+- A pill 22 px high, at least 22 px wide (a circle for one digit); two or more digits get 6.6 px of side padding. Text 12 on 17 px, weight 500.
+- Caps at `99+` by default; hidden at zero; nothing for a value that is not finite. Its dot form is 8 × 8 px.
+- Danger is the default: white on `fill-danger`. Neutral is the secondary ink on 5% ink, accent white on `fill-accent`, success white on green, warning dark text on `fill-warning`.
 
 For a mod: a count is plain text, `size="caption"` or `footnote`, `tabular`, in `subtle` ink beside its label. A filled pill needs a fill a mod does not have without hex; do not fake one with a bordered Box.
 
-## Spinner (`data-cds="Spinner"`)
+## Spinner
 
-The size table is `sm` = box 12, stroke 1.5; `md` = box 16, stroke 1.75; `lg` = box 20, stroke 2; the default is `sm`.
-
-- A ring: track `border: <stroke> solid var(--cds-border)`, arc a conic gradient in `var(--cds-text-muted)` masked to the stroke, `animate-[spin_1s_linear_infinite]`, stopped under reduced motion.
-- `inheritColor` uses `currentColor` and a 25% track.
-- With a `label` it is a `role=status` wrapper with a screen-reader label shown after 100 ms; `delay` defers the spinner itself.
+A ring of 12, 16 or 20 px with a stroke of 1.5, 1.75 or 2 px: a `border` track and an arc in muted ink, one turn a second, still under reduced motion. Its label is read to a screen reader after 100 ms.
 
 For a mod: there is no spinner element. A loading state is a line of text ending in "…", never a glyph animation.
 
-## The class merger and the rail section head
+## Shells
 
-- The class-name helper passes its arguments through clsx, then tailwind-merge. The first step is clsx and the second is `extendTailwindMerge` from the vendor chunk, extended with the design-system groups (`min-h` gains `control`; `px` conflicts with `ps`/`pe`; a `font-size-weight` group such as `text-footnote-medium` conflicts with a later size, weight or `leading`).
-- So a later class of the same group wins: `min-h-6` replaces an earlier `min-h-6.5`.
-- The session-panel section head is built by merging `group/railtop relative flex min-h-6.5 min-w-0 items-center gap-xs` with a shared `min-h-6` constant and its trigger row by merging `flex min-h-6.5 w-full min-w-0 items-center gap-1 px-xs text-footnote-medium text-primary` with that constant and a `leading-4` constant (imported under other names).
-- **The head is 24 px** (`min-h-6`, `--spacing` .25rem), its line box 16 px, its side padding 8 px (`--rail-row-pad`). INF on one point: one module exports two sets under those names and the one that defines rail classes is taken. OBS on build 4.16336 agrees: `native-screens.md`.
+| Name | Value |
+|---|---|
+| Menu, combobox and popup shell | radius 12, `surface-3`, the ring and the popover shadow |
+| Ring | 1 px in the border color, outside the box in light and inside it in dark |
+| Popover shadow | light `0 8px 24px #0000001f, 0 2px 6px #00000014`; dark `0 8px 24px #00000052, 0 2px 6px #0003` |
+| Focus ring | the focus shadow, on keyboard focus and on the first focus of a dialog |
+| Composer radius | 14 px |
 
-## Constants that other references name
-
-| Name | Value | Where |
-|---|---|---|
-| menu shell radius | `rounded-[calc(var(--cds-radius)+var(--cds-menu-gutter,.25rem))]`: 12 px. A radius for menu, combobox and popup shells, not a surface | renderer code |
-| popover surface | `rounded-card bg-surface-3 shadow-panel` (panel variant: `bg-surface-2 shadow-panel-sm`) | renderer code |
-| `shadow-panel` | `inset 0 0 0 var(--cds-ring-inner) ring, 0 0 0 var(--cds-ring-outer) ring, var(--cds-shadow-popover)` | CSS |
-| `--cds-shadow-popover` | light `0 8px 24px #0000001f, 0 2px 6px #00000014`; dark `0 8px 24px #00000052, 0 2px 6px #0003` | tokens |
-| ring, light | `--cds-ring-outer:1px; --cds-ring-inner:0px` (the ring sits outside) | CSS |
-| ring, dark | `--cds-ring-outer:0px; --cds-ring-inner:1px` (the ring sits inside) | CSS |
-| `--cds-border-line` | unset by default; ring utilities fall back to `--cds-border` | CSS |
-| Button radius constant | the Button radius: `var(--cds-radius)+var(--cds-button-radius-add,0px)` | renderer code |
-| focus ring classes | `focus-visible:shadow-focus [&[data-initial-focus]:focus]:shadow-focus` | renderer code |
-| `--cds-radius-composer` | 14 px comfortable, 12 px compact | CSS |
-
-## Not read
-
-`Calendar.Range`; the CSS that Counter's `xxs` (`data-step="1"`) selects; TextArea beyond the box recipe; the Slider chunk. Switch, Checkbox and Radio are in `native-components.md`.
+Switch, checkbox and radio are in `native-components.md`.

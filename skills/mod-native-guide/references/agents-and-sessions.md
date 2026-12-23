@@ -73,7 +73,7 @@ or a refusal, `{ "deny": "Not now." }`. A teammate's answer adds `teammateId` (`
 
 Source: DOC 2.1.332 (`AgentInfo`). Not captured.
 
-The call resolves to an array. In a `claude plugin test` mock, a hook on `agent.list` answers `{ value: [...] }` with the same entries (the shape `SKILL.md` uses in its timeline example). One trimmed entry:
+The call resolves to an array. In a `claude plugin test` mock, a hook on `agent.list` answers `{ value: [...] }` with the same entries. One trimmed entry:
 
 ```json
 {
@@ -221,9 +221,16 @@ A list or pane that shows each agent's last answer must fall back to the journal
 
 ## start_session result text
 
-Source: CODE 18.19841. Undocumented: the engine types do not name the tool.
+Source: the tool's own schema on Desktop 19.39161.7 for the arguments, CODE 18.19841 for the texts. The engine types do not name the tool.
 
-`start_session` is a tool that Desktop gives the model in the Code tab, as `mcp__ccd_session__start_session`. The tool's registration lists the arguments `initiation` (`user_asked` or `own_initiative`), `title`, `prompt`, `background`, `context`, `target`, `proposal_id`, `repository`, `host` and `preset`. Desktop's validator for a `mcp__ccd_session__start_session` row accepts more: the initiation `offer`, the fields `wake_when_done`, `use_worktree`, `model`, `effort`, `permission_mode`, `cwd`, `environment`, `source_branch`, `branch_name` and `name`, and the target `ssh` beside `local` and `cloud`. Desktop labels an `offer` row "Offering a new session", and its outcome "Offered a new session" or "Kept in this session". It answers like any MCP tool, with one text block, plus `isError: true` on an error:
+`start_session` is a tool that Desktop gives the model in the Code tab, as `mcp__ccd_session__start_session`. Its arguments:
+
+- `initiation`: `user_asked` starts the session now, `offer` asks the person first and waits, `own_initiative` leaves a card.
+- `title`, `prompt`, `background`, and `context` (`fresh` or `fork`). An `offer` needs only the `title`.
+- `target` (`local`, `cloud` or `ssh`), `host`, `environment`, `repository`, `preset` and `cwd`: where it runs.
+- `use_worktree`, `source_branch`, `branch_name`, `model`, `effort`, `permission_mode`, `name`, `proposal_id` and `wake_when_done`.
+
+Desktop labels an `offer` row "Offering a new session", and its outcome "Offered a new session" or "Kept in this session". The tool answers like any MCP tool, with one text block, plus `isError: true` on an error:
 
 ```json
 { "content": [{ "type": "text", "text": "Started session \"Fix the flaky test\" (session_id: local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d). It runs on its own." }] }
@@ -235,7 +242,7 @@ The fixed texts of that one registration, with the title shown as `<title>`. The
 |---|---|
 | Started | `Started session "<title>" (session_id: <id>). It runs on its own.` |
 | Proposed as a card | `Proposed "<title>" (task_id: task_<8 hex digits>). Nothing started: a card is showing for the user to start or dismiss.` |
-| Error | `initiation, title and prompt are required.` |
+| Error, for a start with no brief | `initiation, title and prompt are required.` |
 | Error | `prompt and background are too long (<n> chars; max 32000).` |
 | Error | `This session is no longer available.` |
 | Error | `Nothing started: there is no room for another card.` |
@@ -244,7 +251,7 @@ Treat any other text as unknown: show it as the tool's own output and parse noth
 
 - The `<title>` in the text is cleaned: line breaks become ` ⏎ `, quote marks become `'`, `session_id` and `task_id` inside it become `session id` and `task id`, and it is cut to 120 characters. So the first `session_id:` or `task_id:` in the text is always the real one.
 - Desktop reads a local session's id back with the pattern `session_id: (local_[A-Za-z0-9-]+)`. A cloud session's id format was not read. The `local_` id in the example is made up.
-- The tool starts a session at once only right after the person pressed a mod's button or submitted a mod's field; otherwise it shows a card and answers with `task_id` (the tool's own description).
+- In a local session `initiation` decides whether it starts at once. A cloud session starts one only right after the person pressed a mod's button or submitted a mod's field; otherwise it shows a card and answers with `task_id` (CODE 19.39161.7).
 
 Whether a mod reads this text at `tool.call`, in a `ToolUse` row's `output`, or both, was not traced.
 
@@ -256,4 +263,4 @@ UNVERIFIED until someone runs these on a named build and records it. Log `JSON.s
 2. In the same session, call `$.agent.list()` while the subagent runs and after it ends. Check whether `hasRow` and `taskStatus` change.
 3. Run a Workflow whose agents answer only through StructuredOutput. Record every `agent.spawn` with `workflow`, every `turn.complete` that carries one of the run's `agentId`s, and its `answer`. Compare the journal's `result` lines.
 4. From a second session, send this one a message, and send one between two teammates. Record each `session.receive` input.
-5. Have the model call `start_session` once after a mod's button press and once without. Record where the text reaches a mod, and the session id's format for a cloud session.
+5. Have the model call `start_session` once. Record where the text reaches a mod, and the session id's format for a cloud session.

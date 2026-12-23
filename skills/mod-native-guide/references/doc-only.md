@@ -37,7 +37,7 @@ Source: Anthropic's nine mods pages under https://code.claude.com/docs/en/plugin
 
 ## reference
 
-- **reference › Render sites**: the page lists `BesidePrompt`, `Underlay`, `BesidePromptList` and `UnderlayList` (2.1.331), which the 2.1.330 types lack. `ContextMenu` is in the 2.1.330 types and not on the page. Check `RenderComponent` in your build's types.
+- **reference › Render sites**: the page and the types do not always name the same places (`ContextMenu` was in the types first, `BesidePrompt` and `Underlay` on the page first; the 2.1.354 types have all of them). Check `RenderComponent` in your build's types.
 - **reference › Limits**: limits the bundled skill does not list: nesting 28,000, values 100 deep and 1,000,000 in all, 2,000 scopes per file, 500 placed rows, a Raster of 262,144 cells, and the `$.process.run` and `$.http.fetch` caps. Its tree limits differ from Desktop's measured ones: see the last section.
 
 ## test

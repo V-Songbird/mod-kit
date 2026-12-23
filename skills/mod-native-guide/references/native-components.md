@@ -1,12 +1,10 @@
 # Native components and surfaces to imitate
 
-The topic index, "What Desktop already shows, by topic", names the build of each row: Desktop 18.19841.1.0 or 5.11492.5.0. Everything below the index was read on Desktop 5.11492.5.0 unless a line says otherwise.
-
-CODE: read in the Desktop app's renderer code; 12 constants re-read (tooltip delay and width, toast timeout, list caps, rail width, desktop cursor). Sizes are compact | comfortable px; Desktop runs comfortable with the second color layer, so take the second figure (and 28, not 32, for a control height with a mouse: `harness-measurements.md`). More components: `native-catalog.md`; the surfaces around a mod: `codetab-surfaces.md`. This is the look to match; a mod reaches it only through the elements in `desktop-elements.md`.
+CODE, read in Desktop's renderer: each row of the topic index names its build, and the rest is 5.11492 unless marked. Sizes are px with a mouse. More components: `native-catalog.md`; the surfaces around a mod: `codetab-surfaces.md`; colors: `desktop-tokens.md`. This is the look to match; a mod reaches it only through the elements in `desktop-elements.md`.
 
 ## What Desktop already shows, by topic
 
-Before a mod draws a topic in this table, it checks the row. A mod never repeats the information that a row's native surface already shows. Drawing another control over the same data is decided per recipe: the owner-accepted recipes 1 and 3 in `recipes.md` draw usage meters and an effort selector, and recipe 3 prints no level name, because the footer already shows it. Message ids are those of the en-US catalog of Desktop 18.19841.1.0; the engine twin comes from the mod types of engine 2.1.332 (DOC).
+Before a mod draws a topic in this table, it checks the row. A mod never repeats the information that a row's native surface already shows. Two recipes draw another control over the same data: recipe 1 in `recipes.md`, usage meters, and recipe 3, an effort selector that prints no level name, because the footer already shows it. Message ids are those of the en-US catalog of Desktop 18.19841.1.0; the engine twin comes from the mod types of engine 2.1.332 (DOC).
 
 | Topic | Native surface | Evidence and build | Where in the kit |
 |---|---|---|---|
@@ -14,9 +12,9 @@ Before a mod draws a topic in this table, it checks the row. A mod never repeats
 | Workflow phases and progress | Under a workflow task of the Background tasks section, a "Phases" list (`P7djTuHDN0`): one row per phase with its title, a status (Pending, Running, Done, Error, Not run, Stopped), the agents done of the agents total, the label "Phase: {title}, {status}…" (`VmB6UxBCmO`), "No agents ran in this phase" (`jwf/WURmBJ`) and "Up next: {phases}" (`AbOFlWPZyk`). A large running workflow gets a size warning, "This workflow is larger than most." (`Cq4p+nGVpi`), fed by its scheduled agents and its total and projected tokens | CODE 18.19841.1.0. The 2.1.332 types give a workflow task only name, type, status and description (DOC 2.1.332), so a mod cannot read phases or progress and has no reason to draw them | This row only; what a mod can read of a Workflow run: `agents-and-sessions.md` |
 | Context | Session-panel section "Context" (`V2qutIKrxy`): a 4 px meter with a legend; the usage popover row and ring "Context window" (`4JvX9ZTEQB`); the banner "Context window was full" (`9IF+UH0/HB`) | CODE 18.19841.1.0 for the ids; the figures are the Context section below (CODE 5.11492.5) and `codetab-surfaces.md` section 7. The `/context` command lives in the engine and was not read here | Context section, below |
 | Diffs | A diff in a transcript code fence, the file diff view and the pull request file view, each with unified, side by side and word wrap | CODE 5.11492.5, not re-read on 18.19841.1.0 | `codetab-surfaces.md` section 1, `composer-and-pr.md` section 6 |
-| Effort | The composer footer selector "Effort: {name}" (`JtSAKJndrf`) with "Level {position} of {total}" (`HQVQfgjV4I`), the "High usage" tag (`tmhL81Nm1B`) and a Max warning, "Claude thinks longer with Max effort and uses your limits faster than High." (`e66iS0i8Yn`). A hook reads the level as `effort.level` of `BaseHookInput.effort` | CODE 18.19841.1.0 for the selector; DOC 2.1.332 for the hook input | Composer and footer, below; recipe 3 in `recipes.md` (`effort-bars`, a selector without the level name, owner-accepted) |
+| Effort | The composer footer selector "Effort: {name}" (`JtSAKJndrf`) with "Level {position} of {total}" (`HQVQfgjV4I`), the "High usage" tag (`tmhL81Nm1B`) and a Max warning, "Claude thinks longer with Max effort and uses your limits faster than High." (`e66iS0i8Yn`). A hook reads the level as `effort.level` of `BaseHookInput.effort` | CODE 18.19841.1.0 for the selector; DOC 2.1.332 for the hook input | Composer and footer, below; recipe 3 in `recipes.md` (`effort-bars`, a selector without the level name) |
 | Session-panel sections | The section-name map of 18.19841.1.0 holds Environment, Goal, Settings, Connectors, Context, Usage, Progress, Outputs, Changes, Servers and Background tasks | CODE 18.19841.1.0 for the names. The order in "Session panel" below is that of 5.11492.5, which lacks Settings and Usage; where the two new sections sit, and whether they show by default, was not read | Session panel, below |
-| Usage and limits | The footer usage popover and the section "Usage" (`wbsq7OdxnV`) with "Plan usage" (`mR7UyFzl0r`) and "Usage limits" (`LMGYthp0hQ`); the bar turns to warning from 75% used and to danger from 90% | CODE 18.19841.1.0 for the ids; the thresholds are CODE 5.11492.5 (`codetab-surfaces.md` section 7) | Usage popover, below; recipe 1 in `recipes.md` (`usage-ribbon` meters, owner-accepted) |
+| Usage and limits | The footer usage popover and the section "Usage" (`wbsq7OdxnV`) with "Plan usage" (`mR7UyFzl0r`) and "Usage limits" (`LMGYthp0hQ`); the bar turns to warning from 75% used and to danger from 90% | CODE 18.19841.1.0 for the ids; the thresholds are CODE 5.11492.5 (`codetab-surfaces.md` section 7) | Usage popover, below; recipe 1 in `recipes.md` (`usage-ribbon` meters) |
 | Session list and run state | Sidebar rows with a status mark and the states "Running", "Needs attention" and "Waiting for you" | CODE 5.11492.5 | `codetab-surfaces.md` section 4, `composer-and-pr.md` section 8 |
 | Pull requests and checks | The Changes section with its pull request row and status chip | CODE 5.11492.5 | `codetab-surfaces.md` section 3, `composer-and-pr.md` section 4 |
 | Connectors and plugins | The Connectors section and the plugin and connector cards | CODE 5.11492.5 | `codetab-surfaces.md` sections 3 and 5 |
@@ -27,25 +25,25 @@ Before a mod draws a topic in this table, it checks the row. A mod never repeats
 
 | Control | Height | Pad x | Radius | Text | Rest | Hover |
 |---|---|---|---|---|---|---|
-| Button secondary | 24 \| 32 | 8 \| 12 | 6 \| 8 | body, 400 | `fill-secondary` + 1 px ring + faint drop shadow | `fill-secondary-hover` |
+| Button secondary | 28 | 12 | 8 | body, 400 | `fill-secondary` + 1 px ring + faint drop shadow | `fill-secondary-hover` |
 | Button primary | same | same | same | body, 500 | `fill-primary` | `fill-primary-hover` |
 | Button ghost | same | same | same | body, 400 | transparent | `fill-ghost-hover` |
-| Button danger | same | same | same | body, 500 | `fill-danger` | `fill-danger-hover` |
+| Button danger | same | same | same | body, 500 | red tint with red text on screen (OBS) | `fill-danger-hover` |
 | Icon-only button | square | 0 | same | | per variant | tooltip from its `aria-label` |
-| TextInput | 24 \| 32 | 8 \| 12 | 6 \| 8 | body | `fill-field` + 1 px ring | stronger ring |
-| TextArea | auto | 8 × 6 \| 12 × 8 | 6 \| 8 | body | same | same |
-| Combobox | 24 \| 32 | 6 \| 8 | 6 \| 8 | body | field (outline) or transparent (ghost) | |
-| Checkbox / Radio | 16 \| 20 | | 4 \| 5, full | | 1 px `border-strong`; checked `fill-accent` | |
-| Switch | 16 \| 20 high, 1.8× wide | 2 | full | | track 20% ink; on `fill-accent`; knob white | 120 ms overshoot |
-| SegmentedControl | 24 \| 32 | 8 \| 12 | 6 \| 8 | body | track 5% ink, thumb white with ring | item `fill-ghost-hover` |
-| Tabs | 24 \| 32 | 8 \| 12 | | body; active 500 | 2 px underline in text-primary | muted to primary |
-| Menu item | 24 \| 32 | 8 \| 10 | 6 \| 8 | body | transparent | `fill-ghost-hover` |
+| TextInput | 28 | 12 | 8 | body | `fill-field` + 1 px ring | stronger ring |
+| TextArea | auto | 12 × 8 | 8 | body | same | same |
+| Combobox | 28 | 8 | 8 | body | field (outline) or transparent (ghost) | |
+| Checkbox / Radio | 20 | | 5, full | | 1 px `border-strong`; checked `fill-accent` | |
+| Switch | 20 high, 1.8× wide | 2 | full | | track 20% ink; on `fill-accent`; knob white | 120 ms overshoot |
+| SegmentedControl | 28 | 12 | 8 | body | track 5% ink, thumb white with ring | item `fill-ghost-hover` |
+| Tabs | 28 | 12 | | body; active 500 | 2 px underline in text-primary | muted to primary |
+| Menu item | 28 | 10 | 8 | body | transparent | `fill-ghost-hover` |
 | Tooltip | min 24 | 8 × 3 | 6 fixed | 13/18 fixed | `tooltip-bg`, dark in both modes | |
 | Kbd | 1em + 6 px | 3 | 4 | caption | 1 px border at 18% | |
 
-Button sizes come from `data-size` scopes, not classes: xs 20 | 24, sm 20 | 28, base 24 | 32, lg 28 | 40. Inner gap 6 px. Button text is 400 except primary and danger (500).
+Button heights come from `data-size` scopes: `xs` 24, `sm` and base 28, `lg` 40. Inner gap 6 px. Button text is 400 except primary and danger (500).
 
-On screen (OBS, build 4.16336, `native-screens.md`): a default secondary Button is 28 px high with 10 px side padding and a 5% ink fill; a large one 40 px; the small action in the rail 24 px; a menu item 28 px; a field 28 px; the destructive confirm is a red tint with red text, not a solid fill; switches are 20, 18 and 16 px high in Settings, menus and the rail.
+On screen (OBS 4.16336, `native-screens.md`) a default secondary Button has 10 px side padding, and switches are 20, 18 and 16 px high in Settings, menus and the rail.
 
 What a mod Button matches: `variant="secondary"` is the native secondary without ring on generic sites; `variant="primary"` is the native primary; `plain` is close to ghost but only 1 line high (20 px) with 6 px padding. There is no danger, brand or icon-only variant for mods.
 
@@ -60,29 +58,29 @@ What a mod Button matches: `variant="secondary"` is the native secondary without
 
 ### Tooltip (the thing a mod cannot have)
 
-Open delay 300 ms; a group shares it and closes 200 ms after; side top, offset 4 px; max width 240 px; one open at a time; opens on keyboard focus; closes on click; no arrow; 120 ms fade and scale. Text 13/18, radius 6, always in a dark scope (`tooltip-bg` `#0b0b0b` light; dark `#303030` on the color layer Desktop ships, `#20201f` on the base colors). A second "detail" line is 11/14 in text-secondary. A shortcut shows as plain 12 px key text. `OverflowTooltip` shows only when the text is truncated.
+Open delay 300 ms; a group shares it and closes 200 ms after; side top, offset 4 px; max width 240 px; one open at a time; opens on keyboard focus; closes on click; no arrow; 120 ms fade and scale. Text 13/18, radius 6, always in a dark scope (`tooltip-bg`: `#0b0b0b` light, `#303030` dark). A second "detail" line is 11/14 in text-secondary. A shortcut shows as plain 12 px key text. `OverflowTooltip` shows only when the text is truncated.
 
 A mod's hover card differs in every one of these: no delay to open, 150 ms to close, light surface, 360 px, popover shadow. Keep hover text short (one line, a noun phrase or one sentence) so the difference stays small.
 
 ### Menu and popover
 
-Popup: min 128, max 320 px wide, radius 10 | 12, `surface-3`, ring plus `shadow-popover`, 4 px gutter. Item: gap 6 | 8, 13 | 14 px text; highlighted `fill-ghost-hover`; danger item in text-danger. Group label: footnote, medium, muted. Separator: 1 px `border`, 4 px above and below. Trailing text: footnote, muted, max 160 px. Popover offset 6 px.
+Popup: min 128, max 320 px wide, radius 12, `surface-3`, ring plus `shadow-popover`, 4 px gutter. Item: gap 8, 14 px text; highlighted `fill-ghost-hover`; danger item in text-danger. Group label: footnote, medium, muted. Separator: 1 px `border`, 4 px above and below. Trailing text: footnote, muted, max 160 px. Popover offset 6 px.
 
 ### Dialog and confirmation
 
-Panel `surface-3`, radius 10 | 12, padding 20 | 24; widths 400 (sm) to 1152. Title 20 | 22 semibold (alert: heading, medium); description body, text-secondary. Footer right-aligned, 8 px gap, **Cancel (secondary) first, confirm last**; destructive confirm is the danger variant; focus starts on confirm. Backdrop `#0006` light, `#00000080` dark. A mod has no dialog: `$.ui.ask` is the host's, and the project's pattern for a dangerous action is to fill the prompt.
+Panel `surface-3`, radius 12, padding 24; widths 400 (sm) to 1152. Title 22 semibold (alert: heading, medium); description body, text-secondary. Footer right-aligned, 8 px gap, **Cancel (secondary) first, confirm last**; destructive confirm is the danger variant; focus starts on confirm. Backdrop `#0006` light, `#00000080` dark. A mod has no dialog: `$.ui.ask` is the host's, and a dangerous action fills the prompt instead (rule 13).
 
 ### Toast and banner
 
-Toast: 360 px column, 16 px from the right and bottom, `surface-3`, radius 10 | 12, padding 12 × 8 | 16 × 8, 6 s default, neutral / warning / danger, leading 16 px icon, body text, title medium, a ghost X. Stacks with a 14 px offset and 4% shrink per older toast.
+Toast: 360 px column, 16 px from the right and bottom, `surface-3`, radius 12, padding 16 × 8, 6 s default, neutral / warning / danger, leading 16 px icon, body text, title medium, a ghost X. Stacks with a 14 px offset and 4% shrink per older toast.
 
-Banner: radius 10 | 12, padding 12 × 8, `surface-1` (neutral), `bg-warning` + text-warning, `bg-danger` + text-danger; icon, text, then actions (ghost for dismiss).
+Banner: radius 12, padding 16 × 12, `surface-1` (neutral), `bg-warning` + text-warning, `bg-danger` + text-danger; icon, text, then actions (ghost for dismiss).
 
 ### Small pieces
 
 | Piece | Spec |
 |---|---|
-| Counter | pill 18 | 22 px high, caption, medium; caps at "99+"; hidden at 0; dot mode 8 px; variants in `native-forms.md` |
+| Counter | pill 22 px high, caption, medium; caps at "99+"; hidden at 0; dot mode 8 px; variants in `native-forms.md` |
 | Pulse | 6 px dot, `fill-accent`, pulsing |
 | Spinner | 12 / 16 / 20 px ring, 1 s linear |
 | Separator | 1 px `border` |
@@ -100,7 +98,7 @@ Width 320 px. Sections in order: Environment, Goal, Connectors, Context, Progres
 
 **Section card**: padding 8 px top and bottom; a 1 px hairline at 5% ink, inset 16 px, between cards.
 
-**Section head** (24 px: the class merger is tailwind-merge, CODE, so the later `min-h-6` wins; which constant is that later class is INF, and no screenshot shows the box: `native-forms.md`): title `footnote`, **medium**, text-primary; then a caret in muted ink (shown on hover or focus while open, always while closed); then a right-aligned summary in footnote, muted, hidden while open; actions and a drag grip appear on hover. Alt-click toggles all.
+**Section head** (24 px, INF; no screenshot shows the box): title `footnote`, **medium**, text-primary; then a caret in muted ink (shown on hover or focus while open, always while closed); then a right-aligned summary in footnote, muted, hidden while open; actions and a drag grip appear on hover. Alt-click toggles all.
 
 Summaries: a count ("3"), `{done} of {total}`, `{count} running`, a whole percent with a 12 px ring, or a warning in text-warning with a 12 px icon.
 
@@ -108,7 +106,7 @@ Summaries: a count ("3"), `{done} of {total}`, `{count} running`, a whole percen
 
 **"Show more" / "Show less"**: a full-width muted row that turns primary on hover. Caps: Outputs 5, Background tasks 4, Servers 4. Sub-lists scroll at 240 px.
 
-**Context section**: a 4 px StackedMeter with 2 px seams; the line `{used} / {max} ({pct}%)`; legend rows in footnote: 10 px swatch, name in text-secondary, tokens muted tabular ("12k", "1.2M"), percent in text-primary, tabular, right-aligned in 44 px, one decimal ("12.3%"), "—" for none. At most 6 rows: the 5 largest plus "Other" in the reference gray.
+**Context section**: a 4 px StackedMeter with 1 px seams; the line `{used} / {max} ({pct}%)`; legend rows in footnote: 10 px swatch, name in text-secondary, tokens muted tabular ("12k", "1.2M"), percent in text-primary, tabular, right-aligned in 44 px, one decimal ("12.3%"), "—" for none. At most 6 rows: the 5 largest plus "Other" in the reference gray.
 
 **Background tasks**: icon, title, elapsed time (muted, tabular), a ghost stop button; states "Stopping…"; a last row "{count} finished".
 
@@ -118,11 +116,11 @@ Summaries: a count ("3"), `{done} of {total}`, `{count} running`, a whole percen
 
 - Footer row ("chin"): min height one control, footnote, text-secondary, 6 px above; items are ghost Buttons forced to regular weight and text-secondary; hover 10% ink; order branch, worktree, model and effort, permission mode. A mod's footer chip sits in this row.
 - Send: a square primary Button (24 px). Stop: ghost icon-only.
-- Usage popover: 360 px wide, padding 12 px; rows label left (footnote, primary), value right (footnote, muted, tabular); bar **4 px high, radius 3 px**, track `bg-alpha-1` in the code (5% ink) but 10% black and 10% white on screen in 4.16336, each with a 1 px edge one step stronger (OBS, `native-screens.md`); fill `fill-accent`, `fill-warning` from 75% used, `fill-danger` from 90% (CODE, re-read, a Desktop bundle file); strings "{percent}% used". The footer ring is 12 px, stroke 2, round caps.
+- Usage popover: 360 px wide, padding 12 px; rows label left (footnote, primary), value right (footnote, muted, tabular); bar **4 px high, round**, on a track of the reference gray at 15% (CODE 19.39161.7); fill `fill-accent`, `fill-warning` from 75% used, `fill-danger` from 90%; strings "{percent}% used". The footer ring is 12 px, stroke 2, round caps.
 
 ## Transcript
 
-- User bubble: radius 10, padding 12 × 8, max width 85%, heading size (15 px at the comfortable density, 14 compact), tinted `bg-user-message`.
+- User bubble: radius 10, padding 12 × 8, max width 85%, heading size (15 px), tinted `bg-user-message`.
 - Assistant text: no bubble, prose size.
 - Tool row: padding 10 × 8, body text in muted ink that turns secondary on hover or when open; an xs caret, rotated −90° when closed and hidden until hover; running text shimmers.
 - Blocks: 12 px above and below (8 at the ends of a message); inner gap 6 px.

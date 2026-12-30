@@ -128,7 +128,6 @@ What each one taught Mod Kit is in [Built with Mod Kit](docs/knowledge/examples.
 - [How Mod Kit works](docs/knowledge/how-it-works.md): what each part does.
 - [Mod Kit benchmarks](docs/knowledge/benchmarks.md): the results, with their losses.
 - [Mod Kit limits](docs/knowledge/limits.md) and [Install and update](docs/knowledge/install.md).
-- [Foundry](https://github.com/V-Songbird/foundry), a separate plugin from the same author, for code that is not a mod: it checks the tests itself before a task counts as done.
 
 Every version is on the [releases page](https://github.com/V-Songbird/mod-kit/releases). Report a bug on the [issue tracker](https://github.com/V-Songbird/mod-kit/issues), or a security issue as [SECURITY.md](SECURITY.md) explains. To help, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

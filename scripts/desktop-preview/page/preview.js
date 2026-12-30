@@ -483,6 +483,20 @@ function sceneShape(site, tree) {
   return { shaped, said: said.slice(before).join('; ') }
 }
 
+/**
+ * How near a scene that Desktop draws is to being left out, or null: from 85% of what one Svg may hold. The length is that
+ * of the markup as Desktop has written it out again; the pieces are counted in the source, with Desktop's own pattern.
+ */
+function nearLimit(given, written) {
+  const longest = written.reduce((best, s, i) => (s.length > written[best].length ? i : best), 0)
+  const pieces = Math.max(...given.map((s) => s.match(/[<:](?:pattern|mask|clipPath|marker)\b/gi)?.length ?? 0))
+  const near = [
+    [written[longest].length, 131_072, `chars once Desktop has written it out again (the mod sent ${given[longest].length.toLocaleString('en-US')})`],
+    [pieces, 256, 'patterns, masks, clip paths and markers'],
+  ].filter(([n, limit]) => n >= limit * 0.85).map(([n, limit, what]) => `${n.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')} ${what}`)
+  return near.length ? `Desktop still draws this scene, and leaves it out past a limit it is near: ${near.join('; ')}` : null
+}
+
 /** A scene as Desktop's player shows it: in one color mode, with the app's letters and text color, as big as its layer. */
 function playedMarkup(markup, layer, S) {
   const [inMode, ink, withInk, atSize, playable] = ['sceneInMode', 'sceneInk', 'sceneWithInk', 'sceneAtSize', 'playableScene'].map((k) => S(k))
@@ -613,6 +627,8 @@ try {
       // The still copy has a limit of its own, so a scene can play and still be missing wherever nothing may move.
       const what = markup === null ? `leaves out ${given.length > 1 ? 'an Svg of the Backdrop' : 'the Backdrop Svg'}` : 'draws the Backdrop Svg only while it moves, and leaves it out with reduced motion'
       if (!accepted) baseDiags.push({ code: 'BACKDROP_SCENE_REFUSED', severity: 'error', message: `Desktop ${what} (${chars} chars). ${said || 'It takes one whole <svg>, of at most 131,072 chars once Desktop has spelled out every tag and color'}` })
+      const near = accepted ? nearLimit(given, svgSources(shaped)) : null
+      if (near) baseDiags.push({ code: 'SCENE_NEAR_LIMIT', severity: 'warn', message: near })
     }
     const layer = S('backdropLayer')(document)
     ground.prepend(layer)

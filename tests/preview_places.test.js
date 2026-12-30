@@ -853,6 +853,37 @@ describe("the real app", () => {
     }
   });
 
+  test("a scene near a limit says so before Desktop leaves it out", async (t) => {
+    const skip = await missing();
+    if (skip) return t.skip(skip);
+    const still = '<circle cx="200" cy="150" r="100" fill="#cc0000"/>', masks = (n) => '<mask id="a-b"/>'.repeat(n);
+    // Desktop writes <g/> as <g></g>, 7 characters for the 4 sent, and a space as it is.
+    const long = (tags, spaces) => scene(still + "<g/>".repeat(tags) + " ".repeat(spaces));
+    const near = (what) => `SCENE_NEAR_LIMIT (Desktop still draws this scene, and leaves it out past a limit it is near: ${what})`;
+    const chars = (n, sent) => `${n} of 131,072 chars once Desktop has written it out again (the mod sent ${sent})`, pieces = (n) => `${n} of 256 patterns, masks, clip paths and markers`;
+    const cases = [
+      [long(15897, 6), 0, /^none$/],
+      [long(15898, 0), 0, near(chars("111,412", "63,710"))],
+      [long(18706, 4), 0, near(chars("131,072", "74,946"))],
+      [long(18706, 5), 1, /^BACKDROP_SCENE_REFUSED [^;]*$/],
+      [scene(still + masks(217)), 0, /^none$/],
+      [scene(still + ["pattern", "mask", "clipPath", "marker"].map((tag) => `<${tag}/>`).join("") + masks(214)), 0, near(pieces(218))],
+      [scene(still + masks(256)), 0, near(pieces(256))],
+      [box(...[1, 2].map(() => scene(still + masks(128)))), 0, /^none$/], // each Svg has the limit to itself
+      [box(scene(still + " ".repeat(80000)), long(15898, 0)), 0, near(chars("111,412", "63,710"))], // the first is sent longer, and stays shorter
+      [scene(still + masks(218)), 0, `${near(pieces(218))} in 1 of 1 frames, first frame-0000-light`, "--times", "0"],
+    ];
+    for (let i = 0; i < cases.length; i += 3) {
+      const some = cases.slice(i, i + 3);
+      for (const [k, r] of (await Promise.all(some.map(([tree, , , ...more]) => drawScene(tree, "--modes", "light", "--size", "800x600", ...more)))).entries()) {
+        const [, code, said] = some[k], line = /^diagnostics light: (.*)$/m.exec(r.stdout)?.[1] ?? "";
+        if (said instanceof RegExp) assert.match(line, said, r.stdout + r.stderr);
+        else assert.strictEqual(line, said, r.stdout + r.stderr);
+        assert.strictEqual(r.code, code, r.stdout + r.stderr);
+      }
+    }
+  });
+
   test("a window too short for the band says how much is above the picture, and the size it names shows it all", async (t) => {
     const skip = await missing();
     if (skip) return t.skip(skip);

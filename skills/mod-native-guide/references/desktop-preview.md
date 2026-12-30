@@ -123,6 +123,7 @@ Runs the installed Desktop's own `ui_render` validator (`Pt` on 18.19841, `DW` o
 | `GLASS_TINT_UNSUITED` | Desktop dropped `glass.tint` (luminance `< 0.179` light or `> 0.179` dark) |
 | `INVALID_STILL_GROUND` | Rejected `backdrop` still ground value |
 | `BACKDROP_SCENE_REFUSED` | (error) Desktop leaves the scene out, always or wherever nothing may move, as with reduced motion. The message says which limit it is past in Desktop's own words (`paints 300 > 256`), or that the markup is too long once Desktop has written it out again |
+| `SCENE_NEAR_LIMIT` | Desktop still draws the scene, but one `Svg` is at 85% or more of what it takes: 131,072 characters once Desktop has written it out again, or 256 patterns, masks, clip paths and markers. Simplify it before it grows (`HARNESS` 20.3155.2) |
 | `SCENE_HELD_STILL` | The scene has motion, but Desktop never plays it. The message names the first piece that its player does not take |
 | `THEME_STYLE_INVALID` | Rejected `ThemeStyle` schema/rule |
 | `THEME_STYLE_CONTRAST_REFUSAL` | `ThemeStyle` rule fell under 3:1 contrast and reverted to app colors (`themeStyle.refused` names offending rules; `CODE` 18.57950) |

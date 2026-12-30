@@ -6,7 +6,7 @@
 |---|---|---|
 | Colors, control sizes, spacing, `Progress`, Button children and gaps | Claude Desktop 19.39161.7, engine 2.1.354 | resolved and drawn by the installed app's own code and stylesheets, light and dark (HARNESS, 2026-12-22). All 820 color and size tokens read the same in 19.56994.1 (CODE, 2026-12-23) |
 | The API: elements, props, limits, events | Claude Code 2.1.354 | these pages checked against its bundled `plugin-authoring` guide and types (DOC, 2026-12-22) |
-| Desktop's code | 5.11492 to 19.39161.7 | each CODE line names its build; transcript rows and agent records come from 18.19841 and engine 2.1.332 |
+| Desktop's code | 5.11492 to 19.39161.7 | each CODE line names its build; transcript rows and agent records come from 18.19841 and engine 2.1.332. The scene size limits and SMIL timing in themes.md were drawn on 20.3155.2 (HARNESS) |
 | On screen | Desktop 4.16336, 5.11492.5 and 6.28899.6 | 62 screenshots, light and dark, measured to the pixel. Nothing newer was seen on screen |
 | Anthropic's mods pages | 2026-11-24 | nine pages, compared with `plugin-authoring` 2.1.330 (`doc-only.md`) |
 

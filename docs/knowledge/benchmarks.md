@@ -11,7 +11,7 @@ related_files:
 
 # Mod Kit benchmarks
 
-What changes when Claude makes a mod with Mod Kit, and what does not. There are two comparisons: today's Mod Kit on today's Claude Code, and Mod Kit 0.7.0 on an older one. The short version is [Does it work?](../../README.md#does-it-work) on the README.
+What changes when Claude makes a mod with Mod Kit, and what does not. There are two comparisons: Mod Kit between 0.9.0 and 0.9.1 on Claude Code 2.1.354, and Mod Kit 0.7.0 on an older one. The short version is [Does it work?](../../README.md#does-it-work) on the README.
 
 ## What is known, and what is not
 

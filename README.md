@@ -86,7 +86,7 @@ We asked Claude for two simple mods, a bar above the prompt and a side panel. 12
 
 **We found no sign that a simple mod comes out prettier.** Claude already makes these two well. Two judges who did not know which was which picked the one made with Mod Kit in 3 of 6 pairs and in 4 of 6, about what chance gives. And what Claude changed after looking had come from Mod Kit's own templates, which are corrected now.
 
-This was measured on 2026-12-22, on one Windows computer, with Claude Code 2.1.354 and Opus 5.6. Harder mods have not been measured on these versions. Every number, with its losses, is in [Mod Kit benchmarks](docs/knowledge/benchmarks.md).
+This was measured on 2026-12-22, on one Windows computer, with Claude Code 2.1.354, Opus 5.6 and a build of Mod Kit between 0.9.0 and 0.9.1. Harder mods have not been measured on these versions. Every number, with its losses, is in [Mod Kit benchmarks](docs/knowledge/benchmarks.md).
 
 ## Good to know
 

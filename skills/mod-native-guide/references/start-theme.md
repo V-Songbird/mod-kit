@@ -8,7 +8,7 @@ What a theme of colors and a soft backdrop needs beyond the bundled `plugin-auth
 - **`Backdrop` is asked on `desktop` and `mobile`.** Pass on any other surface, and any ask whose `e.props.plugin` or `e.props.scene` is not yours. Answer at once, from a source built once (themes.md, Drawing the backdrop).
 - **The glass frosts the chat column.** The scene shows sharp only in the side margins, so keep its subject at the edges and away from the middle and the foot (DOC, `look.md`; themes.md, Recipes). A glass with no `tint` takes the panel color of the mode showing. A `tint` is one raw color: Desktop drops one under relative luminance 0.179 in light mode or above it in dark mode (`GLASS_TINT_UNSUITED`; CODE, renderer), so a theme for both modes gives none (themes.md, Light, dark and layout).
 - **Under glass, links take the text color** (CODE, renderer). No palette changes that; only `glass: false` does.
-- **A scene has limits.** Under 131,072 characters, pure vector, every `id` with a hyphen, `href` only as `#some-id`, and a `prefers-reduced-motion: reduce` rule that stops every animation on a finished picture (DOC, MOD; themes.md, Drawing the backdrop, Motion across redraws).
+- **A scene has limits.** Under 131,072 characters once Desktop has written it out again, which can nearly double what you sent: stay under 110,000, or 55,000 with many short tags. At most 256 patterns, masks, clip paths and markers in one `Svg`. Pure vector, every `id` with a hyphen, `href` only as `#some-id`, and a `prefers-reduced-motion: reduce` rule that stops every animation on a finished picture (DOC, MOD; themes.md, Drawing the backdrop, Motion across redraws).
 - **A theme never blocks the session.** Catch around the set, log with `{ to: 'debug' }`, and return `next(e)` (themes.md, Staying out of the way).
 
 ## Skeleton (`theme-examples`, `look.md`, a Mod Kit theme matched on Desktop)
@@ -102,4 +102,4 @@ The holes are there on purpose: this page once showed a finished palette, and al
 ## Check and look
 
 1. `node "<plugin root>/scripts/mod-check.mjs" --json <mod>`: validate, your tests, colors (the palette counts as theme input), look and types in one call. Do not run them again by hand.
-2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --shots <dir>` draws a sample conversation over the theme. Look at `<dir>/preview.png` (light beside dark), fix what is wrong, and draw it again. A refused style rule shows as `THEME_STYLE_CONTRAST_REFUSAL`, a dropped tint as `GLASS_TINT_UNSUITED`.
+2. `node "<plugin root>/scripts/desktop-preview/preview.mjs" --plugin <mod> --cwd . --shots <dir>` draws a sample conversation over the theme. Look at `<dir>/preview.png` (light beside dark), fix what is wrong, and draw it again. A refused style rule shows as `THEME_STYLE_CONTRAST_REFUSAL`, a dropped tint as `GLASS_TINT_UNSUITED`, a scene close to a limit as `SCENE_NEAR_LIMIT`.

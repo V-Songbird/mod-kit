@@ -15,7 +15,7 @@ The short form is in the README, under [Install](../../README.md#install). Mod K
 
 | | What for |
 | --- | --- |
-| [Claude Code](https://code.claude.com) 2.1.323 or later | Everything. The **Code** tab of Claude Desktop has its own copy, and a session there draws with that copy |
+| [Claude Code](https://code.claude.com) 2.1.331 or later | Everything. The **Code** tab of Claude Desktop has its own copy, and a session there draws with that copy |
 | The `claude` command in a terminal | The install line below. The app's own copy does not add it |
 | The Claude Desktop app | The picture: Mod Kit draws with your own copy of it |
 | Microsoft Edge, Chrome or Chromium | The picture. To pick another one, set `PREVIEW_BROWSER` to its path |

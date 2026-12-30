@@ -9,6 +9,6 @@
   "homepage": "https://github.com/V-Songbird/mod-kit",
   "repository": "https://github.com/V-Songbird/mod-kit",
   "icon": "./assets/icon-on-light.png",
-  "engines": { "claude-code": ">=2.1.323" },
+  "engines": { "claude-code": ">=2.1.331" },
   "keywords": ["claude-code", "mods", "preview", "themes", "ui", "light-and-dark", "review"]
 }

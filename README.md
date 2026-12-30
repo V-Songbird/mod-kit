@@ -26,7 +26,7 @@ This is [one example](docs/knowledge/examples.md#the-mod-in-the-readme), with mi
 
 ## Install
 
-You need [Claude Code](https://code.claude.com) 2.1.323 or later, the Claude Desktop app, [Node.js](https://nodejs.org) 22.4 or later, and Microsoft Edge, Chrome or Chromium.
+You need [Claude Code](https://code.claude.com) 2.1.331 or later, the Claude Desktop app, [Node.js](https://nodejs.org) 22.4 or later, and Microsoft Edge, Chrome or Chromium.
 
 1. Open a terminal (on Windows, PowerShell) and run:
 

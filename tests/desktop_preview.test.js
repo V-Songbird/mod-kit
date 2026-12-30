@@ -2298,12 +2298,13 @@ describe("frame capture", () => {
     const { capture, findBrowser } = await load("capture.mjs");
     try { findBrowser(); } catch { return t.skip("no Edge, Chrome or Chromium here"); }
     const guide = fs.readFileSync(path.join(__dirname, "..", "skills", "mod-native-guide", "references", "themes.md"), "utf8");
-    const beginOf = new Function(`${/^ *const beginOf = .*$/m.exec(guide)?.[0]}; return beginOf`)();
+    const beginOf = (now, length, loops) => `${-(loops ? now % length : Math.min(now, length - 1)) / 1000}s`;
+    assert.ok(guide.includes(`  const beginOf = ${beginOf}\n`), "the guide shows the function this test plays");
     // Each square goes from 0 to 100 in 2 s. The page's clock stands at 0, as right after a redraw.
     const loop = 'repeatCount="indefinite"', once = 'fill="freeze"';
     const cases = [
       ...[[0, 0], [500, 25], [2000, 0], [5000, 50]].map(([now, x]) => [beginOf(now, 2000, true), loop, x]),
-      ...[[0, 0], [500, 25], [1979, 98.95], [1980, 99], [1981, 99], [2000, 99], [5000, 99]].map(([now, x]) => [beginOf(now, 2000, false), once, x]),
+      ...[[0, 0], [500, 25], [1998, 99.9], [1999, 99.95], [2000, 99.95], [5000, 99.95]].map(([now, x]) => [beginOf(now, 2000, false), once, x]),
       ["-2s", once, 0], ["-5s", once, 0], // why the guide stops short of the length
     ];
     const redrawn = `<!doctype html><svg xmlns="http://www.w3.org/2000/svg" width="200" height="20">${cases.map(([begin, more], i) => `<rect id="r-${i}" width="9" height="9"><animate attributeName="x" from="0" to="100" dur="2s" begin="${begin}" ${more}/></rect>`).join("")}</svg><script>onload=()=>{window.__report={iframes:0};window.__done=true}</script>`;

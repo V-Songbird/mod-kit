@@ -47,11 +47,11 @@ Every redraw restarts all CSS and SMIL animations (rule 22 in `builds-and-rules.
 
 - Redraw only at coarse boundaries (turn start/end or periodic state changes, `MOD`). A small change of the window is not one: the app already sizes the scene to its window (`DOC` 2.1.345), so leave `e.viewport` out of the SVG, or round it to coarse steps first.
 - Carry animation phase forward with negative `animation-delay` from a shared clock (`-(now % period)` or `--at`/`--turn` custom properties, `MOD`).
-- Carry SMIL forward with a negative `begin`, which Desktop's player takes (`HARNESS` 20.3155.2). Stop a one-shot with `fill="freeze"` just short of its length: a 2 s one holds its last position at `-1.98s`, but at `-2s` or beyond it falls back to its first.
+- Carry SMIL forward with a negative `begin`, which Desktop's player takes (`HARNESS` 20.3155.2). Stop a one-shot with `fill="freeze"` 1 ms short of its length: a 2 s one plays that last bit at `-1.999s` and holds its end, but at `-2s` or beyond it falls back to its first position. Once it is over, its end value drawn without the `animate` is exact.
 
   ```js
   // now: ms since the motion began, kept across redraws. length: ms of the whole run, repeats included.
-  const beginOf = (now, length, loops) => `${-(loops ? now % length : Math.min(now, length - 20)) / 1000}s`
+  const beginOf = (now, length, loops) => `${-(loops ? now % length : Math.min(now, length - 1)) / 1000}s`
   ```
 
 - Keep timed visual switches at 400 ms or longer so the player does not treat them as flashing (`MOD`).
